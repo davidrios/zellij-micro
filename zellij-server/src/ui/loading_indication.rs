@@ -27,13 +27,6 @@ impl LoadingIndication {
             ..Default::default()
         }
     }
-    pub fn set_name(&mut self, plugin_name: String) {
-        self.plugin_name = plugin_name;
-    }
-    pub fn with_colors(mut self, terminal_emulator_colors: Styling) -> Self {
-        self.terminal_emulator_colors = Some(terminal_emulator_colors);
-        self
-    }
     pub fn merge(&mut self, other: LoadingIndication) {
         let current_animation_offset = self.animation_offset;
         let current_terminal_emulator_colors = self.terminal_emulator_colors.take();
@@ -56,12 +49,6 @@ impl LoadingIndication {
         } else {
             self.animation_offset += 1;
         }
-    }
-    pub fn indicate_loading_error(&mut self, error_text: String) {
-        self.error = Some(error_text);
-    }
-    pub fn is_error(&self) -> bool {
-        self.error.is_some()
     }
     pub fn override_previous_error(&mut self) {
         self.override_previous_error = true;

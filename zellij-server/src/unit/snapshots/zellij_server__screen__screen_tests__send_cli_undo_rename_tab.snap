@@ -1,5 +1,11 @@
 ---
 source: zellij-server/src/./unit/screen_tests.rs
-expression: "format!(\"{:#?}\", plugin_undo_rename_tab_instruction)"
+assertion_line: 3454
+expression: "format!(\"{:#?}\", tab_names)"
 ---
-None
+Some(
+    [
+        "Tab #1",
+        "Tab #2",
+    ],
+)

@@ -1,6 +1,5 @@
 use super::super::layout::*;
 use insta::assert_snapshot;
-use std::collections::BTreeMap;
 
 #[cfg(not(windows))]
 fn normalize_layout_debug(s: String) -> String {
@@ -18,9 +17,9 @@ fn normalize_layout_debug(s: String) -> String {
 #[test]
 fn empty_layout() {
     let kdl_layout = "layout";
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None).unwrap();
+    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None).unwrap();
     let expected_layout = Layout {
-        template: Some((TiledPaneLayout::default(), vec![])),
+        template: Some(TiledPaneLayout::default()),
         ..Default::default()
     };
     assert_eq!(layout, expected_layout);
@@ -33,70 +32,15 @@ fn layout_with_one_pane() {
             pane
         }
     "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None).unwrap();
+    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None).unwrap();
     let expected_layout = Layout {
-        template: Some((
-            TiledPaneLayout {
-                children: vec![TiledPaneLayout::default()],
-                ..Default::default()
-            },
-            vec![],
-        )),
+        template: Some(TiledPaneLayout {
+            children: vec![TiledPaneLayout::default()],
+            ..Default::default()
+        }),
         ..Default::default()
     };
     assert_eq!(layout, expected_layout);
-}
-
-#[test]
-fn singleton_stacks_keep_command_slots_when_repositioned() {
-    use crate::pane_size::{Dimension, PaneGeom};
-
-    let kdl = r#"
-        layout {
-            pane split_direction="vertical" {
-                pane {
-                    pane command="editor"
-                    pane stacked=true stack_orientation="horizontal" size="30%" {
-                        pane
-                    }
-                }
-                pane stacked=true stack_orientation="vertical" size="40%" {
-                    pane command="agent"
-                }
-            }
-        }
-    "#;
-    let (layout, _) = Layout::from_kdl(kdl, Some("layout_file_name".into()), None, None)
-        .unwrap()
-        .template
-        .unwrap();
-    let mut space = PaneGeom {
-        cols: Dimension::percent(100.0),
-        rows: Dimension::percent(100.0),
-        ..Default::default()
-    };
-    space.cols.set_inner(120);
-    space.rows.set_inner(38);
-    for max_panes in [None, Some(3)] {
-        let mut directions = HashMap::new();
-        let positioned = layout
-            .position_panes_in_space(&space, max_panes, false, false, &mut directions)
-            .unwrap();
-        assert_eq!(positioned.len(), 3);
-        assert_eq!(
-            positioned.iter().map(|(p, _)| &p.run).collect::<Vec<_>>(),
-            layout.extract_run_instructions().iter().collect::<Vec<_>>()
-        );
-        assert_eq!(
-            positioned
-                .iter()
-                .map(|(_, g)| (g.x, g.y))
-                .collect::<Vec<_>>(),
-            vec![(0, 0), (72, 0), (0, 26)]
-        );
-        assert_eq!(directions.get(&0), Some(&StackListOrientation::Horizontal));
-        assert_eq!(directions.get(&1), Some(&StackListOrientation::Vertical));
-    }
 }
 
 #[test]
@@ -105,26 +49,16 @@ fn layout_with_border_styles() {
     let kdl_layout = r#"
         layout {
             pane border_style="double" border_top="heavy" rounded_corners=true
-            floating_panes {
-                pane border_style="dashed"
-            }
         }
     "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None).unwrap();
-    let (tiled, floating) = layout.template.clone().unwrap();
+    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None).unwrap();
+    let tiled = layout.template.clone().unwrap();
     assert_eq!(
         tiled.children[0].border_style,
         Some(BorderStyleOverride {
             all: Some(LineStyle::Double),
             top: Some(LineStyle::Heavy),
             rounded_corners: Some(true),
-            ..Default::default()
-        })
-    );
-    assert_eq!(
-        floating[0].border_style,
-        Some(BorderStyleOverride {
-            all: Some(LineStyle::Dashed),
             ..Default::default()
         })
     );
@@ -137,7 +71,7 @@ fn layout_with_invalid_border_style() {
             pane border_style="squiggly"
         }
     "#;
-    assert!(Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None).is_err());
+    assert!(Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None).is_err());
 }
 
 #[test]
@@ -149,19 +83,16 @@ fn layout_with_multiple_panes() {
             pane
         }
     "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None).unwrap();
+    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None).unwrap();
     let expected_layout = Layout {
-        template: Some((
-            TiledPaneLayout {
-                children: vec![
-                    TiledPaneLayout::default(),
-                    TiledPaneLayout::default(),
-                    TiledPaneLayout::default(),
-                ],
-                ..Default::default()
-            },
-            vec![],
-        )),
+        template: Some(TiledPaneLayout {
+            children: vec![
+                TiledPaneLayout::default(),
+                TiledPaneLayout::default(),
+                TiledPaneLayout::default(),
+            ],
+            ..Default::default()
+        }),
         ..Default::default()
     };
     assert_eq!(layout, expected_layout);
@@ -181,235 +112,25 @@ fn layout_with_nested_panes() {
             }
         }
     "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None).unwrap();
+    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None).unwrap();
     let expected_layout = Layout {
-        template: Some((
-            TiledPaneLayout {
-                children: vec![
-                    TiledPaneLayout {
-                        children_split_direction: SplitDirection::Vertical,
-                        children: vec![TiledPaneLayout::default(), TiledPaneLayout::default()],
-                        ..Default::default()
-                    },
-                    TiledPaneLayout {
-                        children: vec![TiledPaneLayout::default(), TiledPaneLayout::default()],
-                        ..Default::default()
-                    },
-                ],
-                ..Default::default()
-            },
-            vec![],
-        )),
-        ..Default::default()
-    };
-    assert_eq!(layout, expected_layout);
-}
-
-#[test]
-fn layout_with_floating_panes() {
-    let kdl_layout = r#"
-        layout {
-            floating_panes {
-                pane
-                pane {
-                    x 10
-                    y "10%"
-                    width 10
-                    height "10%"
-                }
-                pane x=10 y="10%"
-                pane command="htop"
-            }
-        }
-    "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None).unwrap();
-    let expected_layout = Layout {
-        template: Some((
-            TiledPaneLayout::default(),
-            vec![
-                FloatingPaneLayout::default(),
-                FloatingPaneLayout {
-                    x: Some(PercentOrFixed::Fixed(10)),
-                    y: Some(PercentOrFixed::Percent(10)),
-                    width: Some(PercentOrFixed::Fixed(10)),
-                    height: Some(PercentOrFixed::Percent(10)),
+        template: Some(TiledPaneLayout {
+            children: vec![
+                TiledPaneLayout {
+                    children_split_direction: SplitDirection::Vertical,
+                    children: vec![TiledPaneLayout::default(), TiledPaneLayout::default()],
                     ..Default::default()
                 },
-                FloatingPaneLayout {
-                    x: Some(PercentOrFixed::Fixed(10)),
-                    y: Some(PercentOrFixed::Percent(10)),
-                    ..Default::default()
-                },
-                FloatingPaneLayout {
-                    run: Some(Run::Command(RunCommand {
-                        command: PathBuf::from("htop"),
-                        hold_on_close: true,
-                        ..Default::default()
-                    })),
+                TiledPaneLayout {
+                    children: vec![TiledPaneLayout::default(), TiledPaneLayout::default()],
                     ..Default::default()
                 },
             ],
-        )),
+            ..Default::default()
+        }),
         ..Default::default()
     };
     assert_eq!(layout, expected_layout);
-}
-
-#[test]
-fn layout_with_mixed_panes_and_floating_panes() {
-    let kdl_layout = r#"
-        layout {
-            pane
-            pane
-            floating_panes {
-                pane
-            }
-        }
-    "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None).unwrap();
-    let expected_layout = Layout {
-        template: Some((
-            TiledPaneLayout {
-                children: vec![TiledPaneLayout::default(), TiledPaneLayout::default()],
-                ..Default::default()
-            },
-            vec![FloatingPaneLayout::default()],
-        )),
-        ..Default::default()
-    };
-    assert_eq!(layout, expected_layout);
-}
-
-#[test]
-fn layout_with_hidden_floating_panes() {
-    let kdl_layout = r#"
-        layout {
-            tab hide_floating_panes=true {
-                pane
-                pane
-                floating_panes {
-                    pane
-                }
-            }
-        }
-    "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None).unwrap();
-    let expected_layout = Layout {
-        tabs: vec![(
-            None,
-            TiledPaneLayout {
-                children: vec![TiledPaneLayout::default(), TiledPaneLayout::default()],
-                hide_floating_panes: true,
-                ..Default::default()
-            },
-            vec![FloatingPaneLayout::default()],
-        )],
-        template: Some((TiledPaneLayout::default(), vec![])),
-        ..Default::default()
-    };
-    assert_eq!(layout, expected_layout);
-}
-
-#[test]
-fn layout_with_floating_panes_template() {
-    let kdl_layout = r#"
-        layout {
-            pane_template name="my_cool_template" {
-                x 10
-                y "10%"
-            }
-            pane
-            floating_panes {
-                pane
-                my_cool_template
-            }
-        }
-    "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None).unwrap();
-    let expected_layout = Layout {
-        template: Some((
-            TiledPaneLayout {
-                children: vec![TiledPaneLayout::default()],
-                ..Default::default()
-            },
-            vec![
-                FloatingPaneLayout::default(),
-                FloatingPaneLayout {
-                    x: Some(PercentOrFixed::Fixed(10)),
-                    y: Some(PercentOrFixed::Percent(10)),
-                    ..Default::default()
-                },
-            ],
-        )),
-        ..Default::default()
-    };
-    assert_eq!(layout, expected_layout);
-}
-
-#[test]
-fn layout_with_shared_tiled_and_floating_panes_template() {
-    let kdl_layout = r#"
-        layout {
-            pane_template name="htop" {
-                command "htop"
-            }
-            htop
-            floating_panes {
-                pane
-                htop
-            }
-        }
-    "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None).unwrap();
-    let expected_layout = Layout {
-        template: Some((
-            TiledPaneLayout {
-                children: vec![TiledPaneLayout {
-                    run: Some(Run::Command(RunCommand {
-                        command: PathBuf::from("htop"),
-                        hold_on_close: true,
-                        ..Default::default()
-                    })),
-                    ..Default::default()
-                }],
-                ..Default::default()
-            },
-            vec![
-                FloatingPaneLayout::default(),
-                FloatingPaneLayout {
-                    run: Some(Run::Command(RunCommand {
-                        command: PathBuf::from("htop"),
-                        hold_on_close: true,
-                        ..Default::default()
-                    })),
-                    ..Default::default()
-                },
-            ],
-        )),
-        ..Default::default()
-    };
-    assert_eq!(layout, expected_layout);
-}
-
-#[test]
-fn layout_with_tabs_and_floating_panes() {
-    let kdl_layout = r#"
-        layout {
-            tab {
-                floating_panes {
-                    pane
-                }
-            }
-            tab {
-                floating_panes {
-                    pane
-                    pane
-                }
-            }
-        }
-    "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None).unwrap();
-    assert_snapshot!(normalize_layout_debug(format!("{:#?}", layout)));
 }
 
 #[test]
@@ -419,10 +140,10 @@ fn layout_with_tabs() {
             tab
         }
     "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None).unwrap();
+    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None).unwrap();
     let expected_layout = Layout {
-        tabs: vec![(None, TiledPaneLayout::default(), vec![])],
-        template: Some((TiledPaneLayout::default(), vec![])),
+        tabs: vec![(None, TiledPaneLayout::default())],
+        template: Some(TiledPaneLayout::default()),
         ..Default::default()
     };
     assert_eq!(layout, expected_layout);
@@ -443,7 +164,7 @@ fn layout_with_nested_differing_tabs() {
             }
         }
     "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None).unwrap();
+    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None).unwrap();
     let expected_layout = Layout {
         tabs: vec![
             (
@@ -457,7 +178,6 @@ fn layout_with_nested_differing_tabs() {
                     ],
                     ..Default::default()
                 },
-                vec![], // floating panes
             ),
             (
                 None,
@@ -466,10 +186,9 @@ fn layout_with_nested_differing_tabs() {
                     children: vec![TiledPaneLayout::default(), TiledPaneLayout::default()],
                     ..Default::default()
                 },
-                vec![], // floating panes
             ),
         ],
-        template: Some((TiledPaneLayout::default(), vec![])),
+        template: Some(TiledPaneLayout::default()),
         ..Default::default()
     };
     assert_eq!(layout, expected_layout);
@@ -485,32 +204,29 @@ fn layout_with_panes_in_different_mixed_split_sizes() {
             pane size=2;
         }
     "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None).unwrap();
+    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None).unwrap();
     let expected_layout = Layout {
-        template: Some((
-            TiledPaneLayout {
-                children: vec![
-                    TiledPaneLayout {
-                        split_size: Some(SplitSize::Fixed(1)),
-                        ..Default::default()
-                    },
-                    TiledPaneLayout {
-                        split_size: Some(SplitSize::Percent(10)),
-                        ..Default::default()
-                    },
-                    TiledPaneLayout {
-                        split_size: None,
-                        ..Default::default()
-                    },
-                    TiledPaneLayout {
-                        split_size: Some(SplitSize::Fixed(2)),
-                        ..Default::default()
-                    },
-                ],
-                ..Default::default()
-            },
-            vec![],
-        )),
+        template: Some(TiledPaneLayout {
+            children: vec![
+                TiledPaneLayout {
+                    split_size: Some(SplitSize::Fixed(1)),
+                    ..Default::default()
+                },
+                TiledPaneLayout {
+                    split_size: Some(SplitSize::Percent(10)),
+                    ..Default::default()
+                },
+                TiledPaneLayout {
+                    split_size: None,
+                    ..Default::default()
+                },
+                TiledPaneLayout {
+                    split_size: Some(SplitSize::Fixed(2)),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        }),
         ..Default::default()
     };
     assert_eq!(layout, expected_layout);
@@ -523,22 +239,19 @@ fn layout_with_command_panes() {
             pane command="htop"
         }
     "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None).unwrap();
+    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None).unwrap();
     let expected_layout = Layout {
-        template: Some((
-            TiledPaneLayout {
-                children: vec![TiledPaneLayout {
-                    run: Some(Run::Command(RunCommand {
-                        command: PathBuf::from("htop"),
-                        hold_on_close: true,
-                        ..Default::default()
-                    })),
+        template: Some(TiledPaneLayout {
+            children: vec![TiledPaneLayout {
+                run: Some(Run::Command(RunCommand {
+                    command: PathBuf::from("htop"),
+                    hold_on_close: true,
                     ..Default::default()
-                }],
+                })),
                 ..Default::default()
-            },
-            vec![],
-        )),
+            }],
+            ..Default::default()
+        }),
         ..Default::default()
     };
     assert_eq!(layout, expected_layout);
@@ -551,23 +264,20 @@ fn layout_with_command_panes_and_cwd() {
             pane command="htop" cwd="/path/to/my/cwd"
         }
     "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None).unwrap();
+    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None).unwrap();
     let expected_layout = Layout {
-        template: Some((
-            TiledPaneLayout {
-                children: vec![TiledPaneLayout {
-                    run: Some(Run::Command(RunCommand {
-                        command: PathBuf::from("htop"),
-                        cwd: Some(PathBuf::from("/path/to/my/cwd")),
-                        hold_on_close: true,
-                        ..Default::default()
-                    })),
+        template: Some(TiledPaneLayout {
+            children: vec![TiledPaneLayout {
+                run: Some(Run::Command(RunCommand {
+                    command: PathBuf::from("htop"),
+                    cwd: Some(PathBuf::from("/path/to/my/cwd")),
+                    hold_on_close: true,
                     ..Default::default()
-                }],
+                })),
                 ..Default::default()
-            },
-            vec![],
-        )),
+            }],
+            ..Default::default()
+        }),
         ..Default::default()
     };
     assert_eq!(layout, expected_layout);
@@ -582,24 +292,21 @@ fn layout_with_command_panes_and_cwd_and_args() {
             }
         }
     "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None).unwrap();
+    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None).unwrap();
     let expected_layout = Layout {
-        template: Some((
-            TiledPaneLayout {
-                children: vec![TiledPaneLayout {
-                    run: Some(Run::Command(RunCommand {
-                        command: PathBuf::from("htop"),
-                        cwd: Some(PathBuf::from("/path/to/my/cwd")),
-                        args: vec![String::from("-h"), String::from("-v")],
-                        hold_on_close: true,
-                        ..Default::default()
-                    })),
+        template: Some(TiledPaneLayout {
+            children: vec![TiledPaneLayout {
+                run: Some(Run::Command(RunCommand {
+                    command: PathBuf::from("htop"),
+                    cwd: Some(PathBuf::from("/path/to/my/cwd")),
+                    args: vec![String::from("-h"), String::from("-v")],
+                    hold_on_close: true,
                     ..Default::default()
-                }],
+                })),
                 ..Default::default()
-            },
-            vec![],
-        )),
+            }],
+            ..Default::default()
+        }),
         ..Default::default()
     };
     assert_eq!(layout, expected_layout);
@@ -614,7 +321,7 @@ fn layout_with_command_panes_and_close_on_exit() {
             }
         }
     "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None).unwrap();
+    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None).unwrap();
     assert_snapshot!(normalize_layout_debug(format!("{:#?}", layout)));
 }
 
@@ -627,73 +334,38 @@ fn layout_with_command_panes_and_start_suspended() {
             }
         }
     "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None).unwrap();
+    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None).unwrap();
     assert_snapshot!(normalize_layout_debug(format!("{:#?}", layout)));
 }
 
 #[test]
-fn layout_with_plugin_panes() {
+fn layout_drops_plugin_panes() {
     let kdl_layout = r#"
         layout {
-            pane {
+            pane_template name="bar" {
                 plugin location="zellij:tab-bar"
             }
+            bar
             pane {
                 plugin location="file:/path/to/my/plugin.wasm"
             }
+            pane command="htop"
             pane {
                 plugin location="zellij:status-bar" {
                     config_key_1 "config_value_1"
-                    "2" true
                 }
             }
         }
     "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None).unwrap();
-    let mut expected_plugin_configuration = BTreeMap::new();
-    expected_plugin_configuration.insert("config_key_1".to_owned(), "config_value_1".to_owned());
-    expected_plugin_configuration.insert("2".to_owned(), "true".to_owned());
-    let expected_layout = Layout {
-        template: Some((
-            TiledPaneLayout {
-                children: vec![
-                    TiledPaneLayout {
-                        run: Some(Run::Plugin(RunPluginOrAlias::RunPlugin(RunPlugin {
-                            location: RunPluginLocation::Zellij(PluginTag::new("tab-bar")),
-                            _allow_exec_host_cmd: false,
-                            configuration: Default::default(),
-                            ..Default::default()
-                        }))),
-                        ..Default::default()
-                    },
-                    TiledPaneLayout {
-                        run: Some(Run::Plugin(RunPluginOrAlias::RunPlugin(RunPlugin {
-                            location: RunPluginLocation::File(PathBuf::from(
-                                "/path/to/my/plugin.wasm",
-                            )),
-                            _allow_exec_host_cmd: false,
-                            configuration: Default::default(),
-                            ..Default::default()
-                        }))),
-                        ..Default::default()
-                    },
-                    TiledPaneLayout {
-                        run: Some(Run::Plugin(RunPluginOrAlias::RunPlugin(RunPlugin {
-                            location: RunPluginLocation::Zellij(PluginTag::new("status-bar")),
-                            _allow_exec_host_cmd: false,
-                            configuration: PluginUserConfiguration(expected_plugin_configuration),
-                            ..Default::default()
-                        }))),
-                        ..Default::default()
-                    },
-                ],
-                ..Default::default()
-            },
-            vec![],
-        )),
-        ..Default::default()
-    };
-    assert_eq!(layout, expected_layout);
+    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None).unwrap();
+    let template = layout.template.expect("the layout should have a template");
+    assert_eq!(template.children.len(), 1, "{:#?}", template);
+    match &template.children[0].run {
+        Some(Run::Command(run_command)) => {
+            assert_eq!(run_command.command, PathBuf::from("htop"));
+        },
+        other => panic!("expected the command pane to survive, got {:?}", other),
+    }
 }
 
 #[test]
@@ -703,18 +375,15 @@ fn layout_with_borderless_panes() {
             pane borderless=true
         }
     "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None).unwrap();
+    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None).unwrap();
     let expected_layout = Layout {
-        template: Some((
-            TiledPaneLayout {
-                children: vec![TiledPaneLayout {
-                    borderless: Some(true),
-                    ..Default::default()
-                }],
+        template: Some(TiledPaneLayout {
+            children: vec![TiledPaneLayout {
+                borderless: Some(true),
                 ..Default::default()
-            },
-            vec![],
-        )),
+            }],
+            ..Default::default()
+        }),
         ..Default::default()
     };
     assert_eq!(layout, expected_layout);
@@ -727,18 +396,15 @@ fn layout_with_focused_panes() {
             pane focus=true
         }
     "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None).unwrap();
+    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None).unwrap();
     let expected_layout = Layout {
-        template: Some((
-            TiledPaneLayout {
-                children: vec![TiledPaneLayout {
-                    focus: Some(true),
-                    ..Default::default()
-                }],
+        template: Some(TiledPaneLayout {
+            children: vec![TiledPaneLayout {
+                focus: Some(true),
                 ..Default::default()
-            },
-            vec![],
-        )),
+            }],
+            ..Default::default()
+        }),
         ..Default::default()
     };
     assert_eq!(layout, expected_layout);
@@ -751,18 +417,15 @@ fn layout_with_pane_names() {
             pane name="my awesome pane"
         }
     "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None).unwrap();
+    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None).unwrap();
     let expected_layout = Layout {
-        template: Some((
-            TiledPaneLayout {
-                children: vec![TiledPaneLayout {
-                    name: Some("my awesome pane".into()),
-                    ..Default::default()
-                }],
+        template: Some(TiledPaneLayout {
+            children: vec![TiledPaneLayout {
+                name: Some("my awesome pane".into()),
                 ..Default::default()
-            },
-            vec![],
-        )),
+            }],
+            ..Default::default()
+        }),
         ..Default::default()
     };
     assert_eq!(layout, expected_layout);
@@ -776,7 +439,7 @@ fn layout_with_tab_names() {
             tab name="my cool tab name 2"
         }
     "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None).unwrap();
+    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None).unwrap();
     let expected_layout = Layout {
         tabs: vec![
             (
@@ -785,7 +448,6 @@ fn layout_with_tab_names() {
                     children: vec![],
                     ..Default::default()
                 },
-                vec![], // floating panes
             ),
             (
                 Some("my cool tab name 2".into()),
@@ -793,10 +455,9 @@ fn layout_with_tab_names() {
                     children: vec![],
                     ..Default::default()
                 },
-                vec![], // floating panes
             ),
         ],
-        template: Some((TiledPaneLayout::default(), vec![])),
+        template: Some(TiledPaneLayout::default()),
         ..Default::default()
     };
     assert_eq!(layout, expected_layout);
@@ -811,14 +472,14 @@ fn layout_with_focused_tab() {
             tab
         }
     "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None).unwrap();
+    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None).unwrap();
     let expected_layout = Layout {
         tabs: vec![
-            (None, TiledPaneLayout::default(), vec![]),
-            (None, TiledPaneLayout::default(), vec![]),
-            (None, TiledPaneLayout::default(), vec![]),
+            (None, TiledPaneLayout::default()),
+            (None, TiledPaneLayout::default()),
+            (None, TiledPaneLayout::default()),
         ],
-        template: Some((TiledPaneLayout::default(), vec![])),
+        template: Some(TiledPaneLayout::default()),
         focused_tab_index: Some(1),
         ..Default::default()
     };
@@ -845,7 +506,7 @@ fn layout_with_tab_templates() {
             one-above-one-below
         }
     "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None).unwrap();
+    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None).unwrap();
     let expected_layout = Layout {
         tabs: vec![
             (
@@ -863,7 +524,6 @@ fn layout_with_tab_templates() {
                     ],
                     ..Default::default()
                 },
-                vec![], // floating panes
             ),
             (
                 Some("my second tab".into()),
@@ -880,7 +540,6 @@ fn layout_with_tab_templates() {
                     ],
                     ..Default::default()
                 },
-                vec![], // floating panes
             ),
             (
                 None,
@@ -893,10 +552,9 @@ fn layout_with_tab_templates() {
                     ],
                     ..Default::default()
                 },
-                vec![], // floating panes
             ),
         ],
-        template: Some((TiledPaneLayout::default(), vec![])),
+        template: Some(TiledPaneLayout::default()),
         ..Default::default()
     };
     assert_eq!(layout, expected_layout);
@@ -922,7 +580,7 @@ fn layout_with_default_tab_template() {
             tab
         }
     "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None).unwrap();
+    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None).unwrap();
     assert_snapshot!(normalize_layout_debug(format!("{:#?}", layout)));
 }
 
@@ -947,7 +605,7 @@ fn layout_with_new_tab_template() {
             tab
         }
     "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None).unwrap();
+    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None).unwrap();
     assert_snapshot!(normalize_layout_debug(format!("{:#?}", layout)));
 }
 
@@ -974,7 +632,7 @@ fn layout_with_pane_templates() {
             left-and-right
         }
     "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None).unwrap();
+    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None).unwrap();
     assert_snapshot!(normalize_layout_debug(format!("{:#?}", layout)));
 }
 
@@ -995,7 +653,7 @@ fn layout_with_tab_and_pane_templates() {
             left-right-and-htop
         }
     "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None).unwrap();
+    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None).unwrap();
     assert_snapshot!(normalize_layout_debug(format!("{:#?}", layout)));
 }
 
@@ -1016,7 +674,7 @@ fn layout_with_nested_pane_templates() {
             left-and-right
         }
     "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None).unwrap();
+    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None).unwrap();
     assert_snapshot!(normalize_layout_debug(format!("{:#?}", layout)));
 }
 
@@ -1042,7 +700,7 @@ fn layout_with_nested_branched_pane_templates() {
             left-and-right
         }
     "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None).unwrap();
+    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None).unwrap();
     assert_snapshot!(normalize_layout_debug(format!("{:#?}", layout)));
 }
 
@@ -1066,7 +724,7 @@ fn circular_dependency_pane_templates_error() {
             one
         }
     "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None);
+    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None);
     assert!(layout.is_err(), "circular dependency detected");
 }
 
@@ -1088,7 +746,7 @@ fn children_not_as_first_child_of_tab_template() {
             horizontal-with-vertical-top
         }
     "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None).unwrap();
+    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None).unwrap();
     assert_snapshot!(normalize_layout_debug(format!("{:#?}", layout)));
 }
 
@@ -1111,7 +769,7 @@ fn error_on_more_than_one_children_block_in_tab_template() {
             horizontal-with-vertical-top
         }
     "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None);
+    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None);
     assert!(
         layout.is_err(),
         "error provided for more than one children block"
@@ -1136,7 +794,7 @@ fn children_not_as_first_child_of_pane_template() {
             horizontal-with-vertical-top
         }
     "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None).unwrap();
+    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None).unwrap();
     assert_snapshot!(normalize_layout_debug(format!("{:#?}", layout)));
 }
 
@@ -1159,7 +817,7 @@ fn error_on_more_than_one_children_block_in_pane_template() {
             horizontal-with-vertical-top
         }
     "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None);
+    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None);
     assert!(
         layout.is_err(),
         "error provided for more than one children block"
@@ -1188,7 +846,7 @@ fn combined_tab_and_pane_template_both_with_children() {
             horizontal-with-vertical-top
         }
     "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None).unwrap();
+    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None).unwrap();
     assert_snapshot!(normalize_layout_debug(format!("{:#?}", layout)));
 }
 
@@ -1199,7 +857,7 @@ fn layout_with_pane_excluded_from_sync() {
             pane exclude_from_sync=true
         }
     "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None).unwrap();
+    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None).unwrap();
     assert_snapshot!(normalize_layout_debug(format!("{:#?}", layout)));
 }
 
@@ -1215,7 +873,7 @@ fn cannot_define_tab_template_name_with_space() {
             pane
         }
     "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None);
+    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None);
     assert!(layout.is_err(), "error provided for tab name with space");
 }
 
@@ -1231,7 +889,7 @@ fn cannot_define_pane_template_name_with_space() {
             pane
         }
     "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None);
+    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None);
     assert!(layout.is_err(), "error provided for tab name with space");
 }
 
@@ -1245,7 +903,7 @@ fn cannot_define_panes_and_tabs_on_same_level() {
             }
         }
     "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None);
+    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None);
     assert!(
         layout.is_err(),
         "error provided for tab and pane on the same level"
@@ -1279,7 +937,7 @@ fn cannot_define_tab_template_names_as_keywords() {
         ",
             keyword
         );
-        let layout = Layout::from_kdl(&kdl_layout, Some("layout_file_name".into()), None, None);
+        let layout = Layout::from_kdl(&kdl_layout, Some("layout_file_name".into()), None);
         assert!(
             layout.is_err(),
             "{}",
@@ -1317,7 +975,7 @@ fn cannot_define_pane_template_names_as_keywords() {
         ",
             keyword
         );
-        let layout = Layout::from_kdl(&kdl_layout, Some("layout_file_name".into()), None, None);
+        let layout = Layout::from_kdl(&kdl_layout, Some("layout_file_name".into()), None);
         assert!(
             layout.is_err(),
             "{}",
@@ -1338,7 +996,7 @@ fn error_on_multiple_layout_nodes_in_file() {
     "
     );
     let layout_error =
-        Layout::from_kdl(&kdl_layout, Some("layout_file_name".into()), None, None).unwrap_err();
+        Layout::from_kdl(&kdl_layout, Some("layout_file_name".into()), None).unwrap_err();
     assert_snapshot!(normalize_layout_debug(format!("{:?}", layout_error)));
 }
 
@@ -1354,7 +1012,7 @@ fn error_on_unknown_layout_node() {
     "
     );
     let layout_error =
-        Layout::from_kdl(&kdl_layout, Some("layout_file_name".into()), None, None).unwrap_err();
+        Layout::from_kdl(&kdl_layout, Some("layout_file_name".into()), None).unwrap_err();
     assert_snapshot!(normalize_layout_debug(format!("{:?}", layout_error)));
 }
 
@@ -1368,7 +1026,7 @@ fn error_on_unknown_layout_pane_property() {
     "
     );
     let layout_error =
-        Layout::from_kdl(&kdl_layout, Some("layout_file_name".into()), None, None).unwrap_err();
+        Layout::from_kdl(&kdl_layout, Some("layout_file_name".into()), None).unwrap_err();
     assert_snapshot!(normalize_layout_debug(format!("{:?}", layout_error)));
 }
 
@@ -1382,7 +1040,7 @@ fn error_on_unknown_layout_pane_template_property() {
     "
     );
     let layout_error =
-        Layout::from_kdl(&kdl_layout, Some("layout_file_name".into()), None, None).unwrap_err();
+        Layout::from_kdl(&kdl_layout, Some("layout_file_name".into()), None).unwrap_err();
     assert_snapshot!(normalize_layout_debug(format!("{:?}", layout_error)));
 }
 
@@ -1396,7 +1054,7 @@ fn error_on_unknown_layout_tab_property() {
     "
     );
     let layout_error =
-        Layout::from_kdl(&kdl_layout, Some("layout_file_name".into()), None, None).unwrap_err();
+        Layout::from_kdl(&kdl_layout, Some("layout_file_name".into()), None).unwrap_err();
     assert_snapshot!(normalize_layout_debug(format!("{:?}", layout_error)));
 }
 
@@ -1410,7 +1068,7 @@ fn error_on_unknown_layout_tab_template_property() {
     "
     );
     let layout_error =
-        Layout::from_kdl(&kdl_layout, Some("layout_file_name".into()), None, None).unwrap_err();
+        Layout::from_kdl(&kdl_layout, Some("layout_file_name".into()), None).unwrap_err();
     assert_snapshot!(normalize_layout_debug(format!("{:?}", layout_error)));
 }
 
@@ -1428,7 +1086,7 @@ fn error_on_pane_templates_without_a_name() {
     "
     );
     let layout_error =
-        Layout::from_kdl(&kdl_layout, Some("layout_file_name".into()), None, None).unwrap_err();
+        Layout::from_kdl(&kdl_layout, Some("layout_file_name".into()), None).unwrap_err();
     assert_snapshot!(normalize_layout_debug(format!("{:?}", layout_error)));
 }
 
@@ -1446,7 +1104,7 @@ fn error_on_tab_templates_without_a_name() {
     "
     );
     let layout_error =
-        Layout::from_kdl(&kdl_layout, Some("layout_file_name".into()), None, None).unwrap_err();
+        Layout::from_kdl(&kdl_layout, Some("layout_file_name".into()), None).unwrap_err();
     assert_snapshot!(normalize_layout_debug(format!("{:?}", layout_error)));
 }
 
@@ -1460,7 +1118,7 @@ fn error_on_more_than_one_focused_tab() {
         }
     "#;
     let layout_error =
-        Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None).unwrap_err();
+        Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None).unwrap_err();
     assert_snapshot!(normalize_layout_debug(format!("{:?}", layout_error)));
 }
 
@@ -1478,7 +1136,7 @@ fn args_override_args_in_template() {
             }
         }
     "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None).unwrap();
+    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None).unwrap();
     assert_snapshot!(normalize_layout_debug(format!("{:#?}", layout)));
 }
 
@@ -1496,7 +1154,7 @@ fn close_on_exit_overrides_close_on_exit_in_template() {
             }
         }
     "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None).unwrap();
+    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None).unwrap();
     assert_snapshot!(normalize_layout_debug(format!("{:#?}", layout)));
 }
 
@@ -1513,7 +1171,7 @@ fn args_added_to_args_in_template() {
             }
         }
     "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None).unwrap();
+    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None).unwrap();
     assert_snapshot!(normalize_layout_debug(format!("{:#?}", layout)));
 }
 
@@ -1530,7 +1188,7 @@ fn close_on_exit_added_to_close_on_exit_in_template() {
             }
         }
     "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None).unwrap();
+    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None).unwrap();
     assert_snapshot!(normalize_layout_debug(format!("{:#?}", layout)));
 }
 
@@ -1548,7 +1206,7 @@ fn cwd_override_cwd_in_template() {
             }
         }
     "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None).unwrap();
+    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None).unwrap();
     assert_snapshot!(normalize_layout_debug(format!("{:#?}", layout)));
 }
 
@@ -1565,7 +1223,7 @@ fn cwd_added_to_cwd_in_template() {
             }
         }
     "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None).unwrap();
+    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None).unwrap();
     assert_snapshot!(normalize_layout_debug(format!("{:#?}", layout)));
 }
 
@@ -1578,7 +1236,7 @@ fn error_on_mixed_command_and_child_panes() {
             }
         }
     "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None);
+    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None);
     assert!(layout.is_err(), "error provided");
 }
 
@@ -1592,7 +1250,7 @@ fn error_on_mixed_cwd_and_child_panes() {
             }
         }
     "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None);
+    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None);
     assert!(layout.is_err(), "error provided");
 }
 
@@ -1605,7 +1263,7 @@ fn error_on_bare_args_without_command() {
             }
         }
     "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None);
+    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None);
     assert!(layout.is_err(), "error provided");
 }
 
@@ -1618,7 +1276,7 @@ fn error_on_bare_close_on_exit_without_command() {
             }
         }
     "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None);
+    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None);
     assert!(layout.is_err(), "error provided");
 }
 
@@ -1632,7 +1290,7 @@ fn error_on_bare_args_in_template_without_command() {
             }
         }
     "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None);
+    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None);
     assert!(layout.is_err(), "error provided");
 }
 
@@ -1646,7 +1304,7 @@ fn error_on_bare_close_on_exit_in_template_without_command() {
             }
         }
     "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None);
+    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None);
     assert!(layout.is_err(), "error provided");
 }
 
@@ -1665,7 +1323,7 @@ fn pane_template_command_with_cwd_overriden_by_its_consumers_command_cwd() {
             // pane should have /tmp/foo and not /tmp/bar as cwd
         }
     "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None).unwrap();
+    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None).unwrap();
     assert_snapshot!(normalize_layout_debug(format!("{:#?}", layout)));
 }
 
@@ -1682,7 +1340,7 @@ fn pane_template_command_with_cwd_remains_when_its_consumer_command_does_not_hav
             // pane should have /tmp/bar as its cwd with the pwd command
         }
     "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None).unwrap();
+    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None).unwrap();
     assert_snapshot!(normalize_layout_debug(format!("{:#?}", layout)));
 }
 
@@ -1700,7 +1358,7 @@ fn pane_template_command_without_cwd_is_overriden_by_its_consumers_cwd() {
             // pane should have /tmp/bar as its cwd with the pwd command
         }
     "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None).unwrap();
+    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None).unwrap();
     assert_snapshot!(normalize_layout_debug(format!("{:#?}", layout)));
 }
 
@@ -1719,7 +1377,7 @@ fn pane_template_command_with_cwd_is_overriden_by_its_consumers_bare_cwd() {
             // pane should have /tmp/bar as its cwd with the tail command
         }
     "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None).unwrap();
+    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None).unwrap();
     assert_snapshot!(normalize_layout_debug(format!("{:#?}", layout)));
 }
 
@@ -1737,7 +1395,7 @@ fn pane_template_command_without_cwd_receives_its_consumers_bare_cwd() {
             // pane should have /tmp/bar as its cwd with the tail command
         }
     "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None).unwrap();
+    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None).unwrap();
     assert_snapshot!(normalize_layout_debug(format!("{:#?}", layout)));
 }
 
@@ -1755,7 +1413,7 @@ fn pane_template_with_bare_cwd_overriden_by_its_consumers_bare_cwd() {
             // pane should have /tmp/foo without a command
         }
     "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None).unwrap();
+    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None).unwrap();
     assert_snapshot!(normalize_layout_debug(format!("{:#?}", layout)));
 }
 
@@ -1771,7 +1429,7 @@ fn pane_template_with_bare_propagated_to_its_consumer_command_without_cwd() {
             // pane should have /tmp/foo with the tail command
         }
     "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None).unwrap();
+    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None).unwrap();
     assert_snapshot!(normalize_layout_debug(format!("{:#?}", layout)));
 }
 
@@ -1789,7 +1447,7 @@ fn pane_template_with_bare_propagated_to_its_consumer_command_with_cwd() {
             // pane should have /tmp/bar with the tail command
         }
     "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None).unwrap();
+    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None).unwrap();
     assert_snapshot!(normalize_layout_debug(format!("{:#?}", layout)));
 }
 
@@ -1805,7 +1463,7 @@ fn pane_template_with_bare_propagated_to_its_consumer_edit() {
             // pane should have /tmp/foo/bar with the edit file variant
         }
     "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None).unwrap();
+    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None).unwrap();
     assert_snapshot!(normalize_layout_debug(format!("{:#?}", layout)));
 }
 
@@ -1821,7 +1479,7 @@ fn pane_template_with_command_propagated_to_its_consumer_edit() {
             // pane should have /tmp/foo/bar with the edit file variant
         }
     "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None).unwrap();
+    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None).unwrap();
     assert_snapshot!(normalize_layout_debug(format!("{:#?}", layout)));
 }
 
@@ -1835,7 +1493,7 @@ fn global_cwd_given_to_panes_without_cwd() {
             // both should have the /tmp cwd
         }
     "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None).unwrap();
+    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None).unwrap();
     assert_snapshot!(normalize_layout_debug(format!("{:#?}", layout)));
 }
 
@@ -1848,7 +1506,7 @@ fn global_cwd_prepended_to_panes_with_cwd() {
             pane command="tail" cwd="/home/foo" // should be /home/foo because its an absolute path
         }
     "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None).unwrap();
+    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None).unwrap();
     assert_snapshot!(normalize_layout_debug(format!("{:#?}", layout)));
 }
 
@@ -1865,7 +1523,6 @@ fn global_cwd_passed_from_layout_constructor() {
     let layout = Layout::from_kdl(
         kdl_layout,
         Some("layout_file_name".into()),
-        None,
         Some(PathBuf::from("/tmp")),
     )
     .unwrap();
@@ -1886,7 +1543,6 @@ fn global_cwd_passed_from_layout_constructor_overrides_global_cwd_in_layout_file
     let layout = Layout::from_kdl(
         kdl_layout,
         Some("layout_file_name".into()),
-        None,
         Some(PathBuf::from("/tmp")),
     )
     .unwrap();
@@ -1905,7 +1561,7 @@ fn global_cwd_with_tab_cwd_given_to_panes_without_cwd() {
             // both should have the /tmp/foo cwd
         }
     "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None).unwrap();
+    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None).unwrap();
     assert_snapshot!(normalize_layout_debug(format!("{:#?}", layout)));
 }
 
@@ -1920,7 +1576,7 @@ fn tab_cwd_given_to_panes_without_cwd() {
             // both should have the /tmp cwd
         }
     "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None).unwrap();
+    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None).unwrap();
     assert_snapshot!(normalize_layout_debug(format!("{:#?}", layout)));
 }
 
@@ -1935,7 +1591,7 @@ fn tab_cwd_prepended_to_panes_with_cwd() {
             // both should have the /tmp/foo cwd
         }
     "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None).unwrap();
+    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None).unwrap();
     assert_snapshot!(normalize_layout_debug(format!("{:#?}", layout)));
 }
 
@@ -1950,7 +1606,7 @@ fn global_cwd_and_tab_cwd_prepended_to_panes_with_and_without_cwd() {
             }
         }
     "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None).unwrap();
+    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None).unwrap();
     assert_snapshot!(normalize_layout_debug(format!("{:#?}", layout)));
 }
 
@@ -1971,7 +1627,7 @@ fn global_cwd_and_tab_cwd_prepended_to_panes_with_and_without_cwd_in_pane_templa
             }
         }
     "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None).unwrap();
+    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None).unwrap();
     assert_snapshot!(normalize_layout_debug(format!("{:#?}", layout)));
 }
 
@@ -1990,375 +1646,8 @@ fn global_cwd_and_tab_cwd_prepended_to_panes_with_and_without_cwd_in_tab_templat
             }
         }
     "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None).unwrap();
+    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None).unwrap();
     assert_snapshot!(normalize_layout_debug(format!("{:#?}", layout)));
-}
-
-#[test]
-fn can_load_swap_layouts_from_a_different_file() {
-    let kdl_layout = r#"
-        layout {
-            // here we define a tab_template in the main layout and later make sure we can sue it
-            // in the swap layouts
-            tab_template name="ui" {
-               pane size=1 borderless=true {
-                   plugin location="zellij:tab-bar"
-               }
-               children
-               pane size=2 borderless=true {
-                   plugin location="zellij:status-bar"
-               }
-            }
-            pane
-        }
-    "#;
-    let kdl_swap_layout = r#"
-        swap_tiled_layout name="vertical" {
-            ui max_panes=5 {
-                pane split_direction="vertical" {
-                    pane
-                    pane { children; }
-                }
-            }
-            ui max_panes=8 {
-                pane split_direction="vertical" {
-                    pane { children; }
-                    pane { pane; pane; pane; pane; }
-                }
-            }
-            ui max_panes=12 {
-                pane split_direction="vertical" {
-                    pane { children; }
-                    pane { pane; pane; pane; pane; }
-                    pane { pane; pane; pane; pane; }
-                }
-            }
-        }
-    "#;
-    let layout = Layout::from_kdl(
-        kdl_layout,
-        Some("layout_file_name".into()),
-        Some(("swap_layout_file_name".into(), kdl_swap_layout)),
-        None,
-    )
-    .unwrap();
-    assert_snapshot!(normalize_layout_debug(format!("{:#?}", layout)));
-}
-
-#[test]
-fn can_define_stacked_children_for_pane_node() {
-    let kdl_layout = r#"
-        layout {
-           pane stacked=true {
-               pane
-               pane
-           }
-        }
-    "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None).unwrap();
-    assert_snapshot!(normalize_layout_debug(format!("{:#?}", layout)));
-}
-
-#[test]
-fn can_define_stacked_children_for_pane_template() {
-    let kdl_layout = r#"
-        layout {
-           pane_template name="stack" stacked=true {
-               children
-           }
-           stack {
-               pane
-               pane
-           }
-        }
-    "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None).unwrap();
-    assert_snapshot!(normalize_layout_debug(format!("{:#?}", layout)));
-}
-
-#[test]
-fn can_define_a_stack_with_an_expanded_pane() {
-    let kdl_layout = r#"
-        layout {
-           pane stacked=true {
-               pane
-               pane expanded=true
-               pane
-           }
-        }
-    "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None).unwrap();
-    assert_snapshot!(normalize_layout_debug(format!("{:#?}", layout)));
-}
-
-#[test]
-fn cannot_define_a_stack_orientation_for_a_non_stacked_pane() {
-    let kdl_layout = r#"
-        layout {
-           pane stack_orientation="horizontal" {
-               pane
-               pane
-           }
-        }
-    "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None);
-    assert!(layout.is_err());
-}
-
-#[test]
-fn cannot_define_a_stack_orientation_for_a_non_stacked_template() {
-    for kdl_layout in [
-        r#"layout {
-            pane_template name="plain" stack_orientation="horizontal" {
-                children
-            }
-            plain {
-                pane
-                pane
-            }
-        }"#,
-        r#"layout {
-            pane_template name="plain" {
-                children
-            }
-            plain stack_orientation="horizontal" {
-                pane
-                pane
-            }
-        }"#,
-        r#"layout {
-            pane_template name="stack" stacked=true stack_orientation="horizontal" {
-                children
-            }
-            stack stacked=false {
-                pane
-                pane
-            }
-        }"#,
-    ] {
-        let error =
-            Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None).unwrap_err();
-        assert!(
-            format!("{error:?}").contains("stack_orientation can only be set on a stacked pane"),
-            "{kdl_layout}: {error:?}"
-        );
-    }
-}
-
-#[test]
-fn cannot_define_an_invalid_stack_orientation() {
-    let kdl_layout = r#"
-        layout {
-           pane stacked=true stack_orientation="diagonal" {
-               pane
-               pane
-           }
-        }
-    "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None);
-    assert!(layout.is_err());
-}
-
-#[test]
-fn cannot_define_stacked_panes_for_bare_node() {
-    let kdl_layout = r#"
-        layout {
-           pane stacked=true
-        }
-    "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None);
-    assert!(layout.is_err(), "error provided for tab name with space");
-}
-
-#[test]
-fn cannot_define_an_expanded_pane_outside_of_a_stack() {
-    let kdl_layout = r#"
-        layout {
-            pane {
-                pane
-                pane expanded=true
-            }
-        }
-    "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None);
-    assert!(layout.is_err(), "error provided for tab name with space");
-}
-
-#[test]
-fn cannot_define_stacked_panes_with_vertical_split_direction() {
-    let kdl_layout = r#"
-        layout {
-           pane stacked=true split_direction="vertical" {
-               pane
-               pane
-           }
-        }
-    "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None);
-    assert!(layout.is_err(), "error provided for tab name with space");
-}
-
-#[test]
-fn cannot_define_stacked_panes_with_grandchildren() {
-    let kdl_layout = r#"
-        layout {
-           pane stacked=true {
-               pane {
-                   pane
-                   pane
-               }
-               pane
-           }
-        }
-    "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None);
-    assert!(layout.is_err(), "error provided for tab name with space");
-}
-
-#[test]
-fn cannot_define_stacked_panes_with_grandchildren_in_pane_template() {
-    let kdl_layout = r#"
-        layout {
-           pane_template name="stack" stacked=true {
-               children
-           }
-           stack {
-               pane
-               pane {
-                   pane
-                   pane
-               }
-           }
-        }
-    "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None);
-    assert!(layout.is_err(), "error provided for tab name with space");
-}
-
-#[test]
-fn run_plugin_location_parsing() {
-    let kdl_layout = r#"
-        layout {
-            pane {
-                plugin location="zellij:tab-bar"
-            }
-            pane {
-                plugin location="file:/path/to/my/plugin.wasm"
-            }
-            pane {
-                plugin location="file:plugin.wasm"
-            }
-            pane {
-                plugin location="file:relative/with space/plugin.wasm"
-            }
-            pane {
-                plugin location="file:///absolute/with space/plugin.wasm"
-            }
-            pane {
-                plugin location="file:c:/absolute/windows/plugin.wasm"
-            }
-            pane {
-                plugin location="filepicker"
-            }
-            pane {
-                plugin location="https://example.com/plugin.wasm"
-            }
-        }
-    "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None).unwrap();
-    let expected_layout = Layout {
-        template: Some((
-            TiledPaneLayout {
-                children: vec![
-                    TiledPaneLayout {
-                        run: Some(Run::Plugin(RunPluginOrAlias::RunPlugin(RunPlugin {
-                            _allow_exec_host_cmd: false,
-                            location: RunPluginLocation::Zellij(PluginTag::new("tab-bar")),
-                            configuration: Default::default(),
-                            ..Default::default()
-                        }))),
-                        ..Default::default()
-                    },
-                    TiledPaneLayout {
-                        run: Some(Run::Plugin(RunPluginOrAlias::RunPlugin(RunPlugin {
-                            _allow_exec_host_cmd: false,
-                            location: RunPluginLocation::File(PathBuf::from(
-                                "/path/to/my/plugin.wasm",
-                            )),
-                            configuration: Default::default(),
-                            ..Default::default()
-                        }))),
-                        ..Default::default()
-                    },
-                    TiledPaneLayout {
-                        run: Some(Run::Plugin(RunPluginOrAlias::RunPlugin(RunPlugin {
-                            _allow_exec_host_cmd: false,
-                            location: RunPluginLocation::File(PathBuf::from("plugin.wasm")),
-                            configuration: Default::default(),
-                            ..Default::default()
-                        }))),
-                        ..Default::default()
-                    },
-                    TiledPaneLayout {
-                        run: Some(Run::Plugin(RunPluginOrAlias::RunPlugin(RunPlugin {
-                            _allow_exec_host_cmd: false,
-                            location: RunPluginLocation::File(PathBuf::from(
-                                "relative/with space/plugin.wasm",
-                            )),
-                            configuration: Default::default(),
-                            ..Default::default()
-                        }))),
-                        ..Default::default()
-                    },
-                    TiledPaneLayout {
-                        run: Some(Run::Plugin(RunPluginOrAlias::RunPlugin(RunPlugin {
-                            _allow_exec_host_cmd: false,
-                            location: RunPluginLocation::File(PathBuf::from(
-                                "/absolute/with space/plugin.wasm",
-                            )),
-                            configuration: Default::default(),
-                            ..Default::default()
-                        }))),
-                        ..Default::default()
-                    },
-                    TiledPaneLayout {
-                        run: Some(Run::Plugin(RunPluginOrAlias::RunPlugin(RunPlugin {
-                            _allow_exec_host_cmd: false,
-                            location: RunPluginLocation::File(PathBuf::from(
-                                "c:/absolute/windows/plugin.wasm",
-                            )),
-                            configuration: Default::default(),
-                            ..Default::default()
-                        }))),
-                        ..Default::default()
-                    },
-                    TiledPaneLayout {
-                        run: Some(Run::Plugin(RunPluginOrAlias::Alias(PluginAlias {
-                            name: "filepicker".to_owned(),
-                            configuration: Some(PluginUserConfiguration::default()),
-                            ..Default::default()
-                        }))),
-                        ..Default::default()
-                    },
-                    TiledPaneLayout {
-                        run: Some(Run::Plugin(RunPluginOrAlias::RunPlugin(RunPlugin {
-                            _allow_exec_host_cmd: false,
-                            location: RunPluginLocation::Remote(String::from(
-                                "https://example.com/plugin.wasm",
-                            )),
-                            configuration: Default::default(),
-                            ..Default::default()
-                        }))),
-                        ..Default::default()
-                    },
-                ],
-                ..Default::default()
-            },
-            vec![],
-        )),
-        ..Default::default()
-    };
-    assert_eq!(layout, expected_layout);
 }
 
 #[cfg(unix)]
@@ -2394,7 +1683,7 @@ fn env_var_expansion() {
         old_vars.push((key, std::env::var(key).ok()));
         std::env::set_var(key, value);
     }
-    let layout = Layout::from_kdl(raw_layout, Some("layout_file_name".into()), None, None);
+    let layout = Layout::from_kdl(raw_layout, Some("layout_file_name".into()), None);
     // restore environment.
     for (key, opt) in old_vars {
         match opt {
@@ -2415,7 +1704,7 @@ fn env_var_missing() {
             pane cwd="relative"
         }
     "#;
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None);
+    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None);
     assert!(layout.is_err(), "invalid env var lookup should fail");
 }
 
@@ -2427,7 +1716,7 @@ fn layout_node_with_tab_name() {
         }
     "#;
 
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None).unwrap();
+    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None).unwrap();
 
     assert_eq!(layout.tabs.len(), 1);
     assert_eq!(layout.tabs[0].0, Some("my-layout".to_string()));
@@ -2442,25 +1731,12 @@ fn layout_node_with_split_direction() {
         }
     "#;
 
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None).unwrap();
+    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None).unwrap();
 
     assert_eq!(
         layout.tabs[0].1.children_split_direction,
         SplitDirection::Vertical
     );
-}
-
-#[test]
-fn layout_node_with_hide_floating_panes() {
-    let kdl_layout = r#"
-        layout hide_floating_panes=true {
-            pane
-        }
-    "#;
-
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None).unwrap();
-
-    assert_eq!(layout.tabs[0].1.hide_floating_panes, true);
 }
 
 #[test]
@@ -2471,7 +1747,7 @@ fn layout_node_with_cwd() {
         }
     "#;
 
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None).unwrap();
+    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None).unwrap();
 
     // Verify cwd was applied - check the first pane's run property
     assert!(layout.tabs.len() > 0);
@@ -2486,20 +1762,19 @@ fn layout_node_with_cwd() {
 #[test]
 fn layout_node_with_multiple_tab_properties() {
     let kdl_layout = r#"
-        layout name="test" split_direction="vertical" hide_floating_panes=true {
+        layout name="test" split_direction="vertical" {
             pane
             pane
         }
     "#;
 
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None).unwrap();
+    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None).unwrap();
 
     assert_eq!(layout.tabs[0].0, Some("test".to_string()));
     assert_eq!(
         layout.tabs[0].1.children_split_direction,
         SplitDirection::Vertical
     );
-    assert_eq!(layout.tabs[0].1.hide_floating_panes, true);
 }
 
 #[test]
@@ -2512,7 +1787,7 @@ fn layout_node_with_name_and_explicit_tabs_errors() {
         }
     "#;
 
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None);
+    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None);
 
     assert!(layout.is_err());
     let error_message = format!("{:?}", layout.unwrap_err());
@@ -2531,157 +1806,13 @@ fn layout_node_with_split_direction_and_explicit_tabs_errors() {
         }
     "#;
 
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None);
+    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None);
 
     assert!(layout.is_err());
     let error_message = format!("{:?}", layout.unwrap_err());
     assert!(error_message.contains(
         "split_direction' property on the layout node is treated as a tab property and cannot be used when there are explicit tab nodes"
     ));
-}
-
-#[test]
-fn layout_node_with_hide_floating_panes_and_explicit_tabs_errors() {
-    let kdl_layout = r#"
-        layout hide_floating_panes=true {
-            tab {
-                pane
-            }
-        }
-    "#;
-
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None);
-
-    assert!(layout.is_err());
-    let error_message = format!("{:?}", layout.unwrap_err());
-    assert!(error_message.contains(
-        "hide_floating_panes' property on the layout node is treated as a tab property and cannot be used when there are explicit tab nodes"
-    ));
-}
-
-#[test]
-fn layout_node_with_name_and_only_floating_panes() {
-    let kdl_layout = r#"
-        layout name="floating-only" {
-            floating_panes {
-                pane
-            }
-        }
-    "#;
-
-    let layout = Layout::from_kdl(kdl_layout, Some("layout_file_name".into()), None, None).unwrap();
-
-    // Verify the tab name was applied
-    assert_eq!(layout.tabs.len(), 1);
-    assert_eq!(layout.tabs[0].0, Some("floating-only".to_string()));
-}
-
-#[test]
-fn floating_pane_coordinates_allows_zero_percent_for_x_y() {
-    use crate::data::FloatingPaneCoordinates;
-    use crate::input::layout::PercentOrFixed;
-
-    let coords = FloatingPaneCoordinates::new(
-        Some("0%".to_string()),
-        Some("0%".to_string()),
-        Some("50%".to_string()),
-        Some("50%".to_string()),
-        None,
-        Some(false),
-    );
-
-    assert!(coords.is_some());
-    let coords = coords.unwrap();
-    assert_eq!(coords.x, Some(PercentOrFixed::Percent(0)));
-    assert_eq!(coords.y, Some(PercentOrFixed::Percent(0)));
-    assert_eq!(coords.width, Some(PercentOrFixed::Percent(50)));
-    assert_eq!(coords.height, Some(PercentOrFixed::Percent(50)));
-}
-
-#[test]
-fn floating_pane_coordinates_rejects_zero_percent_for_width() {
-    use crate::data::FloatingPaneCoordinates;
-    use crate::input::layout::PercentOrFixed;
-
-    let coords = FloatingPaneCoordinates::new(
-        Some("10%".to_string()),
-        Some("10%".to_string()),
-        Some("0%".to_string()),
-        Some("50%".to_string()),
-        None,
-        Some(false),
-    );
-
-    // Should have coords but width will be None due to rejection
-    assert!(coords.is_some());
-    let coords = coords.unwrap();
-    assert!(coords.width.is_none());
-    assert_eq!(coords.height, Some(PercentOrFixed::Percent(50)));
-}
-
-#[test]
-fn floating_pane_coordinates_rejects_zero_percent_for_height() {
-    use crate::data::FloatingPaneCoordinates;
-    use crate::input::layout::PercentOrFixed;
-
-    let coords = FloatingPaneCoordinates::new(
-        Some("10%".to_string()),
-        Some("10%".to_string()),
-        Some("50%".to_string()),
-        Some("0%".to_string()),
-        None,
-        Some(false),
-    );
-
-    // Should have coords but height will be None due to rejection
-    assert!(coords.is_some());
-    let coords = coords.unwrap();
-    assert_eq!(coords.width, Some(PercentOrFixed::Percent(50)));
-    assert!(coords.height.is_none());
-}
-
-#[test]
-fn floating_pane_coordinates_static_zero_works() {
-    use crate::data::FloatingPaneCoordinates;
-    use crate::input::layout::PercentOrFixed;
-
-    let coords = FloatingPaneCoordinates::new(
-        Some("0".to_string()),
-        Some("0".to_string()),
-        Some("100".to_string()),
-        Some("100".to_string()),
-        None,
-        Some(false),
-    );
-
-    assert!(coords.is_some());
-    let coords = coords.unwrap();
-    assert_eq!(coords.x, Some(PercentOrFixed::Fixed(0)));
-    assert_eq!(coords.y, Some(PercentOrFixed::Fixed(0)));
-    assert_eq!(coords.width, Some(PercentOrFixed::Fixed(100)));
-    assert_eq!(coords.height, Some(PercentOrFixed::Fixed(100)));
-}
-
-#[test]
-fn floating_pane_coordinates_one_percent_works() {
-    use crate::data::FloatingPaneCoordinates;
-    use crate::input::layout::PercentOrFixed;
-
-    let coords = FloatingPaneCoordinates::new(
-        Some("1%".to_string()),
-        Some("1%".to_string()),
-        Some("50%".to_string()),
-        Some("50%".to_string()),
-        None,
-        Some(false),
-    );
-
-    assert!(coords.is_some());
-    let coords = coords.unwrap();
-    assert_eq!(coords.x, Some(PercentOrFixed::Percent(1)));
-    assert_eq!(coords.y, Some(PercentOrFixed::Percent(1)));
-    assert_eq!(coords.width, Some(PercentOrFixed::Percent(50)));
-    assert_eq!(coords.height, Some(PercentOrFixed::Percent(50)));
 }
 
 #[test]
@@ -2696,69 +1827,4 @@ fn tiled_pane_still_rejects_zero_percent() {
     // But 1% should work
     let result = SplitSize::from_str("1%");
     assert!(result.is_ok());
-}
-
-fn plugin_alias_with_configuration(name: &str, configuration: &[(&str, &str)]) -> RunPluginOrAlias {
-    let configuration: BTreeMap<String, String> = configuration
-        .iter()
-        .map(|(key, value)| (key.to_string(), value.to_string()))
-        .collect();
-    RunPluginOrAlias::Alias(PluginAlias::new(name, &Some(configuration), None))
-}
-
-fn running_plugin_alias(name: &str, configuration: &[(&str, &str)]) -> Option<Run> {
-    Some(Run::Plugin(plugin_alias_with_configuration(
-        name,
-        configuration,
-    )))
-}
-
-#[test]
-fn plugin_alias_with_configuration_is_equivalent_to_running_alias_with_caller_cwd() {
-    let requested = plugin_alias_with_configuration("session-manager", &[("ignore_case", "true")]);
-    let running = running_plugin_alias(
-        "session-manager",
-        &[("ignore_case", "true"), ("caller_cwd", "/some/folder")],
-    );
-    assert!(requested.is_equivalent_to_run(&running));
-}
-
-#[test]
-fn plugin_alias_with_different_configuration_is_not_equivalent_to_running_alias() {
-    let requested = plugin_alias_with_configuration("session-manager", &[("ignore_case", "true")]);
-    let running = running_plugin_alias(
-        "session-manager",
-        &[("ignore_case", "false"), ("caller_cwd", "/some/folder")],
-    );
-    assert!(!requested.is_equivalent_to_run(&running));
-}
-
-#[test]
-fn plugin_alias_without_configuration_is_equivalent_to_running_alias_with_only_caller_cwd() {
-    let requested = RunPluginOrAlias::Alias(PluginAlias::new("session-manager", &None, None));
-    let running = running_plugin_alias("session-manager", &[("caller_cwd", "/some/folder")]);
-    assert!(requested.is_equivalent_to_run(&running));
-}
-
-#[test]
-fn plugin_alias_with_its_own_caller_cwd_is_equivalent_to_running_alias_with_another_caller_cwd() {
-    let requested = plugin_alias_with_configuration(
-        "filepicker",
-        &[("ignore_case", "true"), ("caller_cwd", "/first/folder")],
-    );
-    let running = running_plugin_alias(
-        "filepicker",
-        &[("ignore_case", "true"), ("caller_cwd", "/second/folder")],
-    );
-    assert!(requested.is_equivalent_to_run(&running));
-}
-
-#[test]
-fn plugin_aliases_with_different_names_are_not_equivalent() {
-    let requested = plugin_alias_with_configuration("session-manager", &[("ignore_case", "true")]);
-    let running = running_plugin_alias(
-        "filepicker",
-        &[("ignore_case", "true"), ("caller_cwd", "/some/folder")],
-    );
-    assert!(!requested.is_equivalent_to_run(&running));
 }

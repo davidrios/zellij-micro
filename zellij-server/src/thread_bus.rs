@@ -1,9 +1,8 @@
 //! Definitions and helpers for sending and receiving messages between threads.
 
 use crate::{
-    background_jobs::BackgroundJob, os_input_output::ServerOsApi, plugins::PluginInstruction,
-    pty::PtyInstruction, pty_writer::PtyWriteInstruction, screen::ScreenInstruction,
-    ServerInstruction,
+    background_jobs::BackgroundJob, os_input_output::ServerOsApi, pty::PtyInstruction,
+    pty_writer::PtyWriteInstruction, screen::ScreenInstruction, ServerInstruction,
 };
 use zellij_utils::errors::prelude::*;
 use zellij_utils::{channels, channels::SenderWithContext, errors::ErrorContext};
@@ -14,7 +13,6 @@ pub struct ThreadSenders {
     pub to_screen: Option<SenderWithContext<ScreenInstruction>>,
     pub to_screen_priority: Option<SenderWithContext<ScreenInstruction>>,
     pub to_pty: Option<SenderWithContext<PtyInstruction>>,
-    pub to_plugin: Option<SenderWithContext<PluginInstruction>>,
     pub to_server: Option<SenderWithContext<ServerInstruction>>,
     pub to_pty_writer: Option<SenderWithContext<PtyWriteInstruction>>,
     pub to_background_jobs: Option<SenderWithContext<BackgroundJob>>,
@@ -77,24 +75,6 @@ impl ThreadSenders {
         }
     }
 
-    pub fn send_to_plugin(&self, instruction: PluginInstruction) -> Result<()> {
-        if self.should_silently_fail {
-            let _ = self
-                .to_plugin
-                .as_ref()
-                .map(|sender| sender.send(instruction))
-                .unwrap_or_else(|| Ok(()));
-            Ok(())
-        } else {
-            self.to_plugin
-                .as_ref()
-                .context("failed to get plugin sender")?
-                .send(instruction)
-                .to_anyhow()
-                .context("failed to send message to plugin")
-        }
-    }
-
     pub fn send_to_server(&self, instruction: ServerInstruction) -> Result<()> {
         if self.should_silently_fail {
             let _ = self
@@ -146,32 +126,6 @@ impl ThreadSenders {
                 .context("failed to send message to background jobs")
         }
     }
-
-    #[allow(unused)]
-    pub fn silently_fail_on_send(mut self) -> Self {
-        // this is mostly used for the tests, see struct
-        self.should_silently_fail = true;
-        self
-    }
-    #[allow(unused)]
-    pub fn replace_to_pty_writer(
-        &mut self,
-        new_pty_writer: SenderWithContext<PtyWriteInstruction>,
-    ) {
-        // this is mostly used for the tests, see struct
-        self.to_pty_writer.replace(new_pty_writer);
-    }
-    #[allow(unused)]
-    pub fn replace_to_pty(&mut self, new_pty: SenderWithContext<PtyInstruction>) {
-        // this is mostly used for the tests, see struct
-        self.to_pty.replace(new_pty);
-    }
-
-    #[allow(unused)]
-    pub fn replace_to_plugin(&mut self, new_to_plugin: SenderWithContext<PluginInstruction>) {
-        // this is mostly used for the tests, see struct
-        self.to_plugin.replace(new_to_plugin);
-    }
 }
 
 /// A container for a receiver, OS input and the senders to a given thread
@@ -188,7 +142,6 @@ impl<T> Bus<T> {
         receivers: Vec<channels::Receiver<(T, ErrorContext)>>,
         to_screen: Option<&SenderWithContext<ScreenInstruction>>,
         to_pty: Option<&SenderWithContext<PtyInstruction>>,
-        to_plugin: Option<&SenderWithContext<PluginInstruction>>,
         to_server: Option<&SenderWithContext<ServerInstruction>>,
         to_pty_writer: Option<&SenderWithContext<PtyWriteInstruction>>,
         to_background_jobs: Option<&SenderWithContext<BackgroundJob>>,
@@ -201,7 +154,6 @@ impl<T> Bus<T> {
                 to_screen: to_screen.cloned(),
                 to_screen_priority: None,
                 to_pty: to_pty.cloned(),
-                to_plugin: to_plugin.cloned(),
                 to_server: to_server.cloned(),
                 to_pty_writer: to_pty_writer.cloned(),
                 to_background_jobs: to_background_jobs.cloned(),
@@ -226,7 +178,6 @@ impl<T> Bus<T> {
                 to_screen: None,
                 to_screen_priority: None,
                 to_pty: None,
-                to_plugin: None,
                 to_server: None,
                 to_pty_writer: None,
                 to_background_jobs: None,

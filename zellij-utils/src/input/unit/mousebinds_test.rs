@@ -1,18 +1,11 @@
 use super::super::actions::Action;
 use super::super::config::Config;
-use super::super::config_blocks::{
-    mousebind_change_kdl, mousebind_change_kdl_for, mousebinding_entries,
-};
-use super::super::config_file_edit::{apply_edits, edits_between, written_file_matches};
-use super::super::keybind_presets::{save_keybinds_as_preset, MousebindChanges};
+use super::super::keybind_presets::MousebindChanges;
 use super::super::mousebinds::*;
 use super::super::options::Options;
-use crate::data::{
-    Direction, InputMode, KeyModifier, KeybindingSource, MouseButton, MouseTarget, MouseTrigger,
-};
+use crate::data::{Direction, InputMode, KeyModifier, MouseButton, MouseTrigger};
 use kdl::KdlDocument;
 use std::collections::BTreeSet;
-use strum::IntoEnumIterator;
 
 fn defaults() -> Config {
     Config::from_default_assets().unwrap()
@@ -146,22 +139,6 @@ fn the_default_preset_reproduces_the_built_in_mouse_behaviour() {
             b(MouseButton::Left, &[KeyModifier::Ctrl], 1, true),
             Some(MouseBehaviour::ResizePane)
         );
-        assert_eq!(
-            b(MouseButton::Left, &[KeyModifier::Ctrl], 1, false),
-            Some(MouseBehaviour::DrawFloatingPane(None))
-        );
-        assert_eq!(
-            b(MouseButton::Left, &[KeyModifier::Alt], 1, false),
-            Some(MouseBehaviour::GroupToggle)
-        );
-        assert_eq!(
-            b(MouseButton::Right, &[KeyModifier::Alt], 1, false),
-            Some(MouseBehaviour::Ungroup)
-        );
-        assert_eq!(
-            b(MouseButton::Right, &[], 1, false),
-            Some(MouseBehaviour::ContextMenu)
-        );
         assert_eq!(b(MouseButton::Middle, &[], 1, false), None);
         assert_eq!(
             b(MouseButton::ScrollUp, &[], 1, false),
@@ -193,7 +170,7 @@ fn the_unlock_first_preset_has_the_same_mouse_bindings_as_the_default_preset() {
 #[test]
 fn a_users_block_is_layered_on_the_preset() {
     let config = user_config(
-        "mousebinds {\n    normal {\n        bind \"Alt Middle\" { NewTab; }\n        unbind \"Right\"\n    }\n    locked clear-defaults=true {\n    }\n}\n",
+        "mousebinds {\n    normal {\n        bind \"Alt Middle\" { NewTab; }\n        unbind \"ScrollLeft\"\n    }\n    locked clear-defaults=true {\n    }\n}\n",
     );
     assert!(matches!(
         resolved(
@@ -211,7 +188,7 @@ fn a_users_block_is_layered_on_the_preset() {
         behaviour(
             &config,
             InputMode::Normal,
-            MouseButton::Right,
+            MouseButton::ScrollLeft,
             &[],
             1,
             false
@@ -219,8 +196,15 @@ fn a_users_block_is_layered_on_the_preset() {
         None
     );
     assert_eq!(
-        behaviour(&config, InputMode::Pane, MouseButton::Right, &[], 1, false),
-        Some(MouseBehaviour::ContextMenu)
+        behaviour(
+            &config,
+            InputMode::Pane,
+            MouseButton::ScrollLeft,
+            &[],
+            1,
+            false
+        ),
+        Some(MouseBehaviour::ScrollColumns(4))
     );
     assert!(config
         .mousebinds
@@ -270,12 +254,12 @@ fn leader_values_are_used_in_mouse_triggers() {
         behaviour(
             &config,
             InputMode::Normal,
-            MouseButton::Left,
+            MouseButton::ScrollUp,
             &[KeyModifier::Ctrl],
             1,
             false
         ),
-        Some(MouseBehaviour::GroupToggle)
+        Some(MouseBehaviour::ScrollToPrompt(PromptDirection::Previous))
     );
 }
 
@@ -338,7 +322,7 @@ fn a_preset_with_its_own_mouse_bindings_replaces_the_defaults() {
         behaviour(
             &config,
             InputMode::Normal,
-            MouseButton::Right,
+            MouseButton::ScrollUp,
             &[],
             1,
             false
@@ -406,8 +390,8 @@ fn behaviours_must_be_alone_and_scrolling_needs_the_wheel() {
 fn move_pane_with_a_direction_is_the_normal_action() {
     let parsed = changes("mousebinds {\n normal {\n bind \"Alt Middle\" { MovePane \"left\"; }\n bind \"Middle\" { MovePane; }\n }\n}");
     let normal = parsed.modes.get(&InputMode::Normal).unwrap();
-    let alt_middle =
-        MouseTrigger::new(MouseButton::Middle).with_modifiers(modifiers(&[KeyModifier::Alt]));
+    let mut alt_middle = MouseTrigger::new(MouseButton::Middle);
+    alt_middle.modifiers = modifiers(&[KeyModifier::Alt]);
     assert_eq!(
         normal.bind.get(&alt_middle).map(|b| b.kind.clone()),
         Some(MouseBindingKind::Actions(vec![Action::MovePane {
@@ -432,143 +416,23 @@ fn mouse_changes_round_trip_through_kdl() {
 }
 
 #[test]
-fn a_mouse_binding_change_is_written_as_a_mousebinds_block() {
-    let trigger = MouseTrigger::parse("Alt Middle", MouseTarget::Frame).unwrap();
-    let text = mousebind_change_kdl(
-        InputMode::Normal,
-        &trigger,
-        Some(&["NewTab".to_owned()]),
-        Some(false),
-    )
-    .unwrap();
-    assert_eq!(
-        text,
-        "mousebinds {\n    normal {\n        bind \"Alt Middle\" on=\"frame\" app_first=false { NewTab; }\n    }\n}\n"
-    );
-    let unbind = mousebind_change_kdl(InputMode::Pane, &trigger, None, None).unwrap();
-    assert_eq!(
-        unbind,
-        "mousebinds {\n    pane {\n        unbind \"Alt Middle\" on=\"frame\"\n    }\n}\n"
-    );
-}
-
-#[test]
-fn a_mouse_binding_change_for_every_mode_is_written_as_a_shared_block() {
-    let trigger = MouseTrigger::parse("Middle", MouseTarget::Any).unwrap();
-    let text =
-        mousebind_change_kdl_for(None, &trigger, Some(&["NewTab".to_owned()]), None).unwrap();
-    assert_eq!(
-        text,
-        "mousebinds {\n    shared {\n        bind \"Middle\" { NewTab; }\n    }\n}\n"
-    );
-    let parsed = changes(&text);
-    for mode in InputMode::iter() {
-        assert!(
-            parsed.modes[&mode].bind.contains_key(&trigger),
-            "{:?} is missing the binding",
-            mode
-        );
-    }
-    let unbind = mousebind_change_kdl_for(None, &trigger, None, None).unwrap();
-    assert_eq!(
-        unbind,
-        "mousebinds {\n    shared {\n        unbind \"Middle\"\n    }\n}\n"
-    );
-    let parsed = changes(&unbind);
-    for mode in InputMode::iter() {
-        assert!(parsed.modes[&mode].unbind.contains(&trigger), "{:?}", mode);
-    }
-    assert!(parsed
-        .to_kdl()
-        .unwrap()
-        .to_string()
-        .contains("unbind \"Middle\""));
-}
-
-#[test]
-fn mouse_binding_entries_name_where_they_come_from() {
-    let saved = defaults();
-    let current = user_config(
-        "mousebinds {\n    normal {\n        bind \"Alt Middle\" { NewTab; }\n        unbind \"Right\"\n    }\n}\n",
-    );
-    let entries = mousebinding_entries(&saved, &current);
-    let normal: Vec<_> = entries
-        .iter()
-        .filter(|entry| entry.mode == InputMode::Normal)
-        .collect();
-    let alt_middle = normal
-        .iter()
-        .find(|entry| entry.trigger.to_kdl() == "Alt Middle")
-        .unwrap();
-    assert_eq!(alt_middle.source, KeybindingSource::User);
-    assert!(alt_middle.unsaved);
-    assert_eq!(alt_middle.preset_actions, Some(vec!["Ignore".to_owned()]));
-    let right = normal
-        .iter()
-        .find(|entry| entry.trigger.to_kdl() == "Right")
-        .unwrap();
-    assert!(right.unbound);
-    assert_eq!(right.preset_actions, Some(vec!["ContextMenu".to_owned()]));
-    let left = normal
-        .iter()
-        .find(|entry| entry.trigger.to_kdl() == "Left")
-        .unwrap();
-    assert_eq!(left.source, KeybindingSource::Preset);
-    assert!(left.app_first);
-    assert!(!left.unsaved);
-}
-
-#[test]
-fn saving_writes_the_users_mouse_bindings_and_reads_them_back() {
-    let file = "// mine\nmouse_mode true\n";
-    let saved = user_config(file);
-    let runtime = Config::from_kdl(
-        "mousebinds {\n    normal {\n        bind \"Alt Middle\" { NewTab; }\n    }\n}\n",
-        Some(saved.clone()),
-    )
-    .unwrap();
-    let edits = edits_between(&saved, &runtime);
-    let text = apply_edits(Some(file), &edits, &runtime).unwrap();
-    written_file_matches(&text, &runtime, &edits).unwrap();
-    assert!(text.starts_with("// mine\nmouse_mode true\n"));
-    assert!(text.contains("bind \"Alt Middle\" { NewTab; }"));
-    let reverted = user_config(&text);
-    let edits = edits_between(&reverted, &saved);
-    let text = apply_edits(Some(&text), &edits, &saved).unwrap();
-    assert!(!text.contains("mousebinds"));
-}
-
-#[test]
-fn save_as_preset_keeps_the_users_mouse_bindings() {
-    let dir = tempfile::tempdir().unwrap();
-    let config = user_config(
-        "mousebinds {\n    normal {\n        bind \"Alt Middle\" { NewTab; }\n    }\n}\n",
-    );
-    let path = save_keybinds_as_preset(
-        None,
-        &config.keybinds_layers.user,
-        &config.keybinds_layers.user_mouse,
-        None,
-        "mine",
-        dir.path(),
-    )
-    .unwrap();
-    let text = std::fs::read_to_string(path).unwrap();
-    assert!(text.contains("mousebinds"));
-    assert!(text.contains("Alt Middle"));
-}
-
-#[test]
 fn mouse_events_map_to_buttons_and_modifiers() {
-    use super::super::mouse::MouseEvent;
+    use super::super::mouse::{MouseEvent, MouseEventType};
     use crate::position::Position;
-    let event = MouseEvent::new_ctrl_scroll_up_event(Position::new(0, 0));
+    let mut event = MouseEvent::new();
+    event.event_type = MouseEventType::Press;
+    event.wheel_up = true;
+    event.ctrl = true;
+    event.position = Position::new(0, 0);
     assert_eq!(mouse_button_of_event(&event), Some(MouseButton::ScrollUp));
     assert_eq!(
         mouse_modifiers_of_event(&event),
         modifiers(&[KeyModifier::Ctrl])
     );
-    let event = MouseEvent::new_left_press_with_alt_event(Position::new(0, 0));
+    let mut event = MouseEvent::new();
+    event.event_type = MouseEventType::Press;
+    event.left = true;
+    event.alt = true;
     assert_eq!(mouse_button_of_event(&event), Some(MouseButton::Left));
     assert_eq!(
         mouse_modifiers_of_event(&event),
@@ -636,110 +500,11 @@ fn a_command_line_preset_keeps_user_and_layout_additions() {
         behaviour(
             &config,
             InputMode::Normal,
-            MouseButton::Right,
+            MouseButton::ScrollUp,
             &[],
             1,
             false
         ),
-        Some(MouseBehaviour::ContextMenu)
+        Some(MouseBehaviour::Scroll(3))
     );
-}
-
-#[test]
-fn ctrl_left_on_pane_content_draws_a_floating_terminal_by_default() {
-    let config = defaults();
-    for mode in [InputMode::Normal, InputMode::Locked, InputMode::Pane] {
-        assert_eq!(
-            behaviour(
-                &config,
-                mode,
-                MouseButton::Left,
-                &[KeyModifier::Ctrl],
-                1,
-                false
-            ),
-            Some(MouseBehaviour::DrawFloatingPane(None)),
-            "{:?}",
-            mode
-        );
-        assert_eq!(
-            behaviour(
-                &config,
-                mode,
-                MouseButton::Left,
-                &[KeyModifier::Ctrl],
-                1,
-                true
-            ),
-            Some(MouseBehaviour::ResizePane),
-            "{:?}",
-            mode
-        );
-    }
-}
-
-#[test]
-fn draw_floating_pane_can_name_a_plugin_with_a_configuration() {
-    let config = user_config(
-        "mousebinds {\n    normal {\n        bind \"Ctrl Alt Left\" { DrawFloatingPane \"file:/path/to/plugin.wasm\" { key \"value\"; other 2; }; }\n        bind \"Alt Shift Left\" { DrawFloatingPane \"filepicker\"; }\n    }\n}\n",
-    );
-    let drawn = behaviour(
-        &config,
-        InputMode::Normal,
-        MouseButton::Left,
-        &[KeyModifier::Ctrl, KeyModifier::Alt],
-        1,
-        false,
-    )
-    .unwrap();
-    let MouseBehaviour::DrawFloatingPane(Some(plugin)) = &drawn else {
-        panic!("expected a plugin, got {:?}", drawn);
-    };
-    assert_eq!(plugin.location_string(), "file:/path/to/plugin.wasm");
-    assert_eq!(
-        drawn.plugin_configuration().into_iter().collect::<Vec<_>>(),
-        vec![
-            ("key".to_owned(), "value".to_owned()),
-            ("other".to_owned(), "2".to_owned())
-        ]
-    );
-    assert_eq!(
-        drawn.kdl_text(),
-        "DrawFloatingPane \"file:/path/to/plugin.wasm\" { key \"value\"; other \"2\"; }"
-    );
-    let alias = behaviour(
-        &config,
-        InputMode::Normal,
-        MouseButton::Left,
-        &[KeyModifier::Alt, KeyModifier::Shift],
-        1,
-        false,
-    )
-    .unwrap();
-    assert_eq!(
-        alias,
-        MouseBehaviour::from_name_and_arguments("DrawFloatingPane", &["filepicker".to_owned()])
-            .unwrap()
-    );
-    assert_eq!(alias.kdl_text(), "DrawFloatingPane \"filepicker\"");
-}
-
-#[test]
-fn draw_floating_pane_bindings_round_trip_through_kdl() {
-    let text = "mousebinds {\n    normal {\n        bind \"Ctrl Left\" on=\"content\" { DrawFloatingPane; }\n        bind \"Ctrl Shift Left\" app_first=true { DrawFloatingPane \"filepicker\" { cwd \"/tmp\"; key \"value\"; }; }\n    }\n}\n";
-    let parsed = changes(text);
-    let written = parsed.to_kdl().unwrap().to_string();
-    assert_eq!(changes(&written), parsed);
-}
-
-#[test]
-fn draw_floating_pane_rejects_bad_arguments() {
-    assert!(parse_error(
-        "mousebinds {\n    normal {\n        bind \"Ctrl Left\" { DrawFloatingPane \"a\" \"b\"; }\n    }\n}\n"
-    )
-    .contains("DrawFloatingPane takes one plugin"));
-    assert!(parse_error(
-        "mousebinds {\n    normal {\n        bind \"Ctrl Left\" { DrawFloatingPane { key \"value\"; }; }\n    }\n}\n"
-    )
-    .contains("needs a plugin"));
 }

@@ -1,46 +1,31 @@
 mod kdl_layout_parser;
 use crate::data::ClientId;
+use crate::data::TAB_POSITION_END;
 use crate::data::{
-    BareKey, BorderStyleOverride, Direction, FloatingPaneCoordinates, InputMode, KeyWithModifier,
-    LayoutInfo, LayoutMetadata, LineStyle, MouseTarget, MouseTrigger, MultiplayerColors, Palette,
-    PaletteColor, PaneId, PaneInfo, PaneManifest, PermissionType, Resize, SessionInfo,
-    StyleDeclaration, Styling, TabInfo, ThemeHue, WebSharing, DEFAULT_STYLES,
-};
-use crate::data::{
-    ClickedPaneAction, ClickedTabAction, ContextMenuAction, ContextMenuEntry, HiddenBars,
-    TAB_POSITION_END,
+    BareKey, BorderStyleOverride, Direction, InputMode, KeyWithModifier, LayoutInfo,
+    LayoutMetadata, LineStyle, MouseTarget, MouseTrigger, MultiplayerColors, Palette, PaletteColor,
+    PaneId, PaneInfo, PaneManifest, Resize, SessionInfo, StyleDeclaration, Styling, TabInfo,
+    ThemeHue, DEFAULT_STYLES,
 };
 use crate::envs::EnvironmentVariables;
 use crate::home::{find_default_config_dir, get_layout_dir};
 use crate::input::config::{Config, ConfigError, KdlError};
-use crate::input::context_menu::{
-    context_menu_statements_against, merge_context_menu_entries, ContextMenuConfig, MenuPlacement,
-    MenuStatement, CONTEXT_MENU_SECTIONS,
-};
 use crate::input::keybind_presets::{
     BindChanges, KeybindChanges, KeybindsLayer, KeybindsSelection, MousebindChanges,
 };
 use crate::input::keybinds::Keybinds;
-use crate::input::layout::{
-    Layout, PercentOrFixed, PluginUserConfiguration, RunPlugin, RunPluginOrAlias, TabLayoutInfo,
-};
+use crate::input::layout::{Layout, TabLayoutInfo};
 use crate::input::mousebinds::{MouseBehaviour, MouseBinding, MouseBindingKind};
 use crate::input::options::{
-    Clipboard, OnForceClose, Options, PaneFrameStyle, StackListOrientation, DEFAULT_WORD_SEPARATORS,
+    Clipboard, OnForceClose, Options, PaneFrameStyle, DEFAULT_WORD_SEPARATORS,
 };
-use crate::input::permission::{GrantedPermission, PermissionCache};
-use crate::input::plugins::PluginAliases;
-use crate::input::session_suggestions::SessionSuggestionsConfig;
-use crate::input::terminal::TerminalConfig;
 use crate::input::theme::{
     FrameConfig, TerminalColors, Theme, Themes, UiConfig, TERMINAL_COLOR_NAMES,
 };
-use crate::input::web_client::WebClientConfig;
 use kdl_layout_parser::KdlLayoutParser;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::net::{IpAddr, Ipv4Addr};
+
 use strum::IntoEnumIterator;
-use uuid::Uuid;
 
 use miette::NamedSource;
 
@@ -82,9 +67,6 @@ pub fn action_without_arguments(
         "FocusNextPane" => Ok(Action::FocusNextPane),
         "FocusPreviousPane" => Ok(Action::FocusPreviousPane),
         "FocusLastPane" => Ok(Action::FocusLastPane),
-        "FocusHostSession" => Ok(Action::FocusHostSession),
-        "FocusGuestSession" => Ok(Action::FocusGuestSession),
-        "ToggleHostFullscreen" => Ok(Action::ToggleHostFullscreen),
         "SwitchFocus" => Ok(Action::SwitchFocus),
         "EditScrollback" => Ok(Action::EditScrollback { ansi: false }),
         "ScrollUp" => Ok(Action::ScrollUp),
@@ -102,15 +84,7 @@ pub fn action_without_arguments(
         "ToggleFocusFullscreen" => Ok(Action::ToggleFocusFullscreen),
         "ToggleFocusNoUiFullscreen" => Ok(Action::ToggleFocusNoUiFullscreen),
         "TogglePaneFrames" => Ok(Action::TogglePaneFrames),
-        "ToggleStackListOrientation" => Ok(Action::ToggleStackListOrientation),
         "ToggleActiveSyncTab" => Ok(Action::ToggleActiveSyncTab),
-        "TogglePaneEmbedOrFloating" => Ok(Action::TogglePaneEmbedOrFloating),
-        "ToggleFloatingPanes" => Ok(Action::ToggleFloatingPanes),
-        "ShowFloatingPanes" => Ok(Action::ShowFloatingPanes { tab_id: None }),
-        "HideFloatingPanes" => Ok(Action::HideFloatingPanes { tab_id: None }),
-        "ToggleBars" => Ok(Action::ToggleBars { bars: vec![] }),
-        "HideBars" => Ok(Action::HideBars { bars: vec![] }),
-        "ShowBars" => Ok(Action::ShowBars),
         "CloseFocus" => Ok(Action::CloseFocus),
         "UndoRenamePane" => Ok(Action::UndoRenamePane),
         "NoOp" => Ok(Action::NoOp),
@@ -124,35 +98,13 @@ pub fn action_without_arguments(
         "SetDarkTheme" => Ok(Action::SetDarkTheme),
         "SetLightTheme" => Ok(Action::SetLightTheme),
         "ToggleTheme" => Ok(Action::ToggleTheme),
-        "DismissInfoPopups" => Ok(Action::DismissInfoPopups),
-        "OpenContextMenu" => Ok(Action::OpenContextMenu),
-        "ToggleSessionCard" => Ok(Action::ToggleSessionCard),
-        "MutePane" => Ok(Action::MutePane),
-        "IgnorePaneOutput" => Ok(Action::IgnorePaneOutput),
-        "WatchPane" => Ok(Action::WatchPane),
-        "MuteTab" => Ok(Action::MuteTab),
-        "MuteSession" => Ok(Action::MuteSession),
         "ToggleSession" => Ok(Action::ToggleSession),
         "GoToPreviousSession" => Ok(Action::GoToPreviousSession),
         "GoToNextSession" => Ok(Action::GoToNextSession),
-        "GoToNextAttention" => Ok(Action::GoToNextAttention),
-        "ToggleTrayIcon" => Ok(Action::ToggleTrayIcon),
-        "OpenSessionInTerminal" => Ok(Action::OpenSessionInTerminal),
-        "ToggleMirrorResize" => Ok(Action::ToggleMirrorResize),
-        "MarkPaneSeen" => Ok(Action::MarkPaneSeen {
-            session: None,
-            pane_id: None,
-        }),
-        "MarkAllSeen" => Ok(Action::MarkAllSeen {
-            session: None,
-            this_session: false,
-        }),
         "Copy" => Ok(Action::Copy),
         "Confirm" => Ok(Action::Confirm),
         "Deny" => Ok(Action::Deny),
         "ToggleMouseMode" => Ok(Action::ToggleMouseMode),
-        "PreviousSwapLayout" => Ok(Action::PreviousSwapLayout),
-        "NextSwapLayout" => Ok(Action::NextSwapLayout),
         "Clear" => Ok(Action::ClearScreen),
         _ => Err(ConfigError::new_kdl_error(
             format!("Unsupported action: {:?}", action_name),
@@ -441,27 +393,6 @@ pub fn kdl_arguments_that_are_strings<'a>(
     Ok(args)
 }
 
-pub fn kdl_arguments_that_are_digits<'a>(
-    arguments: impl Iterator<Item = &'a KdlEntry>,
-) -> Result<Vec<i64>, ConfigError> {
-    let mut args: Vec<i64> = vec![];
-    for kdl_entry in arguments {
-        match kdl_entry.value().as_i64() {
-            Some(digit_value) => {
-                args.push(digit_value);
-            },
-            None => {
-                return Err(ConfigError::new_kdl_error(
-                    format!("Argument must be a digit"),
-                    kdl_entry.span().offset(),
-                    kdl_entry.span().len(),
-                ));
-            },
-        }
-    }
-    Ok(args)
-}
-
 pub fn kdl_child_string_value_for_entry<'a>(
     command_metadata: &'a KdlDocument,
     entry_name: &'a str,
@@ -522,8 +453,6 @@ impl Action {
     ) -> Result<Self, ConfigError> {
         match action_name {
             "WriteChars" => Ok(Action::WriteChars { chars: string }),
-            "ApplyTiledSwapLayout" => Ok(Action::ApplyTiledSwapLayout { name: string }),
-            "ApplyFloatingSwapLayout" => Ok(Action::ApplyFloatingSwapLayout { name: string }),
             "SetPaneFrameStyle" => {
                 let style = PaneFrameStyle::from_str(string.as_str()).map_err(|e| {
                     ConfigError::new_kdl_error(
@@ -636,14 +565,6 @@ impl Action {
                         direction: None,
                         pane_name: None,
                         start_suppressed: false,
-                    });
-                } else if string == "stacked" {
-                    return Ok(Action::NewStackedPane {
-                        command: None,
-                        pane_name: None,
-                        near_current_pane: false,
-                        no_focus: false,
-                        tab_id: None,
                     });
                 } else {
                     let direction = Direction::from_str(string.as_str()).map_err(|_| {
@@ -821,7 +742,6 @@ impl Action {
             Action::ToggleFocusFullscreen => Some(KdlNode::new("ToggleFocusFullscreen")),
             Action::ToggleFocusNoUiFullscreen => Some(KdlNode::new("ToggleFocusNoUiFullscreen")),
             Action::TogglePaneFrames => Some(KdlNode::new("TogglePaneFrames")),
-            Action::ToggleStackListOrientation => Some(KdlNode::new("ToggleStackListOrientation")),
             Action::SetPaneFrameStyle(style) => {
                 let mut node = KdlNode::new("SetPaneFrameStyle");
                 let style = match style {
@@ -850,34 +770,6 @@ impl Action {
                 }
                 Some(node)
             },
-            Action::TogglePaneEmbedOrFloating => Some(KdlNode::new("TogglePaneEmbedOrFloating")),
-            Action::ToggleFloatingPanes => Some(KdlNode::new("ToggleFloatingPanes")),
-            Action::ShowFloatingPanes { tab_id } => {
-                let mut node = KdlNode::new("ShowFloatingPanes");
-                if let Some(id) = tab_id {
-                    node.push(KdlValue::Base10(*id as i64));
-                }
-                Some(node)
-            },
-            Action::HideFloatingPanes { tab_id } => {
-                let mut node = KdlNode::new("HideFloatingPanes");
-                if let Some(id) = tab_id {
-                    node.push(KdlValue::Base10(*id as i64));
-                }
-                Some(node)
-            },
-            Action::ToggleBars { bars } | Action::HideBars { bars } => {
-                let name = match self {
-                    Action::ToggleBars { .. } => "ToggleBars",
-                    _ => "HideBars",
-                };
-                let mut node = KdlNode::new(name);
-                for bar in bars {
-                    node.push(bar.clone());
-                }
-                Some(node)
-            },
-            Action::ShowBars => Some(KdlNode::new("ShowBars")),
             Action::CloseFocus => Some(KdlNode::new("CloseFocus")),
             Action::PaneNameInput { input: bytes } => {
                 let mut node = KdlNode::new("PaneNameInput");
@@ -889,9 +781,6 @@ impl Action {
             Action::UndoRenamePane => Some(KdlNode::new("UndoRenamePane")),
             Action::NewTab {
                 tiled_layout: _,
-                floating_layouts: _,
-                swap_tiled_layouts: _,
-                swap_floating_layouts: _,
                 tab_name: name,
                 should_change_focus_to_new_tab,
                 cwd,
@@ -1012,106 +901,6 @@ impl Action {
                 }
                 Some(node)
             },
-            Action::NewFloatingPane {
-                command: None,
-                pane_name: None,
-                coordinates: None,
-                near_current_pane: false,
-                ..
-            } => Some(KdlNode::new("NewFloatingPane")),
-            Action::NewFloatingPane {
-                command: run_command_action,
-                pane_name: name,
-                coordinates: floating_pane_coordinates,
-                near_current_pane: false,
-                ..
-            } => {
-                let mut node = KdlNode::new("Run");
-                let mut node_children = KdlDocument::new();
-                let mut floating_pane = KdlNode::new("floating");
-                floating_pane.push(KdlValue::Bool(true));
-                node_children.nodes_mut().push(floating_pane);
-                if let Some(run_command_action) = run_command_action {
-                    node.push(run_command_action.command.display().to_string());
-                    for arg in &run_command_action.args {
-                        node.push(arg.clone());
-                    }
-                    if let Some(cwd) = &run_command_action.cwd {
-                        let mut cwd_node = KdlNode::new("cwd");
-                        cwd_node.push(cwd.display().to_string());
-                        node_children.nodes_mut().push(cwd_node);
-                    }
-                    if run_command_action.hold_on_start {
-                        let mut hos_node = KdlNode::new("start_suspended");
-                        hos_node.push(KdlValue::Bool(true));
-                        node_children.nodes_mut().push(hos_node);
-                    }
-                    if !run_command_action.hold_on_close {
-                        let mut hoc_node = KdlNode::new("close_on_exit");
-                        hoc_node.push(KdlValue::Bool(true));
-                        node_children.nodes_mut().push(hoc_node);
-                    }
-                }
-                if let Some(floating_pane_coordinates) = floating_pane_coordinates {
-                    if let Some(x) = floating_pane_coordinates.x {
-                        let mut x_node = KdlNode::new("x");
-                        match x {
-                            PercentOrFixed::Percent(x) => {
-                                x_node.push(format!("{}%", x));
-                            },
-                            PercentOrFixed::Fixed(x) => {
-                                x_node.push(KdlValue::Base10(x as i64));
-                            },
-                        };
-                        node_children.nodes_mut().push(x_node);
-                    }
-                    if let Some(y) = floating_pane_coordinates.y {
-                        let mut y_node = KdlNode::new("y");
-                        match y {
-                            PercentOrFixed::Percent(y) => {
-                                y_node.push(format!("{}%", y));
-                            },
-                            PercentOrFixed::Fixed(y) => {
-                                y_node.push(KdlValue::Base10(y as i64));
-                            },
-                        };
-                        node_children.nodes_mut().push(y_node);
-                    }
-                    if let Some(width) = floating_pane_coordinates.width {
-                        let mut width_node = KdlNode::new("width");
-                        match width {
-                            PercentOrFixed::Percent(width) => {
-                                width_node.push(format!("{}%", width));
-                            },
-                            PercentOrFixed::Fixed(width) => {
-                                width_node.push(KdlValue::Base10(width as i64));
-                            },
-                        };
-                        node_children.nodes_mut().push(width_node);
-                    }
-                    if let Some(height) = floating_pane_coordinates.height {
-                        let mut height_node = KdlNode::new("height");
-                        match height {
-                            PercentOrFixed::Percent(height) => {
-                                height_node.push(format!("{}%", height));
-                            },
-                            PercentOrFixed::Fixed(height) => {
-                                height_node.push(KdlValue::Base10(height as i64));
-                            },
-                        };
-                        node_children.nodes_mut().push(height_node);
-                    }
-                }
-                if let Some(name) = name {
-                    let mut name_node = KdlNode::new("name");
-                    name_node.push(name.clone());
-                    node_children.nodes_mut().push(name_node);
-                }
-                if !node_children.nodes().is_empty() {
-                    node.set_children(node_children);
-                }
-                Some(node)
-            },
             Action::NewInPlacePane {
                 command: run_command_action,
                 pane_name: name,
@@ -1161,53 +950,6 @@ impl Action {
                 }
                 Some(node)
             },
-            Action::NewStackedPane {
-                command: run_command_action,
-                pane_name: name,
-                near_current_pane: _,
-                ..
-            } => match run_command_action {
-                Some(run_command_action) => {
-                    let mut node = KdlNode::new("Run");
-                    let mut node_children = KdlDocument::new();
-                    node.push(run_command_action.command.display().to_string());
-                    for arg in &run_command_action.args {
-                        node.push(arg.clone());
-                    }
-                    let mut stacked_node = KdlNode::new("stacked");
-                    stacked_node.push(KdlValue::Bool(true));
-                    node_children.nodes_mut().push(stacked_node);
-                    if let Some(cwd) = &run_command_action.cwd {
-                        let mut cwd_node = KdlNode::new("cwd");
-                        cwd_node.push(cwd.display().to_string());
-                        node_children.nodes_mut().push(cwd_node);
-                    }
-                    if run_command_action.hold_on_start {
-                        let mut hos_node = KdlNode::new("start_suspended");
-                        hos_node.push(KdlValue::Bool(true));
-                        node_children.nodes_mut().push(hos_node);
-                    }
-                    if !run_command_action.hold_on_close {
-                        let mut hoc_node = KdlNode::new("close_on_exit");
-                        hoc_node.push(KdlValue::Bool(true));
-                        node_children.nodes_mut().push(hoc_node);
-                    }
-                    if let Some(name) = name {
-                        let mut name_node = KdlNode::new("name");
-                        name_node.push(name.clone());
-                        node_children.nodes_mut().push(name_node);
-                    }
-                    if !node_children.nodes().is_empty() {
-                        node.set_children(node_children);
-                    }
-                    Some(node)
-                },
-                None => {
-                    let mut node = KdlNode::new("NewPane");
-                    node.push("stacked");
-                    Some(node)
-                },
-            },
             Action::RunInBackground {
                 command: run_command_action,
             } => {
@@ -1245,11 +987,8 @@ impl Action {
                 if let Some(pos) = tab_position {
                     node.push(KdlEntry::new_prop("tab_position", *pos as i64));
                 }
-                if let Some((id, is_plugin)) = pane_id {
+                if let Some(id) = pane_id {
                     node.push(KdlEntry::new_prop("pane_id", *id as i64));
-                    if *is_plugin {
-                        node.push(KdlEntry::new_prop("is_plugin", true));
-                    }
                 }
                 if let Some(layout_info) = layout {
                     node.push(KdlEntry::new_prop("layout", layout_info.name()));
@@ -1259,110 +998,6 @@ impl Action {
                         "cwd",
                         cwd_path.to_string_lossy().to_string(),
                     ));
-                }
-                Some(node)
-            },
-            Action::LaunchOrFocusPlugin {
-                plugin: run_plugin_or_alias,
-                should_float,
-                move_to_focused_tab,
-                should_open_in_place,
-                close_replaced_pane,
-                skip_cache: skip_plugin_cache,
-                ..
-            } => {
-                let mut node = KdlNode::new("LaunchOrFocusPlugin");
-                let mut node_children = KdlDocument::new();
-                let location = run_plugin_or_alias.location_string();
-                node.push(location);
-                if *should_float {
-                    let mut should_float_node = KdlNode::new("floating");
-                    should_float_node.push(KdlValue::Bool(true));
-                    node_children.nodes_mut().push(should_float_node);
-                }
-                if *move_to_focused_tab {
-                    let mut move_to_focused_tab_node = KdlNode::new("move_to_focused_tab");
-                    move_to_focused_tab_node.push(KdlValue::Bool(true));
-                    node_children.nodes_mut().push(move_to_focused_tab_node);
-                }
-                if *should_open_in_place {
-                    let mut should_open_in_place_node = KdlNode::new("in_place");
-                    should_open_in_place_node.push(KdlValue::Bool(true));
-                    node_children.nodes_mut().push(should_open_in_place_node);
-                }
-                if *close_replaced_pane {
-                    let mut crp_node = KdlNode::new("close_replaced_pane");
-                    crp_node.push(KdlValue::Bool(true));
-                    node_children.nodes_mut().push(crp_node);
-                }
-                if *skip_plugin_cache {
-                    let mut skip_plugin_cache_node = KdlNode::new("skip_plugin_cache");
-                    skip_plugin_cache_node.push(KdlValue::Bool(true));
-                    node_children.nodes_mut().push(skip_plugin_cache_node);
-                }
-                if let Some(configuration) = run_plugin_or_alias.get_configuration() {
-                    for (config_key, config_value) in configuration.inner().iter() {
-                        let mut node = KdlNode::new(config_key.clone());
-                        node.push(config_value.clone());
-                        node_children.nodes_mut().push(node);
-                    }
-                }
-                if !node_children.nodes().is_empty() {
-                    node.set_children(node_children);
-                }
-                Some(node)
-            },
-            Action::LaunchPlugin {
-                plugin: run_plugin_or_alias,
-                should_float,
-                should_open_in_place,
-                close_replaced_pane,
-                skip_cache: skip_plugin_cache,
-                cwd,
-                ..
-            } => {
-                let mut node = KdlNode::new("LaunchPlugin");
-                let mut node_children = KdlDocument::new();
-                let location = run_plugin_or_alias.location_string();
-                node.push(location);
-                if *should_float {
-                    let mut should_float_node = KdlNode::new("floating");
-                    should_float_node.push(KdlValue::Bool(true));
-                    node_children.nodes_mut().push(should_float_node);
-                }
-                if *should_open_in_place {
-                    let mut should_open_in_place_node = KdlNode::new("in_place");
-                    should_open_in_place_node.push(KdlValue::Bool(true));
-                    node_children.nodes_mut().push(should_open_in_place_node);
-                }
-                if *close_replaced_pane {
-                    let mut crp_node = KdlNode::new("close_replaced_pane");
-                    crp_node.push(KdlValue::Bool(true));
-                    node_children.nodes_mut().push(crp_node);
-                }
-                if *skip_plugin_cache {
-                    let mut skip_plugin_cache_node = KdlNode::new("skip_plugin_cache");
-                    skip_plugin_cache_node.push(KdlValue::Bool(true));
-                    node_children.nodes_mut().push(skip_plugin_cache_node);
-                }
-                if let Some(cwd) = &cwd {
-                    let mut cwd_node = KdlNode::new("cwd");
-                    cwd_node.push(cwd.display().to_string());
-                    node_children.nodes_mut().push(cwd_node);
-                } else if let Some(cwd) = run_plugin_or_alias.get_initial_cwd() {
-                    let mut cwd_node = KdlNode::new("cwd");
-                    cwd_node.push(cwd.display().to_string());
-                    node_children.nodes_mut().push(cwd_node);
-                }
-                if let Some(configuration) = run_plugin_or_alias.get_configuration() {
-                    for (config_key, config_value) in configuration.inner().iter() {
-                        let mut node = KdlNode::new(config_key.clone());
-                        node.push(config_value.clone());
-                        node_children.nodes_mut().push(node);
-                    }
-                }
-                if !node_children.nodes().is_empty() {
-                    node.set_children(node_children);
                 }
                 Some(node)
             },
@@ -1393,173 +1028,30 @@ impl Action {
                 Some(node)
             },
             Action::ToggleMouseMode => Some(KdlNode::new("ToggleMouseMode")),
-            Action::PreviousSwapLayout => Some(KdlNode::new("PreviousSwapLayout")),
-            Action::NextSwapLayout => Some(KdlNode::new("NextSwapLayout")),
-            Action::ApplyTiledSwapLayout { name } => {
-                let mut node = KdlNode::new("ApplyTiledSwapLayout");
-                node.push(name.clone());
-                Some(node)
-            },
-            Action::ApplyFloatingSwapLayout { name } => {
-                let mut node = KdlNode::new("ApplyFloatingSwapLayout");
-                node.push(name.clone());
-                Some(node)
-            },
             Action::BreakPane => Some(KdlNode::new("BreakPane")),
             Action::BreakPaneRight => Some(KdlNode::new("BreakPaneRight")),
             Action::BreakPaneLeft => Some(KdlNode::new("BreakPaneLeft")),
-            Action::KeybindPipe {
-                name,
-                payload,
-                args: _, // currently unsupported
-                plugin,
-                configuration,
-                launch_new,
-                skip_cache,
-                floating,
-                in_place: _, // currently unsupported
-                cwd,
-                pane_title,
-                plugin_id,
-            } => {
-                if plugin_id.is_some() {
-                    log::warn!("Not serializing temporary keybinding MessagePluginId");
-                    return None;
-                }
-                let mut node = KdlNode::new("MessagePlugin");
-                let mut node_children = KdlDocument::new();
-                if let Some(plugin) = plugin {
-                    node.push(plugin.clone());
-                }
-                if let Some(name) = name {
-                    let mut name_node = KdlNode::new("name");
-                    name_node.push(name.clone());
-                    node_children.nodes_mut().push(name_node);
-                }
-                if let Some(cwd) = cwd {
-                    let mut cwd_node = KdlNode::new("cwd");
-                    cwd_node.push(cwd.display().to_string());
-                    node_children.nodes_mut().push(cwd_node);
-                }
-                if let Some(payload) = payload {
-                    let mut payload_node = KdlNode::new("payload");
-                    payload_node.push(payload.clone());
-                    node_children.nodes_mut().push(payload_node);
-                }
-                if *launch_new {
-                    let mut launch_new_node = KdlNode::new("launch_new");
-                    launch_new_node.push(KdlValue::Bool(true));
-                    node_children.nodes_mut().push(launch_new_node);
-                }
-                if *skip_cache {
-                    let mut skip_cache_node = KdlNode::new("skip_cache");
-                    skip_cache_node.push(KdlValue::Bool(true));
-                    node_children.nodes_mut().push(skip_cache_node);
-                }
-                if let Some(floating) = floating {
-                    let mut floating_node = KdlNode::new("floating");
-                    floating_node.push(KdlValue::Bool(*floating));
-                    node_children.nodes_mut().push(floating_node);
-                }
-                if let Some(title) = pane_title {
-                    let mut title_node = KdlNode::new("title");
-                    title_node.push(title.clone());
-                    node_children.nodes_mut().push(title_node);
-                }
-                if let Some(configuration) = configuration {
-                    // we do this because the constructor removes the relevant config fields from
-                    // above, otherwise we would have duplicates
-                    let configuration = PluginUserConfiguration::new(configuration.clone());
-                    let configuration = configuration.inner();
-                    for (config_key, config_value) in configuration.iter() {
-                        let mut node = KdlNode::new(config_key.clone());
-                        node.push(config_value.clone());
-                        node_children.nodes_mut().push(node);
-                    }
-                }
-                if !node_children.nodes().is_empty() {
-                    node.set_children(node_children);
-                }
-                Some(node)
-            },
-            Action::TogglePanePinned => Some(KdlNode::new("TogglePanePinned")),
-            Action::TogglePaneInGroup => Some(KdlNode::new("TogglePaneInGroup")),
-            Action::ToggleGroupMarking => Some(KdlNode::new("ToggleGroupMarking")),
             Action::SetDarkTheme => Some(KdlNode::new("SetDarkTheme")),
             Action::SetLightTheme => Some(KdlNode::new("SetLightTheme")),
             Action::ToggleTheme => Some(KdlNode::new("ToggleTheme")),
-            Action::DismissInfoPopups => Some(KdlNode::new("DismissInfoPopups")),
-            Action::OpenContextMenu => Some(KdlNode::new("OpenContextMenu")),
-            Action::ToggleSessionCard => Some(KdlNode::new("ToggleSessionCard")),
-            Action::MutePane => Some(KdlNode::new("MutePane")),
-            Action::IgnorePaneOutput => Some(KdlNode::new("IgnorePaneOutput")),
-            Action::WatchPane => Some(KdlNode::new("WatchPane")),
-            Action::MuteTab => Some(KdlNode::new("MuteTab")),
-            Action::MuteSession => Some(KdlNode::new("MuteSession")),
             Action::ToggleSession => Some(KdlNode::new("ToggleSession")),
             Action::GoToPreviousSession => Some(KdlNode::new("GoToPreviousSession")),
             Action::GoToNextSession => Some(KdlNode::new("GoToNextSession")),
-            Action::GoToNextAttention => Some(KdlNode::new("GoToNextAttention")),
-            Action::ToggleTrayIcon => Some(KdlNode::new("ToggleTrayIcon")),
-            Action::OpenSessionInTerminal => Some(KdlNode::new("OpenSessionInTerminal")),
-            Action::ToggleMirrorResize => Some(KdlNode::new("ToggleMirrorResize")),
-            Action::MarkPaneSeen {
-                session: None,
-                pane_id: None,
-            } => Some(KdlNode::new("MarkPaneSeen")),
-            Action::MarkAllSeen {
-                session: None,
-                this_session,
-            } => {
-                let mut node = KdlNode::new("MarkAllSeen");
-                if *this_session {
-                    node.push(KdlEntry::new_prop("this_session", true));
-                }
-                Some(node)
-            },
-            Action::FocusHostSession => Some(KdlNode::new("FocusHostSession")),
-            Action::FocusGuestSession => Some(KdlNode::new("FocusGuestSession")),
-            Action::ToggleHostFullscreen => Some(KdlNode::new("ToggleHostFullscreen")),
             Action::CloseFocusByPaneId { pane_id }
             | Action::ToggleFocusFullscreenByPaneId { pane_id }
-            | Action::TogglePaneEmbedOrFloatingByPaneId { pane_id }
-            | Action::TogglePanePinnedByPaneId { pane_id }
-            | Action::TogglePaneInGroupByPaneId { pane_id }
-            | Action::MutePaneByPaneId { pane_id }
-            | Action::IgnorePaneOutputByPaneId { pane_id }
-            | Action::WatchPaneByPaneId { pane_id }
-            | Action::HideBarByPaneId { pane_id }
-            | Action::PasteFromClipboardByPaneId { pane_id }
-            | Action::ToggleStackListOrientationByPaneId { pane_id }
             | Action::StartRenamePaneByPaneId { pane_id } => {
                 let name = match self {
                     Action::CloseFocusByPaneId { .. } => "CloseFocusByPaneId",
                     Action::ToggleFocusFullscreenByPaneId { .. } => "ToggleFocusFullscreenByPaneId",
-                    Action::TogglePaneEmbedOrFloatingByPaneId { .. } => {
-                        "TogglePaneEmbedOrFloatingByPaneId"
-                    },
-                    Action::TogglePanePinnedByPaneId { .. } => "TogglePanePinnedByPaneId",
-                    Action::TogglePaneInGroupByPaneId { .. } => "TogglePaneInGroupByPaneId",
-                    Action::MutePaneByPaneId { .. } => "MutePaneByPaneId",
-                    Action::IgnorePaneOutputByPaneId { .. } => "IgnorePaneOutputByPaneId",
-                    Action::WatchPaneByPaneId { .. } => "WatchPaneByPaneId",
-                    Action::HideBarByPaneId { .. } => "HideBarByPaneId",
-                    Action::PasteFromClipboardByPaneId { .. } => "PasteFromClipboardByPaneId",
-                    Action::ToggleStackListOrientationByPaneId { .. } => {
-                        "ToggleStackListOrientationByPaneId"
-                    },
                     _ => "StartRenamePaneByPaneId",
                 };
                 let mut node = KdlNode::new(name);
                 node.push(pane_id.to_string());
                 Some(node)
             },
-            Action::CloseTabById { id }
-            | Action::StartRenameTabByTabId { id }
-            | Action::MuteTabByTabId { id } => {
+            Action::CloseTabById { id } | Action::StartRenameTabByTabId { id } => {
                 let name = match self {
                     Action::CloseTabById { .. } => "CloseTabById",
-                    Action::MuteTabByTabId { .. } => "MuteTabByTabId",
                     _ => "StartRenameTabByTabId",
                 };
                 let mut node = KdlNode::new(name);
@@ -1729,7 +1221,7 @@ impl TryFrom<(&str, &KdlDocument)> for PaletteColor {
             Ok(PaletteColor::EightBit(channel(Some(n))?))
         } else if let Some(colour) = kdl_first_entry_as_string!(color)
             .filter(|_| entry_count == 1)
-            .and_then(crate::input::config_blocks::parse_colour)
+            .and_then(parse_colour)
         {
             Ok(colour)
         } else {
@@ -1862,15 +1354,6 @@ impl TryFrom<(&KdlNode, &Options)> for Action {
             "FocusLastPane" => {
                 parse_kdl_action_arguments!(action_name, action_arguments, kdl_action)
             },
-            "FocusHostSession" => {
-                parse_kdl_action_arguments!(action_name, action_arguments, kdl_action)
-            },
-            "FocusGuestSession" => {
-                parse_kdl_action_arguments!(action_name, action_arguments, kdl_action)
-            },
-            "ToggleHostFullscreen" => {
-                parse_kdl_action_arguments!(action_name, action_arguments, kdl_action)
-            },
             "SwitchFocus" => parse_kdl_action_arguments!(action_name, action_arguments, kdl_action),
             "EditScrollback" => {
                 let ansi = crate::kdl_get_bool_property_or_child_value!(kdl_action, "ansi")
@@ -1918,41 +1401,9 @@ impl TryFrom<(&KdlNode, &Options)> for Action {
             "TogglePaneFrames" => {
                 parse_kdl_action_arguments!(action_name, action_arguments, kdl_action)
             },
-            "ToggleStackListOrientation" => {
-                parse_kdl_action_arguments!(action_name, action_arguments, kdl_action)
-            },
             "ToggleActiveSyncTab" => {
                 parse_kdl_action_arguments!(action_name, action_arguments, kdl_action)
             },
-            "TogglePaneEmbedOrFloating" => {
-                parse_kdl_action_arguments!(action_name, action_arguments, kdl_action)
-            },
-            "ToggleFloatingPanes" => {
-                parse_kdl_action_arguments!(action_name, action_arguments, kdl_action)
-            },
-            "ShowFloatingPanes" => {
-                let tab_id = action_arguments
-                    .first()
-                    .and_then(|v| v.value().as_i64())
-                    .map(|n| n as usize);
-                Ok(Action::ShowFloatingPanes { tab_id })
-            },
-            "HideFloatingPanes" => {
-                let tab_id = action_arguments
-                    .first()
-                    .and_then(|v| v.value().as_i64())
-                    .map(|n| n as usize);
-                Ok(Action::HideFloatingPanes { tab_id })
-            },
-            "ToggleBars" | "HideBars" => {
-                let bars = kdl_arguments_that_are_strings(action_arguments.iter().copied())?;
-                if action_name == "ToggleBars" {
-                    Ok(Action::ToggleBars { bars })
-                } else {
-                    Ok(Action::HideBars { bars })
-                }
-            },
-            "ShowBars" => parse_kdl_action_arguments!(action_name, action_arguments, kdl_action),
             "CloseFocus" => parse_kdl_action_arguments!(action_name, action_arguments, kdl_action),
             "UndoRenamePane" => {
                 parse_kdl_action_arguments!(action_name, action_arguments, kdl_action)
@@ -1983,36 +1434,8 @@ impl TryFrom<(&KdlNode, &Options)> for Action {
             "ToggleTheme" => {
                 parse_kdl_action_arguments!(action_name, action_arguments, kdl_action)
             },
-            "DismissInfoPopups" => {
+            "ToggleSession" | "GoToPreviousSession" | "GoToNextSession" => {
                 parse_kdl_action_arguments!(action_name, action_arguments, kdl_action)
-            },
-            "OpenContextMenu" => {
-                parse_kdl_action_arguments!(action_name, action_arguments, kdl_action)
-            },
-            "ToggleSessionCard"
-            | "MutePane"
-            | "IgnorePaneOutput"
-            | "WatchPane"
-            | "MuteTab"
-            | "MuteSession"
-            | "ToggleSession"
-            | "GoToPreviousSession"
-            | "GoToNextSession"
-            | "GoToNextAttention"
-            | "ToggleTrayIcon"
-            | "OpenSessionInTerminal"
-            | "ToggleMirrorResize"
-            | "MarkPaneSeen" => {
-                parse_kdl_action_arguments!(action_name, action_arguments, kdl_action)
-            },
-            "MarkAllSeen" => {
-                let this_session =
-                    crate::kdl_get_bool_property_or_child_value!(kdl_action, "this_session")
-                        .unwrap_or(false);
-                Ok(Action::MarkAllSeen {
-                    session: None,
-                    this_session,
-                })
             },
             "SwitchSession" => {
                 let name = kdl_get_string_property_or_child_value!(kdl_action, "name")
@@ -2027,10 +1450,6 @@ impl TryFrom<(&KdlNode, &Options)> for Action {
                         .map(|i| i as usize);
                 let pane_id = crate::kdl_get_int_property_or_child_value!(kdl_action, "pane_id")
                     .map(|i| i as u32);
-                let is_plugin =
-                    crate::kdl_get_bool_property_or_child_value!(kdl_action, "is_plugin")
-                        .unwrap_or(false);
-                let pane_id_tuple = pane_id.map(|id| (id, is_plugin));
 
                 // Parse layout
                 let layout = if let Some(layout_str) =
@@ -2056,7 +1475,7 @@ impl TryFrom<(&KdlNode, &Options)> for Action {
                 Ok(Action::SwitchSession {
                     name,
                     tab_position,
-                    pane_id: pane_id_tuple,
+                    pane_id,
                     layout,
                     cwd,
                     close_current,
@@ -2145,9 +1564,6 @@ impl TryFrom<(&KdlNode, &Options)> for Action {
                 if command_metadata.is_none() {
                     return Ok(Action::NewTab {
                         tiled_layout: None,
-                        floating_layouts: vec![],
-                        swap_tiled_layouts: None,
-                        swap_floating_layouts: None,
                         tab_name: None,
                         should_change_focus_to_new_tab: true,
                         cwd: None,
@@ -2174,7 +1590,7 @@ impl TryFrom<(&KdlNode, &Options)> for Action {
                     .layout_dir
                     .clone()
                     .or_else(|| get_layout_dir(find_default_config_dir()));
-                let (path_to_raw_layout, raw_layout, swap_layouts) =
+                let (path_to_raw_layout, raw_layout) =
                     Layout::stringified_from_path_or_default(layout.as_ref(), layout_dir).map_err(
                         |e| {
                             ConfigError::new_kdl_error(
@@ -2185,22 +1601,14 @@ impl TryFrom<(&KdlNode, &Options)> for Action {
                         },
                     )?;
 
-                let layout = Layout::from_str(
-                    &raw_layout,
-                    path_to_raw_layout,
-                    swap_layouts.as_ref().map(|(f, p)| (f.as_str(), p.as_str())),
-                    cwd.clone(),
-                )
-                .map_err(|e| {
-                    ConfigError::new_kdl_error(
-                        format!("Failed to load layout: {}", e),
-                        kdl_action.span().offset(),
-                        kdl_action.span().len(),
-                    )
-                })?;
-
-                let swap_tiled_layouts = Some(layout.swap_tiled_layouts.clone());
-                let swap_floating_layouts = Some(layout.swap_floating_layouts.clone());
+                let layout = Layout::from_str(&raw_layout, path_to_raw_layout, cwd.clone())
+                    .map_err(|e| {
+                        ConfigError::new_kdl_error(
+                            format!("Failed to load layout: {}", e),
+                            kdl_action.span().offset(),
+                            kdl_action.span().len(),
+                        )
+                    })?;
 
                 let mut tabs = layout.tabs();
                 if tabs.len() > 1 {
@@ -2210,15 +1618,12 @@ impl TryFrom<(&KdlNode, &Options)> for Action {
                         kdl_action.span().len(),
                     ));
                 } else if !tabs.is_empty() {
-                    let (tab_name, layout, floating_panes_layout) = tabs.drain(..).next().unwrap();
+                    let (tab_name, layout) = tabs.drain(..).next().unwrap();
                     let name = tab_name.or(name);
                     let should_change_focus_to_new_tab = layout.focus.unwrap_or(true);
 
                     Ok(Action::NewTab {
                         tiled_layout: Some(layout),
-                        floating_layouts: floating_panes_layout,
-                        swap_tiled_layouts,
-                        swap_floating_layouts,
                         tab_name: name,
                         should_change_focus_to_new_tab,
                         cwd,
@@ -2226,14 +1631,11 @@ impl TryFrom<(&KdlNode, &Options)> for Action {
                         first_pane_unblock_condition: None,
                     })
                 } else {
-                    let (layout, floating_panes_layout) = layout.new_tab();
+                    let layout = layout.new_tab();
                     let should_change_focus_to_new_tab = layout.focus.unwrap_or(true);
 
                     Ok(Action::NewTab {
                         tiled_layout: Some(layout),
-                        floating_layouts: floating_panes_layout,
-                        swap_tiled_layouts,
-                        swap_floating_layouts,
                         tab_name: name,
                         should_change_focus_to_new_tab,
                         cwd,
@@ -2248,7 +1650,6 @@ impl TryFrom<(&KdlNode, &Options)> for Action {
                     return Ok(Action::OverrideLayout {
                         tabs: vec![],
                         retain_existing_terminal_panes: false,
-                        retain_existing_plugin_panes: false,
                         apply_only_to_active_tab: false,
                     });
                 }
@@ -2271,11 +1672,6 @@ impl TryFrom<(&KdlNode, &Options)> for Action {
                         kdl_child_bool_value_for_entry(c_m, "retain_existing_terminal_panes")
                     })
                     .unwrap_or(false);
-                let retain_existing_plugin_panes = command_metadata
-                    .and_then(|c_m| {
-                        kdl_child_bool_value_for_entry(c_m, "retain_existing_plugin_panes")
-                    })
-                    .unwrap_or(false);
                 let apply_only_to_active_tab = command_metadata
                     .and_then(|c_m| kdl_child_bool_value_for_entry(c_m, "apply_only_to_active_tab"))
                     .unwrap_or(false);
@@ -2284,7 +1680,7 @@ impl TryFrom<(&KdlNode, &Options)> for Action {
                     .layout_dir
                     .clone()
                     .or_else(|| get_layout_dir(find_default_config_dir()));
-                let (path_to_raw_layout, raw_layout, swap_layouts) =
+                let (path_to_raw_layout, raw_layout) =
                     Layout::stringified_from_path_or_default(layout.as_ref(), layout_dir).map_err(
                         |e| {
                             ConfigError::new_kdl_error(
@@ -2295,22 +1691,14 @@ impl TryFrom<(&KdlNode, &Options)> for Action {
                         },
                     )?;
 
-                let layout = Layout::from_str(
-                    &raw_layout,
-                    path_to_raw_layout,
-                    swap_layouts.as_ref().map(|(f, p)| (f.as_str(), p.as_str())),
-                    cwd.clone(),
-                )
-                .map_err(|e| {
-                    ConfigError::new_kdl_error(
-                        format!("Failed to load layout: {}", e),
-                        kdl_action.span().offset(),
-                        kdl_action.span().len(),
-                    )
-                })?;
-
-                let swap_tiled_layouts = Some(layout.swap_tiled_layouts.clone());
-                let swap_floating_layouts = Some(layout.swap_floating_layouts.clone());
+                let layout = Layout::from_str(&raw_layout, path_to_raw_layout, cwd.clone())
+                    .map_err(|e| {
+                        ConfigError::new_kdl_error(
+                            format!("Failed to load layout: {}", e),
+                            kdl_action.span().offset(),
+                            kdl_action.span().len(),
+                        )
+                    })?;
 
                 let mut tabs = layout.tabs();
                 if tabs.len() > 1 {
@@ -2320,40 +1708,32 @@ impl TryFrom<(&KdlNode, &Options)> for Action {
                         kdl_action.span().len(),
                     ));
                 } else if !tabs.is_empty() {
-                    let (tab_name, layout, floating_panes_layout) = tabs.drain(..).next().unwrap();
+                    let (tab_name, layout) = tabs.drain(..).next().unwrap();
                     let name = tab_name.or(name);
 
                     let tab_layout_info = TabLayoutInfo {
                         tab_index: 0,
                         tab_name: name,
                         tiled_layout: layout,
-                        floating_layouts: floating_panes_layout,
-                        swap_tiled_layouts,
-                        swap_floating_layouts,
                     };
 
                     Ok(Action::OverrideLayout {
                         tabs: vec![tab_layout_info],
                         retain_existing_terminal_panes,
-                        retain_existing_plugin_panes,
                         apply_only_to_active_tab,
                     })
                 } else {
-                    let (layout, floating_panes_layout) = layout.new_tab();
+                    let layout = layout.new_tab();
 
                     let tab_layout_info = TabLayoutInfo {
                         tab_index: 0,
                         tab_name: name,
                         tiled_layout: layout,
-                        floating_layouts: floating_panes_layout,
-                        swap_tiled_layouts,
-                        swap_floating_layouts,
                     };
 
                     Ok(Action::OverrideLayout {
                         tabs: vec![tab_layout_info],
                         retain_existing_terminal_panes,
-                        retain_existing_plugin_panes,
                         apply_only_to_active_tab,
                     })
                 }
@@ -2401,17 +1781,11 @@ impl TryFrom<(&KdlNode, &Options)> for Action {
                 let hold_on_start = command_metadata
                     .and_then(|c_m| kdl_child_bool_value_for_entry(c_m, "start_suspended"))
                     .unwrap_or(false);
-                let floating = command_metadata
-                    .and_then(|c_m| kdl_child_bool_value_for_entry(c_m, "floating"))
-                    .unwrap_or(false);
                 let in_place = command_metadata
                     .and_then(|c_m| kdl_child_bool_value_for_entry(c_m, "in_place"))
                     .unwrap_or(false);
                 let close_replaced_pane = command_metadata
                     .and_then(|c_m| kdl_child_bool_value_for_entry(c_m, "close_replaced_pane"))
-                    .unwrap_or(false);
-                let stacked = command_metadata
-                    .and_then(|c_m| kdl_child_bool_value_for_entry(c_m, "stacked"))
                     .unwrap_or(false);
                 let background = command_metadata
                     .and_then(|c_m| kdl_child_bool_value_for_entry(c_m, "background"))
@@ -2435,20 +1809,6 @@ impl TryFrom<(&KdlNode, &Options)> for Action {
                     hold_on_start,
                     ..Default::default()
                 };
-                let x = command_metadata
-                    .and_then(|c_m| kdl_child_string_value_for_entry(c_m, "x"))
-                    .map(|s| s.to_owned());
-                let y = command_metadata
-                    .and_then(|c_m| kdl_child_string_value_for_entry(c_m, "y"))
-                    .map(|s| s.to_owned());
-                let width = command_metadata
-                    .and_then(|c_m| kdl_child_string_value_for_entry(c_m, "width"))
-                    .map(|s| s.to_owned());
-                let height = command_metadata
-                    .and_then(|c_m| kdl_child_string_value_for_entry(c_m, "height"))
-                    .map(|s| s.to_owned());
-                let pinned =
-                    command_metadata.and_then(|c_m| kdl_child_bool_value_for_entry(c_m, "pinned"));
                 let borderless = command_metadata
                     .and_then(|c_m| kdl_child_bool_value_for_entry(c_m, "borderless"));
                 let border_style = match command_metadata {
@@ -2458,19 +1818,7 @@ impl TryFrom<(&KdlNode, &Options)> for Action {
                     },
                     None => None,
                 };
-                if floating {
-                    Ok(Action::NewFloatingPane {
-                        command: Some(run_command_action),
-                        pane_name: name,
-                        coordinates: FloatingPaneCoordinates::merge_border_style(
-                            FloatingPaneCoordinates::new(x, y, width, height, pinned, borderless),
-                            border_style,
-                        ),
-                        near_current_pane: false,
-                        no_focus: false,
-                        tab_id: None,
-                    })
-                } else if in_place {
+                if in_place {
                     Ok(Action::NewInPlacePane {
                         command: Some(run_command_action),
                         pane_name: name,
@@ -2480,14 +1828,6 @@ impl TryFrom<(&KdlNode, &Options)> for Action {
                         close_replaced_pane,
                         tab_id: None,
                     })
-                } else if stacked {
-                    Ok(Action::NewStackedPane {
-                        command: Some(run_command_action),
-                        pane_name: name,
-                        near_current_pane: false,
-                        no_focus: false,
-                        tab_id: None,
-                    })
                 } else {
                     Ok(Action::NewTiledPane {
                         direction,
@@ -2495,128 +1835,11 @@ impl TryFrom<(&KdlNode, &Options)> for Action {
                         pane_name: name,
                         near_current_pane: false,
                         no_focus: false,
-                        borderless: None,
+                        borderless,
                         border_style,
                         tab_id: None,
                     })
                 }
-            },
-            "LaunchOrFocusPlugin" => {
-                let arguments = action_arguments.iter().copied();
-                let mut args = kdl_arguments_that_are_strings(arguments)?;
-                if args.is_empty() {
-                    return Err(ConfigError::new_kdl_error(
-                        "No plugin found to launch in LaunchOrFocusPlugin".into(),
-                        kdl_action.span().offset(),
-                        kdl_action.span().len(),
-                    ));
-                }
-                let plugin_path = args.remove(0);
-
-                let command_metadata = action_children.iter().next();
-                let should_float = command_metadata
-                    .and_then(|c_m| kdl_child_bool_value_for_entry(c_m, "floating"))
-                    .unwrap_or(false);
-                let move_to_focused_tab = command_metadata
-                    .and_then(|c_m| kdl_child_bool_value_for_entry(c_m, "move_to_focused_tab"))
-                    .unwrap_or(false);
-                let should_open_in_place = command_metadata
-                    .and_then(|c_m| kdl_child_bool_value_for_entry(c_m, "in_place"))
-                    .unwrap_or(false);
-                let close_replaced_pane = command_metadata
-                    .and_then(|c_m| kdl_child_bool_value_for_entry(c_m, "close_replaced_pane"))
-                    .unwrap_or(false);
-                let skip_plugin_cache = command_metadata
-                    .and_then(|c_m| kdl_child_bool_value_for_entry(c_m, "skip_plugin_cache"))
-                    .unwrap_or(false);
-                let current_dir = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-                let configuration = KdlLayoutParser::parse_plugin_user_configuration(&kdl_action)?;
-                let initial_cwd = kdl_get_string_property_or_child_value!(kdl_action, "cwd")
-                    .map(|s| PathBuf::from(s));
-                let run_plugin_or_alias = RunPluginOrAlias::from_url(
-                    &plugin_path,
-                    &Some(configuration.inner().clone()),
-                    None,
-                    Some(current_dir),
-                )
-                .map_err(|e| {
-                    ConfigError::new_kdl_error(
-                        format!("Failed to parse plugin: {}", e),
-                        kdl_action.span().offset(),
-                        kdl_action.span().len(),
-                    )
-                })?
-                .with_initial_cwd(initial_cwd);
-                Ok(Action::LaunchOrFocusPlugin {
-                    plugin: run_plugin_or_alias,
-                    should_float,
-                    move_to_focused_tab,
-                    should_open_in_place,
-                    close_replaced_pane,
-                    skip_cache: skip_plugin_cache,
-                    tab_id: None,
-                })
-            },
-            "LaunchPlugin" => {
-                let arguments = action_arguments.iter().copied();
-                let mut args = kdl_arguments_that_are_strings(arguments)?;
-                if args.is_empty() {
-                    return Err(ConfigError::new_kdl_error(
-                        "No plugin found to launch in LaunchPlugin".into(),
-                        kdl_action.span().offset(),
-                        kdl_action.span().len(),
-                    ));
-                }
-                let plugin_path = args.remove(0);
-
-                let command_metadata = action_children.iter().next();
-                let should_float = command_metadata
-                    .and_then(|c_m| kdl_child_bool_value_for_entry(c_m, "floating"))
-                    .unwrap_or(false);
-                let should_open_in_place = command_metadata
-                    .and_then(|c_m| kdl_child_bool_value_for_entry(c_m, "in_place"))
-                    .unwrap_or(false);
-                let close_replaced_pane = command_metadata
-                    .and_then(|c_m| kdl_child_bool_value_for_entry(c_m, "close_replaced_pane"))
-                    .unwrap_or(false);
-                let skip_plugin_cache = command_metadata
-                    .and_then(|c_m| kdl_child_bool_value_for_entry(c_m, "skip_plugin_cache"))
-                    .unwrap_or(false);
-                let current_dir = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-                let configuration = KdlLayoutParser::parse_plugin_user_configuration(&kdl_action)?;
-                let run_plugin_or_alias = RunPluginOrAlias::from_url(
-                    &plugin_path,
-                    &Some(configuration.inner().clone()),
-                    None,
-                    Some(current_dir),
-                )
-                .map_err(|e| {
-                    ConfigError::new_kdl_error(
-                        format!("Failed to parse plugin: {}", e),
-                        kdl_action.span().offset(),
-                        kdl_action.span().len(),
-                    )
-                })?;
-                Ok(Action::LaunchPlugin {
-                    plugin: run_plugin_or_alias,
-                    should_float,
-                    should_open_in_place,
-                    close_replaced_pane,
-                    skip_cache: skip_plugin_cache,
-                    cwd: None, // we explicitly do not send the current dir here so that it will be
-                    // filled from the active pane == better UX
-                    no_focus: false,
-                    tab_id: None,
-                })
-            },
-            "PreviousSwapLayout" => Ok(Action::PreviousSwapLayout),
-            "NextSwapLayout" => Ok(Action::NextSwapLayout),
-            "ApplyTiledSwapLayout" | "ApplyFloatingSwapLayout" => {
-                parse_kdl_action_char_or_string_arguments!(
-                    action_name,
-                    action_arguments,
-                    kdl_action
-                )
             },
             "BreakPane" => Ok(Action::BreakPane),
             "BreakPaneRight" => Ok(Action::BreakPaneRight),
@@ -2626,124 +1849,9 @@ impl TryFrom<(&KdlNode, &Options)> for Action {
                 action_arguments,
                 kdl_action
             ),
-            "MessagePlugin" => {
-                let arguments = action_arguments.iter().copied();
-                let mut args = kdl_arguments_that_are_strings(arguments)?;
-                let plugin_path = if args.is_empty() {
-                    None
-                } else {
-                    Some(args.remove(0))
-                };
-
-                let command_metadata = action_children.iter().next();
-                let launch_new = command_metadata
-                    .and_then(|c_m| kdl_child_bool_value_for_entry(c_m, "launch_new"))
-                    .unwrap_or(false);
-                let skip_cache = command_metadata
-                    .and_then(|c_m| kdl_child_bool_value_for_entry(c_m, "skip_cache"))
-                    .unwrap_or(false);
-                let should_float = command_metadata
-                    .and_then(|c_m| kdl_child_bool_value_for_entry(c_m, "floating"))
-                    .unwrap_or(false);
-                let name = command_metadata
-                    .and_then(|c_m| kdl_child_string_value_for_entry(c_m, "name"))
-                    .map(|n| n.to_owned());
-                let payload = command_metadata
-                    .and_then(|c_m| kdl_child_string_value_for_entry(c_m, "payload"))
-                    .map(|p| p.to_owned());
-                let title = command_metadata
-                    .and_then(|c_m| kdl_child_string_value_for_entry(c_m, "title"))
-                    .map(|t| t.to_owned());
-                let configuration = KdlLayoutParser::parse_plugin_user_configuration(&kdl_action)?;
-                let configuration = if configuration.inner().is_empty() {
-                    None
-                } else {
-                    Some(configuration.inner().clone())
-                };
-                let cwd = kdl_get_string_property_or_child_value!(kdl_action, "cwd")
-                    .map(|s| PathBuf::from(s));
-
-                let name = name
-                    // first we try to take the explicitly supplied message name
-                    // then we use the plugin, to facilitate using aliases
-                    .or_else(|| plugin_path.clone())
-                    // then we use a uuid to at least have some sort of identifier for this message
-                    .or_else(|| Some(Uuid::new_v4().to_string()));
-
-                Ok(Action::KeybindPipe {
-                    name,
-                    payload,
-                    args: None, // TODO: consider supporting this if there's a need
-                    plugin: plugin_path,
-                    configuration,
-                    launch_new,
-                    skip_cache,
-                    floating: Some(should_float),
-                    in_place: None, // TODO: support this
-                    cwd,
-                    pane_title: title,
-                    plugin_id: None,
-                })
-            },
-            "MessagePluginId" => {
-                let arguments = action_arguments.iter().copied();
-                let mut args = kdl_arguments_that_are_digits(arguments)?;
-                let plugin_id = if args.is_empty() {
-                    None
-                } else {
-                    Some(args.remove(0) as u32)
-                };
-
-                let command_metadata = action_children.iter().next();
-                let launch_new = false;
-                let skip_cache = false;
-                let name = command_metadata
-                    .and_then(|c_m| kdl_child_string_value_for_entry(c_m, "name"))
-                    .map(|n| n.to_owned());
-                let payload = command_metadata
-                    .and_then(|c_m| kdl_child_string_value_for_entry(c_m, "payload"))
-                    .map(|p| p.to_owned());
-                let configuration = None;
-
-                let name = name
-                    // if no name is provided, we use a uuid to at least have some sort of identifier for this message
-                    .or_else(|| Some(Uuid::new_v4().to_string()));
-
-                Ok(Action::KeybindPipe {
-                    name,
-                    payload,
-                    args: None, // TODO: consider supporting this if there's a need
-                    plugin: None,
-                    configuration,
-                    launch_new,
-                    skip_cache,
-                    floating: None,
-                    in_place: None, // TODO: support this
-                    cwd: None,
-                    pane_title: None,
-                    plugin_id,
-                })
-            },
-            "TogglePanePinned" => Ok(Action::TogglePanePinned),
-            "NewFloatingPane" => Ok(Action::NewFloatingPane {
-                command: None,
-                pane_name: None,
-                coordinates: None,
-                near_current_pane: false,
-                no_focus: false,
-                tab_id: None,
-            }),
             "CloseFocusByPaneId"
             | "ToggleFocusFullscreenByPaneId"
-            | "TogglePaneEmbedOrFloatingByPaneId"
-            | "TogglePanePinnedByPaneId"
-            | "TogglePaneInGroupByPaneId"
-            | "MutePaneByPaneId"
-            | "IgnorePaneOutputByPaneId"
-            | "WatchPaneByPaneId"
-            | "HideBarByPaneId"
             | "PasteFromClipboardByPaneId"
-            | "ToggleStackListOrientationByPaneId"
             | "StartRenamePaneByPaneId" => {
                 let entry = action_arguments.first().ok_or_else(|| {
                     ConfigError::new_kdl_error(
@@ -2769,23 +1877,10 @@ impl TryFrom<(&KdlNode, &Options)> for Action {
                     "ToggleFocusFullscreenByPaneId" => {
                         Action::ToggleFocusFullscreenByPaneId { pane_id }
                     },
-                    "TogglePaneEmbedOrFloatingByPaneId" => {
-                        Action::TogglePaneEmbedOrFloatingByPaneId { pane_id }
-                    },
-                    "TogglePanePinnedByPaneId" => Action::TogglePanePinnedByPaneId { pane_id },
-                    "TogglePaneInGroupByPaneId" => Action::TogglePaneInGroupByPaneId { pane_id },
-                    "MutePaneByPaneId" => Action::MutePaneByPaneId { pane_id },
-                    "IgnorePaneOutputByPaneId" => Action::IgnorePaneOutputByPaneId { pane_id },
-                    "WatchPaneByPaneId" => Action::WatchPaneByPaneId { pane_id },
-                    "HideBarByPaneId" => Action::HideBarByPaneId { pane_id },
-                    "PasteFromClipboardByPaneId" => Action::PasteFromClipboardByPaneId { pane_id },
-                    "ToggleStackListOrientationByPaneId" => {
-                        Action::ToggleStackListOrientationByPaneId { pane_id }
-                    },
                     _ => Action::StartRenamePaneByPaneId { pane_id },
                 })
             },
-            "CloseTabById" | "StartRenameTabByTabId" | "MuteTabByTabId" => {
+            "CloseTabById" | "StartRenameTabByTabId" => {
                 let entry = action_arguments.first().ok_or_else(|| {
                     ConfigError::new_kdl_error(
                         format!(
@@ -2801,8 +1896,6 @@ impl TryFrom<(&KdlNode, &Options)> for Action {
                 })? as u64;
                 if action_name == "CloseTabById" {
                     Ok(Action::CloseTabById { id })
-                } else if action_name == "MuteTabByTabId" {
-                    Ok(Action::MuteTabByTabId { id })
                 } else {
                     Ok(Action::StartRenameTabByTabId { id })
                 }
@@ -2859,8 +1952,6 @@ impl TryFrom<(&KdlNode, &Options)> for Action {
                 })? as u64;
                 Ok(Action::MoveTabToPosition { id, position })
             },
-            "TogglePaneInGroup" => Ok(Action::TogglePaneInGroup),
-            "ToggleGroupMarking" => Ok(Action::ToggleGroupMarking),
             _ => Err(ConfigError::new_kdl_error(
                 format!("Unsupported action: {}", action_name).into(),
                 kdl_action.span().offset(),
@@ -3294,8 +2385,6 @@ impl Options {
                 })?),
                 None => None,
             };
-        let auto_layout =
-            kdl_property_first_arg_as_bool_or_error!(kdl_options, "auto_layout").map(|(v, _)| v);
         let theme = kdl_property_first_arg_as_string_or_error!(kdl_options, "theme")
             .map(|(theme, _entry)| theme.to_string());
         let theme_dark = kdl_property_first_arg_as_string_or_error!(kdl_options, "theme_dark")
@@ -3391,116 +2480,12 @@ impl Options {
         let grapheme_clusters =
             kdl_property_first_arg_as_bool_or_error!(kdl_options, "grapheme_clusters")
                 .map(|(v, _)| v);
-        let mirror_resizes_source_pane =
-            kdl_property_first_arg_as_bool_or_error!(kdl_options, "mirror_resizes_source_pane")
-                .map(|(v, _)| v);
-        let live_view_release_key =
-            kdl_property_first_arg_as_string_or_error!(kdl_options, "live_view_release_key")
-                .map(|(key, _entry)| key.to_string());
-        let web_server =
-            kdl_property_first_arg_as_bool_or_error!(kdl_options, "web_server").map(|(v, _)| v);
-        let web_sharing =
-            match kdl_property_first_arg_as_string_or_error!(kdl_options, "web_sharing") {
-                Some((string, entry)) => Some(WebSharing::from_str(string).map_err(|_| {
-                    kdl_parsing_error!(
-                        format!("Invalid value for web_sharing: '{}'", string),
-                        entry
-                    )
-                })?),
-                None => None,
-            };
-        let stacked_resize =
-            kdl_property_first_arg_as_bool_or_error!(kdl_options, "stacked_resize").map(|(v, _)| v);
-        let stacked_pane_list =
-            kdl_property_first_arg_as_bool_or_error!(kdl_options, "stacked_pane_list")
-                .map(|(v, _)| v);
-        let stacked_pane_list_orientation = match kdl_property_first_arg_as_string_or_error!(
-            kdl_options,
-            "stacked_pane_list_orientation"
-        ) {
-            Some((string, entry)) => {
-                Some(StackListOrientation::from_str(string).map_err(|_| {
-                    kdl_parsing_error!(
-                        format!(
-                            "Invalid value for stacked_pane_list_orientation: '{}'",
-                            string
-                        ),
-                        entry
-                    )
-                })?)
-            },
-            None => None,
-        };
-        let show_startup_tips =
-            kdl_property_first_arg_as_bool_or_error!(kdl_options, "show_startup_tips")
-                .map(|(v, _)| v);
-        let show_release_notes =
-            kdl_property_first_arg_as_bool_or_error!(kdl_options, "show_release_notes")
-                .map(|(v, _)| v);
-        let show_setup_screen =
-            kdl_property_first_arg_as_bool_or_error!(kdl_options, "show_setup_screen")
-                .map(|(v, _)| v);
-        let advanced_mouse_actions =
-            kdl_property_first_arg_as_bool_or_error!(kdl_options, "advanced_mouse_actions")
-                .map(|(v, _)| v);
         let mouse_scroll_resize =
             kdl_property_first_arg_as_bool_or_error!(kdl_options, "mouse_scroll_resize")
                 .map(|(v, _)| v);
         let scroll_mode_sync =
             kdl_property_first_arg_as_bool_or_error!(kdl_options, "scroll_mode_sync")
                 .map(|(v, _)| v);
-        let mouse_hover_effects =
-            kdl_property_first_arg_as_bool_or_error!(kdl_options, "mouse_hover_effects")
-                .map(|(v, _)| v);
-        let mouse_hover_tips =
-            kdl_property_first_arg_as_bool_or_error!(kdl_options, "mouse_hover_tips")
-                .map(|(v, _)| v);
-        let web_server_ip =
-            match kdl_property_first_arg_as_string_or_error!(kdl_options, "web_server_ip") {
-                Some((string, entry)) => Some(IpAddr::from_str(string).map_err(|_| {
-                    kdl_parsing_error!(
-                        format!("Invalid value for web_server_ip: '{}'", string),
-                        entry
-                    )
-                })?),
-                None => None,
-            };
-        let web_server_port =
-            kdl_property_first_arg_as_i64_or_error!(kdl_options, "web_server_port")
-                .map(|(web_server_port, _entry)| web_server_port as u16);
-        let web_server_cert =
-            kdl_property_first_arg_as_string_or_error!(kdl_options, "web_server_cert")
-                .map(|(string, _entry)| PathBuf::from(string));
-        let web_server_key =
-            kdl_property_first_arg_as_string_or_error!(kdl_options, "web_server_key")
-                .map(|(string, _entry)| PathBuf::from(string));
-        let enforce_https_for_localhost =
-            kdl_property_first_arg_as_bool_or_error!(kdl_options, "enforce_https_for_localhost")
-                .map(|(v, _)| v);
-        let dangerously_allow_web_serving_without_a_certificate =
-            kdl_property_first_arg_as_bool_or_error!(
-                kdl_options,
-                "dangerously_allow_web_serving_without_a_certificate"
-            )
-            .map(|(v, _)| v);
-        let post_command_discovery_hook =
-            kdl_property_first_arg_as_string_or_error!(kdl_options, "post_command_discovery_hook")
-                .map(|(hook, _entry)| hook.to_string());
-        let client_async_worker_tasks =
-            match kdl_property_first_arg_as_i64_or_error!(kdl_options, "client_async_worker_tasks")
-            {
-                Some((value, _)) if value >= 0 => Some(value as usize),
-                Some((value, entry)) => {
-                    return Err(kdl_parsing_error!(
-                        format!(
-                        "Number of client async worker tasks must be greater than 0, found '{}'",
-                        value
-                    ),
-                        entry
-                    ));
-                },
-                None => None,
-            };
         let visual_bell =
             kdl_property_first_arg_as_bool_or_error!(kdl_options, "visual_bell").map(|(v, _)| v);
         let focus_follows_mouse =
@@ -3509,52 +2494,17 @@ impl Options {
         let mouse_click_through =
             kdl_property_first_arg_as_bool_or_error!(kdl_options, "mouse_click_through")
                 .map(|(v, _)| v);
-        let context_menu_enabled =
-            kdl_property_first_arg_as_bool_or_error!(kdl_options, "context_menu_enabled")
-                .map(|(v, _)| v);
         let osc133_command_selection =
             kdl_property_first_arg_as_bool_or_error!(kdl_options, "osc133_command_selection")
                 .map(|(v, _)| v);
         let word_separators =
             kdl_property_first_arg_as_string_or_error!(kdl_options, "word_separators")
                 .map(|(separators, _entry)| separators.to_string());
-        let nested_session_handling = match kdl_property_first_arg_as_string_or_error!(
-            kdl_options,
-            "nested_session_handling"
-        ) {
-            Some((value, entry)) => {
-                use crate::input::options::NestedSessionHandling;
-                match value.parse::<NestedSessionHandling>() {
-                    Ok(v) => Some(v),
-                    Err(e) => return Err(kdl_parsing_error!(e, entry)),
-                }
-            },
-            None => None,
-        };
-        let host_notification_protocol = match kdl_property_first_arg_as_string_or_error!(
-            kdl_options,
-            "host_notification_protocol"
-        ) {
-            Some((value, entry)) => {
-                use crate::input::options::HostNotificationProtocol;
-                match value.parse::<HostNotificationProtocol>() {
-                    Ok(v) => Some(v),
-                    Err(e) => return Err(kdl_parsing_error!(e, entry)),
-                }
-            },
-            None => None,
-        };
         let dangerously_enable_paste_buffer_read = kdl_property_first_arg_as_bool_or_error!(
             kdl_options,
             "dangerously_enable_paste_buffer_read"
         )
         .map(|(v, _)| v);
-        let session_indicator =
-            kdl_property_first_arg_as_bool_or_error!(kdl_options, "session_indicator")
-                .map(|(v, _)| v);
-        let swap_layout_notification =
-            kdl_property_first_arg_as_bool_or_error!(kdl_options, "swap_layout_notification")
-                .map(|(v, _)| v);
         let on_quit = match kdl_property_first_arg_as_string_or_error!(kdl_options, "on_quit") {
             Some((value, entry)) => match value.parse::<crate::input::options::OnQuit>() {
                 Ok(v) => Some(v),
@@ -3562,29 +2512,6 @@ impl Options {
             },
             None => None,
         };
-        let bars_hidden_on_start = match kdl_options.get("bars_hidden_on_start") {
-            Some(property) => {
-                let names = kdl_arguments_that_are_strings(property.entries().iter())?;
-                let joined = names.join(",");
-                match joined.parse::<HiddenBars>() {
-                    Ok(hidden_bars) => Some(hidden_bars),
-                    Err(e) => {
-                        return Err(ConfigError::new_kdl_error(
-                            e,
-                            property.span().offset(),
-                            property.span().len(),
-                        ))
-                    },
-                }
-            },
-            None => None,
-        };
-        let hidden_bars_notification =
-            kdl_property_first_arg_as_bool_or_error!(kdl_options, "hidden_bars_notification")
-                .map(|(v, _)| v);
-        let mode_hints_when_bars_hidden =
-            kdl_property_first_arg_as_bool_or_error!(kdl_options, "mode_hints_when_bars_hidden")
-                .map(|(v, _)| v);
 
         Ok(Options {
             simplified_ui,
@@ -3616,7 +2543,6 @@ impl Options {
             scrollback_editor,
             session_name,
             attach_to_session,
-            auto_layout,
             session_serialization,
             serialize_pane_viewport,
             scrollback_lines_to_serialize,
@@ -3626,44 +2552,15 @@ impl Options {
             support_kitty_keyboard_protocol,
             support_kitty_graphics_protocol,
             grapheme_clusters,
-            mirror_resizes_source_pane,
-            live_view_release_key,
-            web_server,
-            web_sharing,
-            stacked_resize,
-            stacked_pane_list,
-            stacked_pane_list_orientation,
-            show_startup_tips,
-            show_release_notes,
-            show_setup_screen,
-            advanced_mouse_actions,
             mouse_scroll_resize,
             scroll_mode_sync,
-            mouse_hover_effects,
-            mouse_hover_tips,
             visual_bell,
             focus_follows_mouse,
             mouse_click_through,
-            context_menu_enabled,
             osc133_command_selection,
             word_separators,
-            host_notification_protocol,
-            web_server_ip,
-            web_server_port,
-            web_server_cert,
-            web_server_key,
-            enforce_https_for_localhost,
-            dangerously_allow_web_serving_without_a_certificate,
-            post_command_discovery_hook,
-            client_async_worker_tasks,
-            nested_session_handling,
             dangerously_enable_paste_buffer_read,
-            session_indicator,
-            swap_layout_notification,
             on_quit,
-            bars_hidden_on_start,
-            hidden_bars_notification,
-            mode_hints_when_bars_hidden,
         })
     }
     pub fn from_string(stringified_keybindings: &String) -> Result<Self, ConfigError> {
@@ -4413,35 +3310,6 @@ impl Options {
             None
         }
     }
-    fn auto_layout_to_kdl(&self, add_comments: bool) -> Option<KdlNode> {
-        let comment_text = format!("{}\n{}\n{}\n{}\n{}\n{}",
-            " ",
-            "// Toggle between having Zellij lay out panes according to a predefined set of layouts whenever possible",
-            "// Options:",
-            "//   - true (default)",
-            "//   - false",
-            "// ",
-        );
-
-        let create_node = |node_value: bool| -> KdlNode {
-            let mut node = KdlNode::new("auto_layout");
-            node.push(KdlValue::Bool(node_value));
-            node
-        };
-        if let Some(auto_layout) = self.auto_layout {
-            let mut node = create_node(auto_layout);
-            if add_comments {
-                node.set_leading(format!("{}\n", comment_text));
-            }
-            Some(node)
-        } else if add_comments {
-            let mut node = create_node(false);
-            node.set_leading(format!("{}\n// ", comment_text));
-            Some(node)
-        } else {
-            None
-        }
-    }
     fn session_serialization_to_kdl(&self, add_comments: bool) -> Option<KdlNode> {
         let comment_text = format!("{}\n{}\n{}\n{}\n{}\n{}",
             " ",
@@ -4670,61 +3538,6 @@ impl Options {
             None
         }
     }
-    fn mirror_resizes_source_pane_to_kdl(&self, add_comments: bool) -> Option<KdlNode> {
-        let comment_text = format!("{}\n{}\n{}\n{}",
-            " ",
-            "// Whether a focused mirror of a pane in this session may resize that pane's program to the mirror's size, and whether new mirrors opened in this session resize their source pane by default",
-            "// Default: true",
-            "// ",
-        );
-
-        let create_node = |node_value: bool| -> KdlNode {
-            let mut node = KdlNode::new("mirror_resizes_source_pane");
-            node.push(KdlValue::Bool(node_value));
-            node
-        };
-        if let Some(mirror_resizes_source_pane) = self.mirror_resizes_source_pane {
-            let mut node = create_node(mirror_resizes_source_pane);
-            if add_comments {
-                node.set_leading(format!("{}\n", comment_text));
-            }
-            Some(node)
-        } else if add_comments {
-            let mut node = create_node(false);
-            node.set_leading(format!("{}\n// ", comment_text));
-            Some(node)
-        } else {
-            None
-        }
-    }
-    fn live_view_release_key_to_kdl(&self, add_comments: bool) -> Option<KdlNode> {
-        let comment_text = format!(
-            "{}\n{}\n{}\n{}",
-            " ",
-            "// An extra key that gives typing back to a plugin while a live pane view inside it is taking the keyboard",
-            "// Default: not set, Alt Enter, the inbox key or a click outside always do it (a key written twice means pressing it twice quickly)",
-            "// ",
-        );
-
-        let create_node = |node_value: &str| -> KdlNode {
-            let mut node = KdlNode::new("live_view_release_key");
-            node.push(node_value.to_owned());
-            node
-        };
-        if let Some(live_view_release_key) = &self.live_view_release_key {
-            let mut node = create_node(live_view_release_key);
-            if add_comments {
-                node.set_leading(format!("{}\n", comment_text));
-            }
-            Some(node)
-        } else if add_comments {
-            let mut node = create_node("Ctrl Alt Home");
-            node.set_leading(format!("{}\n// ", comment_text));
-            Some(node)
-        } else {
-            None
-        }
-    }
     fn support_kitty_graphics_protocol_to_kdl(&self, add_comments: bool) -> Option<KdlNode> {
         let comment_text = format!("{}\n{}\n{}\n{}\n{}",
             " ",
@@ -4741,397 +3554,6 @@ impl Options {
         };
         if let Some(support_kitty_graphics_protocol) = self.support_kitty_graphics_protocol {
             let mut node = create_node(support_kitty_graphics_protocol);
-            if add_comments {
-                node.set_leading(format!("{}\n", comment_text));
-            }
-            Some(node)
-        } else if add_comments {
-            let mut node = create_node(false);
-            node.set_leading(format!("{}\n// ", comment_text));
-            Some(node)
-        } else {
-            None
-        }
-    }
-    fn web_server_to_kdl(&self, add_comments: bool) -> Option<KdlNode> {
-        let comment_text = format!(
-            "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
-            "// Whether to make sure a local web server is running when a new Zellij session starts.",
-            "// This web server will allow creating new sessions and attaching to existing ones that have",
-            "// opted in to being shared in the browser.",
-            "// When enabled, navigate to http://127.0.0.1:8082",
-            "// (Requires restart)",
-            "// ",
-            "// Note: a local web server can still be manually started from within a Zellij session or from the CLI.",
-            "// If this is not desired, one can use a version of Zellij compiled without",
-            "// `web_server_capability`",
-            "// ",
-            "// Possible values:",
-            "// - true",
-            "// - false",
-            "// Default: false",
-            "// ",
-        );
-
-        let create_node = |node_value: bool| -> KdlNode {
-            let mut node = KdlNode::new("web_server");
-            node.push(KdlValue::Bool(node_value));
-            node
-        };
-        if let Some(web_server) = self.web_server {
-            let mut node = create_node(web_server);
-            if add_comments {
-                node.set_leading(format!("{}\n", comment_text));
-            }
-            Some(node)
-        } else if add_comments {
-            let mut node = create_node(false);
-            node.set_leading(format!("{}\n// ", comment_text));
-            Some(node)
-        } else {
-            None
-        }
-    }
-    fn web_sharing_to_kdl(&self, add_comments: bool) -> Option<KdlNode> {
-        let comment_text = format!(
-            "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
-            "// Whether to allow sessions started in the terminal to be shared through a local web server, assuming one is",
-            "// running (see the `web_server` option for more details).",
-            "// (Requires restart)",
-            "// ",
-            "// Note: This is an administrative separation and not intended as a security measure.",
-            "// ",
-            "// Possible values:",
-            "// - \"on\" (allow web sharing through the local web server if it",
-            "// is online)",
-            "// - \"off\" (do not allow web sharing unless sessions explicitly opt-in to it)",
-            "// - \"disabled\" (do not allow web sharing and do not permit sessions started in the terminal to opt-in to it)",
-            "// Default: \"off\"",
-            "// ",
-        );
-
-        let create_node = |node_value: &str| -> KdlNode {
-            let mut node = KdlNode::new("web_sharing");
-            node.push(node_value.to_owned());
-            node
-        };
-        if let Some(web_sharing) = &self.web_sharing {
-            let mut node = match web_sharing {
-                WebSharing::On => create_node("on"),
-                WebSharing::Off => create_node("off"),
-                WebSharing::Disabled => create_node("disabled"),
-            };
-            if add_comments {
-                node.set_leading(format!("{}\n", comment_text));
-            }
-            Some(node)
-        } else if add_comments {
-            let mut node = create_node("off");
-            node.set_leading(format!("{}\n// ", comment_text));
-            Some(node)
-        } else {
-            None
-        }
-    }
-    fn web_server_cert_to_kdl(&self, add_comments: bool) -> Option<KdlNode> {
-        let comment_text = format!(
-            "{}\n{}\n{}",
-            "// A path to a certificate file to be used when setting up the web client to serve the",
-            "// connection over HTTPs",
-            "// ",
-        );
-        let create_node = |node_value: &str| -> KdlNode {
-            let mut node = KdlNode::new("web_server_cert");
-            node.push(node_value.to_owned());
-            node
-        };
-        if let Some(web_server_cert) = &self.web_server_cert {
-            let mut node = create_node(&web_server_cert.display().to_string());
-            if add_comments {
-                node.set_leading(format!("{}\n", comment_text));
-            }
-            Some(node)
-        } else if add_comments {
-            let mut node = create_node("/path/to/cert.pem");
-            node.set_leading(format!("{}\n// ", comment_text));
-            Some(node)
-        } else {
-            None
-        }
-    }
-    fn web_server_key_to_kdl(&self, add_comments: bool) -> Option<KdlNode> {
-        let comment_text = format!(
-            "{}\n{}\n{}",
-            "// A path to a key file to be used when setting up the web client to serve the",
-            "// connection over HTTPs",
-            "// ",
-        );
-        let create_node = |node_value: &str| -> KdlNode {
-            let mut node = KdlNode::new("web_server_key");
-            node.push(node_value.to_owned());
-            node
-        };
-        if let Some(web_server_key) = &self.web_server_key {
-            let mut node = create_node(&web_server_key.display().to_string());
-            if add_comments {
-                node.set_leading(format!("{}\n", comment_text));
-            }
-            Some(node)
-        } else if add_comments {
-            let mut node = create_node("/path/to/key.pem");
-            node.set_leading(format!("{}\n// ", comment_text));
-            Some(node)
-        } else {
-            None
-        }
-    }
-    fn enforce_https_for_localhost_to_kdl(&self, add_comments: bool) -> Option<KdlNode> {
-        let comment_text = format!(
-            "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
-            "/// Whether to enforce https connections to the web server when it is bound to localhost",
-            "/// (127.0.0.0/8)",
-            "///",
-            "/// Note: https is enforced when bound to non-local interfaces, unless",
-            "/// dangerously_allow_web_serving_without_a_certificate is set",
-            "///",
-            "/// Default: false",
-            "// ",
-        );
-
-        let create_node = |node_value: bool| -> KdlNode {
-            let mut node = KdlNode::new("enforce_https_for_localhost");
-            node.push(KdlValue::Bool(node_value));
-            node
-        };
-        if let Some(enforce_https_for_localhost) = self.enforce_https_for_localhost {
-            let mut node = create_node(enforce_https_for_localhost);
-            if add_comments {
-                node.set_leading(format!("{}\n", comment_text));
-            }
-            Some(node)
-        } else if add_comments {
-            let mut node = create_node(false);
-            node.set_leading(format!("{}\n// ", comment_text));
-            Some(node)
-        } else {
-            None
-        }
-    }
-    fn dangerously_allow_web_serving_without_a_certificate_to_kdl(
-        &self,
-        add_comments: bool,
-    ) -> Option<KdlNode> {
-        let comment_text = format!(
-            "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
-            " ",
-            "// DANGEROUS: allow the web server to serve plain, unencrypted HTTP when bound to a",
-            "// non-local interface without web_server_cert and web_server_key.",
-            "// Anyone on the network can read and tamper with the traffic, including login tokens.",
-            "// Only use behind a trusted TLS-terminating proxy or on a fully trusted network.",
-            "// Does not override enforce_https_for_localhost.",
-            "// Default: false",
-            "// (Requires restart)",
-            "//",
-        );
-
-        let create_node = |node_value: bool| -> KdlNode {
-            let mut node = KdlNode::new("dangerously_allow_web_serving_without_a_certificate");
-            node.push(KdlValue::Bool(node_value));
-            node
-        };
-        if let Some(value) = self.dangerously_allow_web_serving_without_a_certificate {
-            let mut node = create_node(value);
-            if add_comments {
-                node.set_leading(format!("{}\n", comment_text));
-            }
-            Some(node)
-        } else if add_comments {
-            let mut node = create_node(false);
-            node.set_leading(format!("{}\n// ", comment_text));
-            Some(node)
-        } else {
-            None
-        }
-    }
-    fn stacked_resize_to_kdl(&self, add_comments: bool) -> Option<KdlNode> {
-        let comment_text = format!(
-            "{}\n{}\n{}\n{}",
-            " ",
-            "// Whether to stack panes when resizing beyond a certain size",
-            "// Default: true",
-            "// ",
-        );
-
-        let create_node = |node_value: bool| -> KdlNode {
-            let mut node = KdlNode::new("stacked_resize");
-            node.push(KdlValue::Bool(node_value));
-            node
-        };
-        if let Some(stacked_resize) = self.stacked_resize {
-            let mut node = create_node(stacked_resize);
-            if add_comments {
-                node.set_leading(format!("{}\n", comment_text));
-            }
-            Some(node)
-        } else if add_comments {
-            let mut node = create_node(false);
-            node.set_leading(format!("{}\n// ", comment_text));
-            Some(node)
-        } else {
-            None
-        }
-    }
-    fn stacked_pane_list_to_kdl(&self, add_comments: bool) -> Option<KdlNode> {
-        let comment_text = format!(
-            "{}\n{}\n{}\n{}",
-            " ",
-            "// Whether stacked panes display as a list with the expanded pane pinned to the bottom",
-            "// Default: true",
-            "// ",
-        );
-
-        let create_node = |node_value: bool| -> KdlNode {
-            let mut node = KdlNode::new("stacked_pane_list");
-            node.push(KdlValue::Bool(node_value));
-            node
-        };
-        if let Some(stacked_pane_list) = self.stacked_pane_list {
-            let mut node = create_node(stacked_pane_list);
-            if add_comments {
-                node.set_leading(format!("{}\n", comment_text));
-            }
-            Some(node)
-        } else if add_comments {
-            let mut node = create_node(false);
-            node.set_leading(format!("{}\n// ", comment_text));
-            Some(node)
-        } else {
-            None
-        }
-    }
-    fn stacked_pane_list_orientation_to_kdl(&self, add_comments: bool) -> Option<KdlNode> {
-        let comment_text = format!(
-            "{}\n{}\n{}\n{}\n{}\n{}",
-            " ",
-            "// Whether new stacks show their titles in a column (vertical) or in a row (horizontal)",
-            "// Options:",
-            "//   - vertical (Default)",
-            "//   - horizontal",
-            "// ",
-        );
-
-        let create_node = |node_value: &str| -> KdlNode {
-            let mut node = KdlNode::new("stacked_pane_list_orientation");
-            node.push(node_value.to_owned());
-            node
-        };
-        if let Some(orientation) = &self.stacked_pane_list_orientation {
-            let mut node = create_node(&orientation.to_string());
-            if add_comments {
-                node.set_leading(format!("{}\n", comment_text));
-            }
-            Some(node)
-        } else if add_comments {
-            let mut node = create_node("vertical");
-            node.set_leading(format!("{}\n// ", comment_text));
-            Some(node)
-        } else {
-            None
-        }
-    }
-    fn show_startup_tips_to_kdl(&self, add_comments: bool) -> Option<KdlNode> {
-        let comment_text = format!(
-            "{}\n{}\n{}\n{}",
-            " ", "// Whether to show tips on startup", "// Default: true", "// ",
-        );
-
-        let create_node = |node_value: bool| -> KdlNode {
-            let mut node = KdlNode::new("show_startup_tips");
-            node.push(KdlValue::Bool(node_value));
-            node
-        };
-        if let Some(show_startup_tips) = self.show_startup_tips {
-            let mut node = create_node(show_startup_tips);
-            if add_comments {
-                node.set_leading(format!("{}\n", comment_text));
-            }
-            Some(node)
-        } else if add_comments {
-            let mut node = create_node(false);
-            node.set_leading(format!("{}\n// ", comment_text));
-            Some(node)
-        } else {
-            None
-        }
-    }
-    fn show_release_notes_to_kdl(&self, add_comments: bool) -> Option<KdlNode> {
-        let comment_text = format!(
-            "{}\n{}\n{}\n{}",
-            " ", "// Whether to show release notes on first version run", "// Default: true", "// ",
-        );
-
-        let create_node = |node_value: bool| -> KdlNode {
-            let mut node = KdlNode::new("show_release_notes");
-            node.push(KdlValue::Bool(node_value));
-            node
-        };
-        if let Some(show_release_notes) = self.show_release_notes {
-            let mut node = create_node(show_release_notes);
-            if add_comments {
-                node.set_leading(format!("{}\n", comment_text));
-            }
-            Some(node)
-        } else if add_comments {
-            let mut node = create_node(false);
-            node.set_leading(format!("{}\n// ", comment_text));
-            Some(node)
-        } else {
-            None
-        }
-    }
-    fn show_setup_screen_to_kdl(&self, add_comments: bool) -> Option<KdlNode> {
-        let comment_text = format!(
-            "{}\n{}\n{}\n{}",
-            " ",
-            "// Whether to offer the desktop integration setup screen when a new session starts",
-            "// Default: true",
-            "// ",
-        );
-
-        let create_node = |node_value: bool| -> KdlNode {
-            let mut node = KdlNode::new("show_setup_screen");
-            node.push(KdlValue::Bool(node_value));
-            node
-        };
-        if let Some(show_setup_screen) = self.show_setup_screen {
-            let mut node = create_node(show_setup_screen);
-            if add_comments {
-                node.set_leading(format!("{}\n", comment_text));
-            }
-            Some(node)
-        } else if add_comments {
-            let mut node = create_node(false);
-            node.set_leading(format!("{}\n// ", comment_text));
-            Some(node)
-        } else {
-            None
-        }
-    }
-    fn advanced_mouse_actions_to_kdl(&self, add_comments: bool) -> Option<KdlNode> {
-        let comment_text = format!(
-            "{}\n{}\n{}",
-            " ",
-            "// Whether to enable mouse hover effects and pane grouping functionality",
-            "// default is true",
-        );
-
-        let create_node = |node_value: bool| -> KdlNode {
-            let mut node = KdlNode::new("advanced_mouse_actions");
-            node.push(KdlValue::Bool(node_value));
-            node
-        };
-        if let Some(advanced_mouse_actions) = self.advanced_mouse_actions {
-            let mut node = create_node(advanced_mouse_actions);
             if add_comments {
                 node.set_leading(format!("{}\n", comment_text));
             }
@@ -5196,60 +3618,6 @@ impl Options {
             None
         }
     }
-    fn mouse_hover_tips_to_kdl(&self, add_comments: bool) -> Option<KdlNode> {
-        let comment_text = format!(
-            "{}\n{}\n{}",
-            " ",
-            "// Whether to show mouse hover help-text tips (resize help and group shortcuts)",
-            "// default is true",
-        );
-
-        let create_node = |node_value: bool| -> KdlNode {
-            let mut node = KdlNode::new("mouse_hover_tips");
-            node.push(KdlValue::Bool(node_value));
-            node
-        };
-        if let Some(mouse_hover_tips) = self.mouse_hover_tips {
-            let mut node = create_node(mouse_hover_tips);
-            if add_comments {
-                node.set_leading(format!("{}\n", comment_text));
-            }
-            Some(node)
-        } else if add_comments {
-            let mut node = create_node(false);
-            node.set_leading(format!("{}\n// ", comment_text));
-            Some(node)
-        } else {
-            None
-        }
-    }
-    fn mouse_hover_effects_to_kdl(&self, add_comments: bool) -> Option<KdlNode> {
-        let comment_text = format!(
-            "{}\n{}\n{}",
-            " ",
-            "// Whether to enable mouse hover visual effects (frame highlight and help text)",
-            "// default is true",
-        );
-
-        let create_node = |node_value: bool| -> KdlNode {
-            let mut node = KdlNode::new("mouse_hover_effects");
-            node.push(KdlValue::Bool(node_value));
-            node
-        };
-        if let Some(mouse_hover_effects) = self.mouse_hover_effects {
-            let mut node = create_node(mouse_hover_effects);
-            if add_comments {
-                node.set_leading(format!("{}\n", comment_text));
-            }
-            Some(node)
-        } else if add_comments {
-            let mut node = create_node(false);
-            node.set_leading(format!("{}\n// ", comment_text));
-            Some(node)
-        } else {
-            None
-        }
-    }
     fn visual_bell_to_kdl(&self, add_comments: bool) -> Option<KdlNode> {
         let comment_text = format!(
             "{}\n{}\n{}",
@@ -5290,34 +3658,6 @@ impl Options {
         };
         if let Some(focus_follows_mouse) = self.focus_follows_mouse {
             let mut node = create_node(focus_follows_mouse);
-            if add_comments {
-                node.set_leading(format!("{}\n", comment_text));
-            }
-            Some(node)
-        } else if add_comments {
-            let mut node = create_node(false);
-            node.set_leading(format!("{}\n// ", comment_text));
-            Some(node)
-        } else {
-            None
-        }
-    }
-    fn context_menu_enabled_to_kdl(&self, add_comments: bool) -> Option<KdlNode> {
-        let comment_text = format!(
-            "{}\n{}\n{}\n{}",
-            " ",
-            "// Whether a right click opens the right-click menu (when off, right clicks go to the focused pane only)",
-            "// An empty context_menu block opens no menu but keeps this on",
-            "// default is true",
-        );
-
-        let create_node = |node_value: bool| -> KdlNode {
-            let mut node = KdlNode::new("context_menu_enabled");
-            node.push(KdlValue::Bool(node_value));
-            node
-        };
-        if let Some(context_menu_enabled) = self.context_menu_enabled {
-            let mut node = create_node(context_menu_enabled);
             if add_comments {
                 node.set_leading(format!("{}\n", comment_text));
             }
@@ -5413,164 +3753,6 @@ impl Options {
             None
         }
     }
-    fn web_server_ip_to_kdl(&self, add_comments: bool) -> Option<KdlNode> {
-        let comment_text = format!(
-            "{}\n{}\n{}\n{}",
-            " ",
-            "// The ip address the web server should listen on when it starts",
-            "// Default: \"127.0.0.1\"",
-            "// (Requires restart)",
-        );
-
-        let create_node = |node_value: IpAddr| -> KdlNode {
-            let mut node = KdlNode::new("web_server_ip");
-            node.push(KdlValue::String(node_value.to_string()));
-            node
-        };
-        if let Some(web_server_ip) = self.web_server_ip {
-            let mut node = create_node(web_server_ip);
-            if add_comments {
-                node.set_leading(format!("{}\n", comment_text));
-            }
-            Some(node)
-        } else if add_comments {
-            let mut node = create_node(IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)));
-            node.set_leading(format!("{}\n// ", comment_text));
-            Some(node)
-        } else {
-            None
-        }
-    }
-    fn web_server_port_to_kdl(&self, add_comments: bool) -> Option<KdlNode> {
-        let comment_text = format!(
-            "{}\n{}\n{}\n{}",
-            " ",
-            "// The port the web server should listen on when it starts",
-            "// Default: 8082",
-            "// (Requires restart)",
-        );
-
-        let create_node = |node_value: u16| -> KdlNode {
-            let mut node = KdlNode::new("web_server_port");
-            node.push(KdlValue::Base10(node_value as i64));
-            node
-        };
-        if let Some(web_server_port) = self.web_server_port {
-            let mut node = create_node(web_server_port);
-            if add_comments {
-                node.set_leading(format!("{}\n", comment_text));
-            }
-            Some(node)
-        } else if add_comments {
-            let mut node = create_node(8082);
-            node.set_leading(format!("{}\n// ", comment_text));
-            Some(node)
-        } else {
-            None
-        }
-    }
-    fn post_command_discovery_hook_to_kdl(&self, add_comments: bool) -> Option<KdlNode> {
-        let comment_text = format!(
-            "{}\n{}\n{}\n{}\n{}\n{}",
-            " ",
-            "// A command to run (will be wrapped with sh -c, or cmd /C on Windows, and provided the RESURRECT_COMMAND env variable) ",
-            "// after Zellij attempts to discover a command inside a pane when resurrecting sessions, the STDOUT",
-            "// of this command will be used instead of the discovered RESURRECT_COMMAND",
-            "// can be useful for removing wrappers around commands",
-            "// Note: be sure to escape backslashes and similar characters properly",
-        );
-
-        let create_node = |node_value: &str| -> KdlNode {
-            let mut node = KdlNode::new("post_command_discovery_hook");
-            node.push(node_value.to_owned());
-            node
-        };
-        if let Some(post_command_discovery_hook) = &self.post_command_discovery_hook {
-            let mut node = create_node(&post_command_discovery_hook);
-            if add_comments {
-                node.set_leading(format!("{}\n", comment_text));
-            }
-            Some(node)
-        } else if add_comments {
-            let mut node = create_node("echo $RESURRECT_COMMAND | sed <your_regex_here>");
-            node.set_leading(format!("{}\n// ", comment_text));
-            Some(node)
-        } else {
-            None
-        }
-    }
-    fn nested_session_handling_to_kdl(&self, add_comments: bool) -> Option<KdlNode> {
-        use crate::input::options::NestedSessionHandling;
-        let comment_text = format!(
-            "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
-            " ",
-            "// How to handle a nested Zellij session detected inside a pane.",
-            "// Options:",
-            "//   - \"ask\" (Default — prompt with a modal)",
-            "//   - \"fullscreen\" (always zoom into the nested session)",
-            "//   - \"descend\" (always control the nested session on focus)",
-            "//   - \"never\" (never prompt or descend; do it manually)",
-            "// ",
-        );
-        let create_node = |value: NestedSessionHandling| -> KdlNode {
-            let mut node = KdlNode::new("nested_session_handling");
-            let s = match value {
-                NestedSessionHandling::Ask => "ask",
-                NestedSessionHandling::Fullscreen => "fullscreen",
-                NestedSessionHandling::Descend => "descend",
-                NestedSessionHandling::Never => "never",
-            };
-            node.push(KdlValue::String(s.to_string()));
-            node
-        };
-        if let Some(value) = self.nested_session_handling {
-            let mut node = create_node(value);
-            if add_comments {
-                node.set_leading(format!("{}\n", comment_text));
-            }
-            Some(node)
-        } else if add_comments {
-            let mut node = create_node(NestedSessionHandling::Ask);
-            node.set_leading(format!("{}\n// ", comment_text));
-            Some(node)
-        } else {
-            None
-        }
-    }
-    fn host_notification_protocol_to_kdl(&self, add_comments: bool) -> Option<KdlNode> {
-        use crate::input::options::HostNotificationProtocol;
-        let comment_text = format!(
-            "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
-            " ",
-            "// Which escape sequence desktop notifications coming from panes are",
-            "// forwarded to the host terminal with.",
-            "// Options:",
-            "//   - \"auto\" (Default — detect from the host terminal environment)",
-            "//   - \"osc9\" (the legacy iTerm2 protocol, understood by most terminals)",
-            "//   - \"osc99\" (kitty's notification protocol)",
-            "//   - \"bell\" (ring the terminal bell instead)",
-            "//   - \"off\" (do not forward notifications to the host terminal)",
-            "// ",
-        );
-        let create_node = |value: HostNotificationProtocol| -> KdlNode {
-            let mut node = KdlNode::new("host_notification_protocol");
-            node.push(KdlValue::String(value.as_str().to_string()));
-            node
-        };
-        if let Some(value) = self.host_notification_protocol {
-            let mut node = create_node(value);
-            if add_comments {
-                node.set_leading(format!("{}\n", comment_text));
-            }
-            Some(node)
-        } else if add_comments {
-            let mut node = create_node(HostNotificationProtocol::Auto);
-            node.set_leading(format!("{}\n// ", comment_text));
-            Some(node)
-        } else {
-            None
-        }
-    }
     fn dangerously_enable_paste_buffer_read_to_kdl(&self, add_comments: bool) -> Option<KdlNode> {
         let comment_text = format!(
             "{}\n{}\n{}\n{}\n{}\n{}",
@@ -5599,90 +3781,6 @@ impl Options {
         } else {
             None
         }
-    }
-    fn client_async_worker_tasks_to_kdl(&self, add_comments: bool) -> Option<KdlNode> {
-        let comment_text = r#"
-// Number of background threads used by `zellij attach <url>` when it connects
-// from a terminal to a session on another machine. One set of threads is made
-// for that program, not one per client. The web server, browser clients and
-// local sessions are not affected.
-//
-// Most of the work runs on the program's main thread, so these threads are
-// usually idle. Lower it only to save resources on a very small machine.
-// Set to 0 to use the number of (physical) CPU cores."#;
-        let create_node = |node_value: usize| -> KdlNode {
-            let mut node = KdlNode::new("client_async_worker_tasks");
-            node.push(KdlValue::Base10(node_value as i64));
-            node
-        };
-        if let Some(client_async_worker_tasks) = self.client_async_worker_tasks {
-            let mut node = create_node(client_async_worker_tasks);
-            if add_comments {
-                node.set_leading(format!("{}\n", comment_text));
-            }
-            Some(node)
-        } else if add_comments {
-            let mut node = create_node(4usize);
-            node.set_leading(format!("{}\n// ", comment_text));
-            Some(node)
-        } else {
-            None
-        }
-    }
-    fn bool_option_to_kdl(
-        name: &str,
-        value: Option<bool>,
-        comment_lines: &[&str],
-        default_value: bool,
-        add_comments: bool,
-    ) -> Option<KdlNode> {
-        let mut comment_text = String::from(" ");
-        for line in comment_lines {
-            comment_text.push('\n');
-            comment_text.push_str(line);
-        }
-        let create_node = |node_value: bool| -> KdlNode {
-            let mut node = KdlNode::new(name);
-            node.push(KdlValue::Bool(node_value));
-            node
-        };
-        if let Some(value) = value {
-            let mut node = create_node(value);
-            if add_comments {
-                node.set_leading(format!("{}\n", comment_text));
-            }
-            Some(node)
-        } else if add_comments {
-            let mut node = create_node(default_value);
-            node.set_leading(format!("{}\n// ", comment_text));
-            Some(node)
-        } else {
-            None
-        }
-    }
-    fn session_indicator_to_kdl(&self, add_comments: bool) -> Option<KdlNode> {
-        Self::bool_option_to_kdl(
-            "session_indicator",
-            self.session_indicator,
-            &[
-                "// Whether to show the other sessions indicator in the tab bar and compact bar",
-                "// default is true",
-            ],
-            false,
-            add_comments,
-        )
-    }
-    fn swap_layout_notification_to_kdl(&self, add_comments: bool) -> Option<KdlNode> {
-        Self::bool_option_to_kdl(
-            "swap_layout_notification",
-            self.swap_layout_notification,
-            &[
-                "// Whether to briefly show the name of the new swap layout when it is changed",
-                "// default is true",
-            ],
-            false,
-            add_comments,
-        )
     }
     fn on_quit_to_kdl(&self, add_comments: bool) -> Option<KdlNode> {
         use crate::input::options::OnQuit;
@@ -5715,66 +3813,6 @@ impl Options {
         } else {
             None
         }
-    }
-    fn bars_hidden_on_start_to_kdl(&self, add_comments: bool) -> Option<KdlNode> {
-        let comment_text = [
-            " ",
-            "// Which bars a new session starts with hidden",
-            "// Options:",
-            "//   - \"none\" (Default)",
-            "//   - \"all\"",
-            "//   - one or more bar names, eg. \"tab-bar\" \"status-bar\"",
-            "// ",
-        ]
-        .join("\n");
-        let create_node = |value: &HiddenBars| -> KdlNode {
-            let mut node = KdlNode::new("bars_hidden_on_start");
-            let names = value.names();
-            if names.is_empty() {
-                node.push(KdlValue::String("none".to_owned()));
-            }
-            for name in names {
-                node.push(KdlValue::String(name));
-            }
-            node
-        };
-        if let Some(value) = &self.bars_hidden_on_start {
-            let mut node = create_node(value);
-            if add_comments {
-                node.set_leading(format!("{}\n", comment_text));
-            }
-            Some(node)
-        } else if add_comments {
-            let mut node = create_node(&HiddenBars::None);
-            node.set_leading(format!("{}\n// ", comment_text));
-            Some(node)
-        } else {
-            None
-        }
-    }
-    fn hidden_bars_notification_to_kdl(&self, add_comments: bool) -> Option<KdlNode> {
-        Self::bool_option_to_kdl(
-            "hidden_bars_notification",
-            self.hidden_bars_notification,
-            &[
-                "// Whether to briefly show what was hidden and how to show it again when bars are hidden",
-                "// default is true",
-            ],
-            false,
-            add_comments,
-        )
-    }
-    fn mode_hints_when_bars_hidden_to_kdl(&self, add_comments: bool) -> Option<KdlNode> {
-        Self::bool_option_to_kdl(
-            "mode_hints_when_bars_hidden",
-            self.mode_hints_when_bars_hidden,
-            &[
-                "// Whether to show the current mode's keys in a corner while the bar that would show them is hidden",
-                "// default is true",
-            ],
-            false,
-            add_comments,
-        )
     }
     pub fn to_kdl(&self, add_comments: bool) -> Vec<KdlNode> {
         let mut nodes = vec![];
@@ -5853,9 +3891,6 @@ impl Options {
         if let Some(attach_to_session) = self.attach_to_session_to_kdl(add_comments) {
             nodes.push(attach_to_session);
         }
-        if let Some(auto_layout) = self.auto_layout_to_kdl(add_comments) {
-            nodes.push(auto_layout);
-        }
         if let Some(session_serialization) = self.session_serialization_to_kdl(add_comments) {
             nodes.push(session_serialization);
         }
@@ -5889,70 +3924,11 @@ impl Options {
         if let Some(grapheme_clusters) = self.grapheme_clusters_to_kdl(add_comments) {
             nodes.push(grapheme_clusters);
         }
-        if let Some(mirror_resizes_source_pane) =
-            self.mirror_resizes_source_pane_to_kdl(add_comments)
-        {
-            nodes.push(mirror_resizes_source_pane);
-        }
-        if let Some(live_view_release_key) = self.live_view_release_key_to_kdl(add_comments) {
-            nodes.push(live_view_release_key);
-        }
-        if let Some(web_server) = self.web_server_to_kdl(add_comments) {
-            nodes.push(web_server);
-        }
-        if let Some(web_sharing) = self.web_sharing_to_kdl(add_comments) {
-            nodes.push(web_sharing);
-        }
-        if let Some(web_server_cert) = self.web_server_cert_to_kdl(add_comments) {
-            nodes.push(web_server_cert);
-        }
-        if let Some(web_server_key) = self.web_server_key_to_kdl(add_comments) {
-            nodes.push(web_server_key);
-        }
-        if let Some(enforce_https_for_localhost) =
-            self.enforce_https_for_localhost_to_kdl(add_comments)
-        {
-            nodes.push(enforce_https_for_localhost);
-        }
-        if let Some(dangerously_allow_web_serving_without_a_certificate) =
-            self.dangerously_allow_web_serving_without_a_certificate_to_kdl(add_comments)
-        {
-            nodes.push(dangerously_allow_web_serving_without_a_certificate);
-        }
-        if let Some(stacked_resize) = self.stacked_resize_to_kdl(add_comments) {
-            nodes.push(stacked_resize);
-        }
-        if let Some(stacked_pane_list) = self.stacked_pane_list_to_kdl(add_comments) {
-            nodes.push(stacked_pane_list);
-        }
-        if let Some(stacked_pane_list_orientation) =
-            self.stacked_pane_list_orientation_to_kdl(add_comments)
-        {
-            nodes.push(stacked_pane_list_orientation);
-        }
-        if let Some(show_startup_tips) = self.show_startup_tips_to_kdl(add_comments) {
-            nodes.push(show_startup_tips);
-        }
-        if let Some(show_release_notes) = self.show_release_notes_to_kdl(add_comments) {
-            nodes.push(show_release_notes);
-        }
-        if let Some(show_setup_screen) = self.show_setup_screen_to_kdl(add_comments) {
-            nodes.push(show_setup_screen);
-        }
-        if let Some(advanced_mouse_actions) = self.advanced_mouse_actions_to_kdl(add_comments) {
-            nodes.push(advanced_mouse_actions);
-        }
         if let Some(mouse_scroll_resize) = self.mouse_scroll_resize_to_kdl(add_comments) {
             nodes.push(mouse_scroll_resize);
         }
         if let Some(scroll_mode_sync) = self.scroll_mode_sync_to_kdl(add_comments) {
             nodes.push(scroll_mode_sync);
-        }
-        if let Some(mouse_hover_effects) = self.mouse_hover_effects_to_kdl(add_comments) {
-            nodes.push(mouse_hover_effects);
-        }
-        if let Some(mouse_hover_tips) = self.mouse_hover_tips_to_kdl(add_comments) {
-            nodes.push(mouse_hover_tips);
         }
         if let Some(visual_bell) = self.visual_bell_to_kdl(add_comments) {
             nodes.push(visual_bell);
@@ -5963,60 +3939,19 @@ impl Options {
         if let Some(mouse_click_through) = self.mouse_click_through_to_kdl(add_comments) {
             nodes.push(mouse_click_through);
         }
-        if let Some(context_menu_enabled) = self.context_menu_enabled_to_kdl(add_comments) {
-            nodes.push(context_menu_enabled);
-        }
         if let Some(osc133_command_selection) = self.osc133_command_selection_to_kdl(add_comments) {
             nodes.push(osc133_command_selection);
         }
         if let Some(word_separators) = self.word_separators_to_kdl(add_comments) {
             nodes.push(word_separators);
         }
-        if let Some(web_server_ip) = self.web_server_ip_to_kdl(add_comments) {
-            nodes.push(web_server_ip);
-        }
-        if let Some(web_server_port) = self.web_server_port_to_kdl(add_comments) {
-            nodes.push(web_server_port);
-        }
-        if let Some(post_command_discovery_hook) =
-            self.post_command_discovery_hook_to_kdl(add_comments)
-        {
-            nodes.push(post_command_discovery_hook);
-        }
-        if let Some(client_async_worker_tasks) = self.client_async_worker_tasks_to_kdl(add_comments)
-        {
-            nodes.push(client_async_worker_tasks);
-        }
         if let Some(dangerously_enable_paste_buffer_read) =
             self.dangerously_enable_paste_buffer_read_to_kdl(add_comments)
         {
             nodes.push(dangerously_enable_paste_buffer_read);
         }
-        if let Some(nested_session_handling) = self.nested_session_handling_to_kdl(add_comments) {
-            nodes.push(nested_session_handling);
-        }
-        if let Some(host_notification_protocol) =
-            self.host_notification_protocol_to_kdl(add_comments)
-        {
-            nodes.push(host_notification_protocol);
-        }
-        if let Some(session_indicator) = self.session_indicator_to_kdl(add_comments) {
-            nodes.push(session_indicator);
-        }
-        if let Some(swap_layout_notification) = self.swap_layout_notification_to_kdl(add_comments) {
-            nodes.push(swap_layout_notification);
-        }
         if let Some(on_quit) = self.on_quit_to_kdl(add_comments) {
             nodes.push(on_quit);
-        }
-        if let Some(node) = self.bars_hidden_on_start_to_kdl(add_comments) {
-            nodes.push(node);
-        }
-        if let Some(node) = self.hidden_bars_notification_to_kdl(add_comments) {
-            nodes.push(node);
-        }
-        if let Some(node) = self.mode_hints_when_bars_hidden_to_kdl(add_comments) {
-            nodes.push(node);
         }
         nodes
     }
@@ -6026,7 +3961,6 @@ impl Layout {
     pub fn from_kdl(
         raw_layout: &str,
         file_name: Option<String>,
-        raw_swap_layouts: Option<(&str, &str)>, // raw_swap_layouts swap_layouts_file_name
         cwd: Option<PathBuf>,
     ) -> Result<Self, ConfigError> {
         let mut kdl_layout_parser = KdlLayoutParser::new(raw_layout, cwd, file_name.clone());
@@ -6042,29 +3976,7 @@ impl Layout {
             ),
             e => e,
         })?;
-        match raw_swap_layouts {
-            Some((raw_swap_layout_filename, raw_swap_layout)) => {
-                // here we use the same parser to parse the swap layout so that we can reuse assets
-                // (eg. pane and tab templates)
-                kdl_layout_parser
-                    .parse_external_swap_layouts(raw_swap_layout, layout)
-                    .map_err(|e| match e {
-                        ConfigError::KdlError(kdl_error) => {
-                            ConfigError::KdlError(kdl_error.add_src(
-                                String::from(raw_swap_layout_filename),
-                                String::from(raw_swap_layout),
-                            ))
-                        },
-                        ConfigError::KdlDeserializationError(kdl_error) => kdl_layout_error(
-                            kdl_error,
-                            raw_swap_layout_filename.into(),
-                            raw_swap_layout,
-                        ),
-                        e => e,
-                    })
-            },
-            None => Ok(layout),
-        }
+        Ok(layout)
     }
 }
 
@@ -6485,34 +4397,6 @@ fn mouse_binding_from_kdl(
                     )
                 })?;
         let behaviour = match behaviour {
-            MouseBehaviour::DrawFloatingPane(Some(_)) => {
-                let configuration =
-                    KdlLayoutParser::parse_plugin_user_configuration(behaviour_node)?;
-                MouseBehaviour::draw_floating_plugin_pane(
-                    &arguments[0],
-                    Some(configuration.inner().clone()),
-                    None,
-                )
-                .map_err(|e| {
-                    ConfigError::new_kdl_error(
-                        e,
-                        behaviour_node.span().offset(),
-                        behaviour_node.span().len(),
-                    )
-                })?
-            },
-            MouseBehaviour::DrawFloatingPane(None)
-                if behaviour_node
-                    .children()
-                    .map(|children| !children.nodes().is_empty())
-                    .unwrap_or(false) =>
-            {
-                return Err(ConfigError::new_kdl_error(
-                    "DrawFloatingPane needs a plugin before its configuration".to_owned(),
-                    behaviour_node.span().offset(),
-                    behaviour_node.span().len(),
-                ));
-            },
             behaviour => behaviour,
         };
         return Ok(MouseBinding::behaviour(behaviour).with_app_first(app_first));
@@ -6540,17 +4424,6 @@ pub fn mouse_binding_node(trigger: &MouseTrigger, binding: &MouseBinding) -> Kdl
                     Ok(number) => behaviour_node.push(number),
                     Err(_) => behaviour_node.push(argument),
                 }
-            }
-            let configuration = behaviour.plugin_configuration();
-            if !configuration.is_empty() {
-                let mut configuration_children = KdlDocument::new();
-                for (key, value) in configuration {
-                    let mut configuration_node = KdlNode::new(key);
-                    configuration_node.push(value);
-                    configuration_children.nodes_mut().push(configuration_node);
-                }
-                behaviour_node.set_children(configuration_children);
-                have_children = true;
             }
             children.nodes_mut().push(behaviour_node);
         },
@@ -7096,14 +4969,6 @@ impl Config {
             let config_themes = Themes::from_kdl(kdl_themes, sourced_from_external_file)?;
             config.themes = config.themes.merge(config_themes);
         }
-        if let Some(kdl_plugin_aliases) = kdl_config.get("plugins") {
-            let config_plugins = PluginAliases::from_kdl(kdl_plugin_aliases)?;
-            config.plugins.merge(config_plugins);
-        }
-        if let Some(kdl_load_plugins) = kdl_config.get("load_plugins") {
-            let load_plugins = load_plugins_from_kdl(kdl_load_plugins)?;
-            config.background_plugins = load_plugins;
-        }
         if let Some(kdl_ui_config) = kdl_config.get("ui") {
             config.ui = UiConfig::from_kdl_over(&kdl_ui_config, &config.ui)?;
         }
@@ -7111,36 +4976,8 @@ impl Config {
             let config_env = EnvironmentVariables::from_kdl(&env_config)?;
             config.env = config.env.merge(config_env);
         }
-        if let Some(web_client_config) = kdl_config.get("web_client") {
-            config.web_client =
-                WebClientConfig::from_kdl_over(&web_client_config, &config.web_client)?;
-        }
-        if let Some(context_menu_config) = kdl_config.get("context_menu") {
-            config.context_menu = ContextMenuConfig::from_kdl(
-                context_menu_config,
-                std::mem::take(&mut config.context_menu),
-                &config.options,
-            )?;
-        }
         if should_resolve_keybinds {
             config.resolve_keybinds();
-        }
-        if let Some(window_config) = kdl_config.get("terminal") {
-            let config_window = TerminalConfig::from_kdl(&window_config)?;
-            config.terminal = config.terminal.merge(config_window);
-        }
-        if let Some(session_suggestions_config) = kdl_config.get("session_suggestions") {
-            let session_suggestions =
-                SessionSuggestionsConfig::from_kdl(&session_suggestions_config)?;
-            config.session_suggestions = config.session_suggestions.merge(session_suggestions);
-        }
-        for attention_config in kdl_config
-            .nodes()
-            .iter()
-            .filter(|node| node.name().value() == "attention")
-        {
-            let attention = crate::input::attention::AttentionConfig::from_kdl(attention_config)?;
-            config.attention = config.attention.merge(attention);
         }
         Ok(config)
     }
@@ -7159,36 +4996,12 @@ impl Config {
             document.nodes_mut().push(themes);
         }
 
-        let plugins = self.plugins.to_kdl(add_comments);
-        document.nodes_mut().push(plugins);
-
-        let load_plugins = load_plugins_to_kdl(&self.background_plugins, add_comments);
-        document.nodes_mut().push(load_plugins);
-
         if let Some(ui_config) = self.ui.to_kdl() {
             document.nodes_mut().push(ui_config);
         }
 
         if let Some(env) = self.env.to_kdl() {
             document.nodes_mut().push(env);
-        }
-
-        document.nodes_mut().push(self.web_client.to_kdl());
-
-        if let Some(context_menu) = self.context_menu.to_kdl() {
-            document.nodes_mut().push(context_menu);
-        }
-
-        if let Some(window) = self.terminal.to_kdl() {
-            document.nodes_mut().push(window);
-        }
-
-        if let Some(session_suggestions) = self.session_suggestions.to_kdl() {
-            document.nodes_mut().push(session_suggestions);
-        }
-
-        if let Some(attention) = self.attention.to_kdl() {
-            document.nodes_mut().push(attention);
         }
 
         let mut options = self.options.clone();
@@ -7202,499 +5015,6 @@ impl Config {
 
         document.to_string()
     }
-}
-
-impl ContextMenuConfig {
-    pub fn from_kdl(
-        kdl_context_menu: &KdlNode,
-        base: ContextMenuConfig,
-        config_options: &Options,
-    ) -> Result<ContextMenuConfig, ConfigError> {
-        let clear_all_defaults = kdl_arg_is_truthy!(kdl_context_menu, "clear-defaults");
-        let mut context_menu = if clear_all_defaults {
-            ContextMenuConfig::default()
-        } else {
-            base
-        };
-        if let Some(sections) = kdl_children_nodes!(kdl_context_menu) {
-            for section_node in sections {
-                let section_name = kdl_name!(section_node);
-                let clear_section_defaults = kdl_arg_is_truthy!(section_node, "clear-defaults");
-                let mut statements = vec![];
-                if let Some(entry_nodes) = kdl_children_nodes!(section_node) {
-                    for entry_node in entry_nodes {
-                        statements.push(Self::statement_from_kdl(entry_node, config_options)?);
-                    }
-                }
-                let section = context_menu.section_mut(section_name).ok_or_else(|| {
-                    ConfigError::new_kdl_error(
-                        format!(
-                            "Unknown context_menu section '{}', expected one of: {}",
-                            section_name,
-                            CONTEXT_MENU_SECTIONS.join(", ")
-                        ),
-                        section_node.span().offset(),
-                        section_node.span().len(),
-                    )
-                })?;
-                if clear_section_defaults {
-                    *section = crate::input::context_menu::context_menu_entries_without_defaults(
-                        statements,
-                    );
-                } else {
-                    *section = merge_context_menu_entries(section, statements);
-                }
-            }
-        }
-        Ok(context_menu)
-    }
-    pub fn statement_from_kdl(
-        entry_node: &KdlNode,
-        config_options: &Options,
-    ) -> Result<crate::input::context_menu::MenuStatement<ContextMenuEntry>, ConfigError> {
-        if kdl_name!(entry_node) == "remove" {
-            let label = entry_node
-                .entries()
-                .iter()
-                .find(|entry| entry.name().is_none())
-                .and_then(|entry| entry.value().as_string())
-                .ok_or_else(|| {
-                    ConfigError::new_kdl_error(
-                        "A context_menu remove needs the label of the item to remove, eg. remove \"Close pane\"".into(),
-                        entry_node.span().offset(),
-                        entry_node.span().len(),
-                    )
-                })?;
-            return Ok(MenuStatement::Remove(label.to_owned()));
-        }
-        let entry = Self::entry_from_kdl(entry_node, config_options)?;
-        let placement_label = |name: &str| -> Result<Option<String>, ConfigError> {
-            match entry_node.get(name) {
-                Some(property) => property
-                    .value()
-                    .as_string()
-                    .map(|label| Some(label.to_owned()))
-                    .ok_or_else(|| {
-                        ConfigError::new_kdl_error(
-                            format!("'{}' must be the label of another context_menu item", name),
-                            property.span().offset(),
-                            property.span().len(),
-                        )
-                    }),
-                None => Ok(None),
-            }
-        };
-        let placement = match (placement_label("after")?, placement_label("before")?) {
-            (Some(label), _) => Some(MenuPlacement::After(label)),
-            (None, Some(label)) => Some(MenuPlacement::Before(label)),
-            (None, None) => None,
-        };
-        Ok(MenuStatement::Entry { entry, placement })
-    }
-    pub fn entry_from_kdl(
-        entry_node: &KdlNode,
-        config_options: &Options,
-    ) -> Result<ContextMenuEntry, ConfigError> {
-        match kdl_name!(entry_node) {
-            "separator" => Ok(ContextMenuEntry::Separator),
-            "item" => {
-                let label = entry_node
-                    .entries()
-                    .iter()
-                    .find(|entry| entry.name().is_none())
-                    .and_then(|entry| entry.value().as_string())
-                    .ok_or_else(|| {
-                        ConfigError::new_kdl_error(
-                            "A context_menu item needs a label, eg. item \"Close pane\" { CloseFocusByPaneId; }".into(),
-                            entry_node.span().offset(),
-                            entry_node.span().len(),
-                        )
-                    })?;
-                let actions: Vec<ContextMenuAction> = kdl_children_nodes_or_error!(
-                    entry_node,
-                    "no actions found for context_menu item"
-                )
-                .iter()
-                .map(|kdl_action| ContextMenuAction::from_kdl(kdl_action, config_options))
-                .collect::<Result<_, _>>()?;
-                let toggled_label = entry_node
-                    .get("toggled_label")
-                    .and_then(|entry| entry.value().as_string())
-                    .map(|label| label.to_owned());
-                Ok(ContextMenuEntry::Item {
-                    label: label.to_owned(),
-                    actions,
-                    toggled_label,
-                })
-            },
-            other => Err(ConfigError::new_kdl_error(
-                format!(
-                    "Unknown context_menu entry '{}', expected 'item', 'separator' or 'remove'",
-                    other
-                ),
-                entry_node.span().offset(),
-                entry_node.span().len(),
-            )),
-        }
-    }
-    pub fn to_kdl(&self) -> Option<KdlNode> {
-        let defaults = &crate::input::config_settings::default_config().context_menu;
-        if self == defaults {
-            return None;
-        }
-        let mut sections = KdlDocument::new();
-        for section_name in CONTEXT_MENU_SECTIONS {
-            let (Some(entries), Some(default_entries)) =
-                (self.section(section_name), defaults.section(section_name))
-            else {
-                continue;
-            };
-            if entries == default_entries {
-                continue;
-            }
-            let mut section_node = KdlNode::new(section_name);
-            let mut section_children = KdlDocument::new();
-            let statements = if entries.is_empty() {
-                None
-            } else {
-                context_menu_statements_against(entries, default_entries)
-            };
-            match statements {
-                Some(statements) => {
-                    for statement in &statements {
-                        section_children
-                            .nodes_mut()
-                            .push(context_menu_statement_to_kdl(statement));
-                    }
-                },
-                None => {
-                    section_node.insert("clear-defaults", true);
-                    for entry in entries {
-                        section_children
-                            .nodes_mut()
-                            .push(context_menu_entry_to_kdl(entry));
-                    }
-                },
-            }
-            section_node.set_children(section_children);
-            sections.nodes_mut().push(section_node);
-        }
-        let mut context_menu_node = KdlNode::new("context_menu");
-        context_menu_node.set_children(sections);
-        Some(context_menu_node)
-    }
-}
-
-pub fn context_menu_statement_to_kdl(statement: &MenuStatement<ContextMenuEntry>) -> KdlNode {
-    match statement {
-        MenuStatement::Remove(label) => {
-            let mut node = KdlNode::new("remove");
-            node.push(KdlEntry::new(KdlValue::String(label.clone())));
-            node
-        },
-        MenuStatement::Entry { entry, placement } => {
-            let mut node = context_menu_entry_to_kdl(entry);
-            match placement {
-                Some(MenuPlacement::After(label)) => {
-                    node.push(KdlEntry::new_prop("after", KdlValue::String(label.clone())))
-                },
-                Some(MenuPlacement::Before(label)) => node.push(KdlEntry::new_prop(
-                    "before",
-                    KdlValue::String(label.clone()),
-                )),
-                None => {},
-            }
-            node
-        },
-    }
-}
-
-impl ContextMenuAction {
-    pub fn from_kdl(
-        kdl_action: &KdlNode,
-        config_options: &Options,
-    ) -> Result<ContextMenuAction, ConfigError> {
-        let action_name = kdl_name!(kdl_action);
-        let arguments: Vec<&KdlEntry> = kdl_action
-            .entries()
-            .iter()
-            .filter(|entry| entry.name().is_none())
-            .collect();
-        if arguments.is_empty() {
-            if let Some(action) = ClickedPaneAction::from_kdl_name(action_name) {
-                return Ok(ContextMenuAction::ClickedPane(action));
-            }
-            match action_name {
-                "CloseTabById" => {
-                    return Ok(ContextMenuAction::ClickedTab(ClickedTabAction::Close))
-                },
-                "StartRenameTabByTabId" => {
-                    return Ok(ContextMenuAction::ClickedTab(ClickedTabAction::StartRename))
-                },
-                "MuteTabByTabId" => {
-                    return Ok(ContextMenuAction::ClickedTab(ClickedTabAction::Mute))
-                },
-                _ => {},
-            }
-        }
-        if action_name == "MoveTabByTabId" && arguments.len() == 1 {
-            let direction = arguments[0]
-                .value()
-                .as_string()
-                .and_then(|d| Direction::from_str(d).ok())
-                .filter(|d| !d.is_vertical())
-                .ok_or_else(|| {
-                    kdl_parsing_error!(
-                        "MoveTabByTabId expects \"left\" or \"right\"".into(),
-                        arguments[0]
-                    )
-                })?;
-            return Ok(ContextMenuAction::ClickedTab(ClickedTabAction::Move(
-                direction,
-            )));
-        }
-        if action_name == "MoveTabToPosition" && arguments.len() == 1 {
-            let position = tab_position_from_kdl_entry(arguments[0])?;
-            return Ok(ContextMenuAction::ClickedTab(
-                ClickedTabAction::MoveToPosition(position),
-            ));
-        }
-        Action::try_from((kdl_action, config_options)).map(ContextMenuAction::Action)
-    }
-    pub fn to_kdl(&self) -> Option<KdlNode> {
-        match self {
-            ContextMenuAction::Action(action) => action.to_kdl(),
-            ContextMenuAction::ClickedPane(action) => Some(KdlNode::new(action.kdl_name())),
-            ContextMenuAction::ClickedTab(action) => {
-                let mut node = KdlNode::new(action.kdl_name());
-                match action {
-                    ClickedTabAction::Move(direction) => {
-                        node.push(match direction {
-                            Direction::Left => "left",
-                            Direction::Right => "right",
-                            Direction::Up => "up",
-                            Direction::Down => "down",
-                        });
-                    },
-                    ClickedTabAction::MoveToPosition(position) => {
-                        node.push(tab_position_to_kdl_value(*position));
-                    },
-                    _ => {},
-                }
-                Some(node)
-            },
-        }
-    }
-}
-
-pub fn context_menu_entry_to_kdl(entry: &ContextMenuEntry) -> KdlNode {
-    match entry {
-        ContextMenuEntry::Separator => KdlNode::new("separator"),
-        ContextMenuEntry::Item {
-            label,
-            actions,
-            toggled_label,
-        } => {
-            let action_nodes: Vec<KdlNode> = actions
-                .iter()
-                .filter_map(|action| action.to_kdl())
-                .collect();
-            let mut node = context_menu_item_to_kdl(label, action_nodes);
-            if let Some(toggled_label) = toggled_label {
-                node.push(KdlEntry::new_prop("toggled_label", toggled_label.clone()));
-            }
-            node
-        },
-    }
-}
-
-pub fn context_menu_item_to_kdl(label: &str, action_nodes: Vec<KdlNode>) -> KdlNode {
-    let mut item_node = KdlNode::new("item");
-    item_node.push(label.to_owned());
-    let mut actions = KdlDocument::new();
-    let actions_have_children = action_nodes.iter().any(|node| node.children().is_some());
-    for action in action_nodes {
-        actions.nodes_mut().push(action);
-    }
-    if !actions_have_children {
-        for action in actions.nodes_mut() {
-            action.set_leading("");
-            action.set_trailing("; ");
-        }
-        actions.set_leading(" ");
-        actions.set_trailing("");
-    }
-    item_node.set_children(actions);
-    item_node
-}
-
-impl PluginAliases {
-    pub fn from_kdl(kdl_plugin_aliases: &KdlNode) -> Result<PluginAliases, ConfigError> {
-        let mut aliases: BTreeMap<String, RunPlugin> = BTreeMap::new();
-        if let Some(kdl_plugin_aliases) = kdl_children_nodes!(kdl_plugin_aliases) {
-            for alias_definition in kdl_plugin_aliases {
-                let alias_name = kdl_name!(alias_definition);
-                if let Some(string_url) =
-                    kdl_get_string_property_or_child_value!(alias_definition, "location")
-                {
-                    let configuration =
-                        KdlLayoutParser::parse_plugin_user_configuration(&alias_definition)?;
-                    let initial_cwd =
-                        kdl_get_string_property_or_child_value!(alias_definition, "cwd")
-                            .map(|s| PathBuf::from(s));
-                    let run_plugin = RunPlugin::from_url(string_url)?
-                        .with_configuration(configuration.inner().clone())
-                        .with_initial_cwd(initial_cwd);
-                    aliases.insert(alias_name.to_owned(), run_plugin);
-                }
-            }
-        }
-        Ok(PluginAliases { aliases })
-    }
-    pub fn to_kdl(&self, add_comments: bool) -> KdlNode {
-        let mut plugins = KdlNode::new("plugins");
-        let mut plugins_children = KdlDocument::new();
-        for (alias_name, plugin_alias) in self.aliases.iter() {
-            let mut plugin_alias_node = KdlNode::new(alias_name.clone());
-            let mut plugin_alias_children = KdlDocument::new();
-            let location_string = plugin_alias.location.display();
-
-            plugin_alias_node.insert("location", location_string);
-            let cwd = plugin_alias.initial_cwd.as_ref();
-            let mut has_children = false;
-            if let Some(cwd) = cwd {
-                has_children = true;
-                let mut cwd_node = KdlNode::new("cwd");
-                cwd_node.push(cwd.display().to_string());
-                plugin_alias_children.nodes_mut().push(cwd_node);
-            }
-            let configuration = plugin_alias.configuration.inner();
-            if !configuration.is_empty() {
-                has_children = true;
-                for (config_key, config_value) in configuration {
-                    let mut node = KdlNode::new(config_key.to_owned());
-                    if config_value == "true" {
-                        node.push(KdlValue::Bool(true));
-                    } else if config_value == "false" {
-                        node.push(KdlValue::Bool(false));
-                    } else {
-                        node.push(config_value.to_string());
-                    }
-                    plugin_alias_children.nodes_mut().push(node);
-                }
-            }
-            if has_children {
-                plugin_alias_node.set_children(plugin_alias_children);
-            }
-            plugins_children.nodes_mut().push(plugin_alias_node);
-        }
-        plugins.set_children(plugins_children);
-
-        if add_comments {
-            plugins.set_leading(format!(
-                "\n{}\n{}\n",
-                "// Plugin aliases - can be used to change the implementation of Zellij",
-                "// changing these requires a restart to take effect",
-            ));
-        }
-        plugins
-    }
-}
-
-pub fn load_plugins_to_kdl(background_plugins: &[RunPluginOrAlias], add_comments: bool) -> KdlNode {
-    let mut load_plugins = KdlNode::new("load_plugins");
-    let mut load_plugins_children = KdlDocument::new();
-    for run_plugin_or_alias in background_plugins.iter() {
-        let mut background_plugin_node = KdlNode::new(run_plugin_or_alias.location_string());
-        let mut background_plugin_children = KdlDocument::new();
-
-        let cwd = match run_plugin_or_alias {
-            RunPluginOrAlias::RunPlugin(run_plugin) => run_plugin.initial_cwd.clone(),
-            RunPluginOrAlias::Alias(plugin_alias) => plugin_alias.initial_cwd.clone(),
-        };
-        let mut has_children = false;
-        if let Some(cwd) = cwd.as_ref() {
-            has_children = true;
-            let mut cwd_node = KdlNode::new("cwd");
-            cwd_node.push(cwd.display().to_string());
-            background_plugin_children.nodes_mut().push(cwd_node);
-        }
-        let configuration = match run_plugin_or_alias {
-            RunPluginOrAlias::RunPlugin(run_plugin) => {
-                Some(run_plugin.configuration.inner().clone())
-            },
-            RunPluginOrAlias::Alias(plugin_alias) => plugin_alias
-                .configuration
-                .as_ref()
-                .map(|c| c.inner().clone()),
-        };
-        if let Some(configuration) = configuration {
-            if !configuration.is_empty() {
-                has_children = true;
-                for (config_key, config_value) in configuration {
-                    let mut node = KdlNode::new(config_key.to_owned());
-                    if config_value == "true" {
-                        node.push(KdlValue::Bool(true));
-                    } else if config_value == "false" {
-                        node.push(KdlValue::Bool(false));
-                    } else {
-                        node.push(config_value.to_string());
-                    }
-                    background_plugin_children.nodes_mut().push(node);
-                }
-            }
-        }
-        if has_children {
-            background_plugin_node.set_children(background_plugin_children);
-        }
-        load_plugins_children
-            .nodes_mut()
-            .push(background_plugin_node);
-    }
-    load_plugins.set_children(load_plugins_children);
-
-    if add_comments {
-        load_plugins.set_leading(format!(
-            "\n{}\n{}\n{}\n",
-            "// Plugins to load in the background when a new session starts",
-            "// eg. \"file:/path/to/my-plugin.wasm\"",
-            "// eg. \"https://example.com/my-plugin.wasm\"",
-        ));
-    }
-    load_plugins
-}
-
-pub fn load_plugins_from_kdl(
-    kdl_load_plugins: &KdlNode,
-) -> Result<Vec<RunPluginOrAlias>, ConfigError> {
-    let mut load_plugins: Vec<RunPluginOrAlias> = Vec::new();
-    if let Some(kdl_load_plugins) = kdl_children_nodes!(kdl_load_plugins) {
-        for plugin_block in kdl_load_plugins {
-            let url_node = plugin_block.name();
-            let string_url = url_node.value();
-            let configuration = KdlLayoutParser::parse_plugin_user_configuration(&plugin_block)?;
-            let cwd = kdl_get_string_property_or_child_value!(&plugin_block, "cwd")
-                .map(|s| PathBuf::from(s));
-            let run_plugin_or_alias = RunPluginOrAlias::from_url(
-                &string_url,
-                &Some(configuration.inner().clone()),
-                None,
-                cwd.clone(),
-            )
-            .map_err(|e| {
-                ConfigError::new_kdl_error(
-                    format!("Failed to parse plugin: {}", e),
-                    url_node.span().offset(),
-                    url_node.span().len(),
-                )
-            })?
-            .with_initial_cwd(cwd);
-            if !load_plugins.contains(&run_plugin_or_alias) {
-                load_plugins.push(run_plugin_or_alias);
-            }
-        }
-    }
-    Ok(load_plugins)
 }
 
 pub fn line_style_from_kdl(
@@ -7799,18 +5119,10 @@ impl UiConfig {
                         pane_frames,
                         "border",
                     )?);
-            let floating_border_style =
-                base_frames
-                    .floating_border_style
-                    .merge(&border_style_override_from_kdl_children(
-                        pane_frames,
-                        "floating_border",
-                    )?);
             let frame_config = FrameConfig {
                 rounded_corners,
                 hide_session_name,
                 border_style,
-                floating_border_style,
             };
             ui_config.pane_frames = frame_config;
         }
@@ -7837,13 +5149,6 @@ impl UiConfig {
         if border_style_override_to_kdl_children(
             &self.pane_frames.border_style,
             "border",
-            &mut frame_config_children,
-        ) {
-            has_ui_config = true;
-        }
-        if border_style_override_to_kdl_children(
-            &self.pane_frames.floating_border_style,
-            "floating_border",
             &mut frame_config_children,
         ) {
             has_ui_config = true;
@@ -8173,53 +5478,6 @@ pub fn theme_to_kdl(theme_name: &str, palette: &Styling) -> KdlNode {
     theme_node
 }
 
-impl PermissionCache {
-    pub fn from_string(raw_string: String) -> Result<GrantedPermission, ConfigError> {
-        let kdl_document: KdlDocument = raw_string.parse()?;
-
-        let mut granted_permission = GrantedPermission::default();
-
-        for node in kdl_document.nodes() {
-            if let Some(children) = node.children() {
-                let key = kdl_name!(node);
-                let permissions: Vec<PermissionType> = children
-                    .nodes()
-                    .iter()
-                    .filter_map(|p| {
-                        let v = kdl_name!(p);
-                        PermissionType::from_str(v).ok()
-                    })
-                    .collect();
-
-                granted_permission.insert(key.into(), permissions);
-            }
-        }
-
-        Ok(granted_permission)
-    }
-
-    pub fn to_string(granted: &GrantedPermission) -> String {
-        let mut kdl_doucment = KdlDocument::new();
-
-        granted.iter().for_each(|(k, v)| {
-            let mut node = KdlNode::new(k.as_str());
-            let mut children = KdlDocument::new();
-
-            let permissions: HashSet<PermissionType> = v.clone().into_iter().collect();
-            permissions.iter().for_each(|f| {
-                let n = KdlNode::new(f.to_string().as_str());
-                children.nodes_mut().push(n);
-            });
-
-            node.set_children(children);
-            kdl_doucment.nodes_mut().push(node);
-        });
-
-        kdl_doucment.fmt();
-        kdl_doucment.to_string()
-    }
-}
-
 impl SessionInfo {
     pub fn from_string(raw_session_info: &str, current_session_name: &str) -> Result<Self, String> {
         let kdl_document: KdlDocument = raw_session_info
@@ -8282,17 +5540,6 @@ impl SessionInfo {
                     .collect()
             })
             .ok_or("Failed to parse available_layouts")?;
-        let web_client_count = kdl_document
-            .get("web_client_count")
-            .and_then(|n| n.entries().iter().next())
-            .and_then(|e| e.value().as_i64())
-            .map(|c| c as usize)
-            .unwrap_or(0);
-        let web_clients_allowed = kdl_document
-            .get("web_clients_allowed")
-            .and_then(|n| n.entries().iter().next())
-            .and_then(|e| e.value().as_bool())
-            .unwrap_or(false);
         let is_current_session = name == current_session_name;
         let mut tab_history = BTreeMap::new();
         if let Some(kdl_tab_history) = kdl_document.get("tab_history").and_then(|p| p.children()) {
@@ -8346,7 +5593,6 @@ impl SessionInfo {
                                     if let (Some(pane_type), Some(id)) = (pane_type, id) {
                                         let pane_id = match pane_type {
                                             "terminal" => Some(PaneId::Terminal(id)),
-                                            "plugin" => Some(PaneId::Plugin(id)),
                                             _ => None,
                                         };
                                         if let Some(pane_id) = pane_id {
@@ -8367,25 +5613,16 @@ impl SessionInfo {
             .and_then(|e| e.value().as_i64())
             .map(|c| Duration::from_secs(c as u64))
             .unwrap_or_default();
-        let attention_muted = kdl_document
-            .get("attention_muted")
-            .and_then(|n| n.entries().iter().next())
-            .and_then(|e| e.value().as_bool())
-            .unwrap_or(false);
         Ok(SessionInfo {
             name,
             tabs,
             panes,
             connected_clients,
             is_current_session,
-            available_layouts,
-            web_client_count,
-            web_clients_allowed,
-            plugins: Default::default(), // we do not serialize plugin information
+            available_layouts, // we do not serialize plugin information
             tab_history,
             pane_history,
             creation_time,
-            attention_muted,
         })
     }
     pub fn to_string(&self) -> String {
@@ -8410,19 +5647,12 @@ impl SessionInfo {
         let mut panes = KdlNode::new("panes");
         panes.set_children(self.panes.encode_to_kdl());
 
-        let mut web_client_count = KdlNode::new("web_client_count");
-        web_client_count.push(self.web_client_count as i64);
-
-        let mut web_clients_allowed = KdlNode::new("web_clients_allowed");
-        web_clients_allowed.push(self.web_clients_allowed);
-
         let mut available_layouts = KdlNode::new("available_layouts");
         let mut available_layouts_children = KdlDocument::new();
         for layout_info in &self.available_layouts {
             let (layout_name, layout_source) = match layout_info {
                 LayoutInfo::File(name, _layout_metadata) => (name.clone(), "file"),
                 LayoutInfo::BuiltIn(name) => (name.clone(), "built-in"),
-                LayoutInfo::Url(url) => (url.clone(), "url"),
                 LayoutInfo::Stringified(_stringified) => ("stringified-layout".to_owned(), "N/A"),
             };
             let mut layout_node = KdlNode::new(format!("{}", layout_name));
@@ -8466,10 +5696,6 @@ impl SessionInfo {
                         pane_id_node.push(KdlEntry::new_prop("type", "terminal"));
                         pane_id_node.push(*id as i64);
                     },
-                    PaneId::Plugin(id) => {
-                        pane_id_node.push(KdlEntry::new_prop("type", "plugin"));
-                        pane_id_node.push(*id as i64);
-                    },
                 }
                 history.ensure_children().nodes_mut().push(pane_id_node);
             }
@@ -8483,8 +5709,6 @@ impl SessionInfo {
         kdl_document.nodes_mut().push(tabs);
         kdl_document.nodes_mut().push(panes);
         kdl_document.nodes_mut().push(connected_clients);
-        kdl_document.nodes_mut().push(web_clients_allowed);
-        kdl_document.nodes_mut().push(web_client_count);
         kdl_document.nodes_mut().push(available_layouts);
         kdl_document.nodes_mut().push(tab_history);
         kdl_document.nodes_mut().push(pane_history);
@@ -8492,12 +5716,6 @@ impl SessionInfo {
         let mut creation_time_node = KdlNode::new("creation_time");
         creation_time_node.push(self.creation_time.as_secs() as i64);
         kdl_document.nodes_mut().push(creation_time_node);
-
-        if self.attention_muted {
-            let mut attention_muted_node = KdlNode::new("attention_muted");
-            attention_muted_node.push(true);
-            kdl_document.nodes_mut().push(attention_muted_node);
-        }
 
         kdl_document.fmt();
         kdl_document.to_string()
@@ -8526,15 +5744,6 @@ impl TabInfo {
                     .ok_or(format!("Failed to parse tab {}", $name))?
             }};
         }
-        macro_rules! optional_string_node {
-            ($name:expr) => {{
-                kdl_document
-                    .get($name)
-                    .and_then(|n| n.entries().iter().next())
-                    .and_then(|e| e.value().as_string())
-                    .map(|s| s.to_owned())
-            }};
-        }
         macro_rules! optional_int_node {
             ($name:expr, $type:ident) => {{
                 kdl_document
@@ -8560,7 +5769,6 @@ impl TabInfo {
         let panes_to_hide = int_node!("panes_to_hide", usize);
         let is_fullscreen_active = bool_node!("is_fullscreen_active");
         let is_sync_panes_active = bool_node!("is_sync_panes_active");
-        let are_floating_panes_visible = bool_node!("are_floating_panes_visible");
         let mut other_focused_clients = vec![];
         if let Some(tab_other_focused_clients) = kdl_document
             .get("other_focused_clients")
@@ -8572,16 +5780,12 @@ impl TabInfo {
                 }
             }
         }
-        let active_swap_layout_name = optional_string_node!("active_swap_layout_name");
         let viewport_rows = optional_int_node!("viewport_rows", usize).unwrap_or(0);
         let viewport_columns = optional_int_node!("viewport_columns", usize).unwrap_or(0);
         let display_area_rows = optional_int_node!("display_area_rows", usize).unwrap_or(0);
         let display_area_columns = optional_int_node!("display_area_columns", usize).unwrap_or(0);
-        let is_swap_layout_dirty = bool_node!("is_swap_layout_dirty");
         let selectable_tiled_panes_count =
             optional_int_node!("selectable_tiled_panes_count", usize).unwrap_or(0);
-        let selectable_floating_panes_count =
-            optional_int_node!("selectable_floating_panes_count", usize).unwrap_or(0);
         let tab_id = optional_int_node!("tab_id", usize).unwrap_or(0);
         Ok(TabInfo {
             position,
@@ -8590,21 +5794,16 @@ impl TabInfo {
             panes_to_hide,
             is_fullscreen_active,
             is_sync_panes_active,
-            are_floating_panes_visible,
             other_focused_clients,
             other_focused_client_slots: vec![],
-            active_swap_layout_name,
-            is_swap_layout_dirty,
             viewport_rows,
             viewport_columns,
             display_area_rows,
             display_area_columns,
             selectable_tiled_panes_count,
-            selectable_floating_panes_count,
             tab_id,
             has_bell_notification: false,
             is_flashing_bell: false,
-            attention: Default::default(),
         })
     }
     pub fn encode_to_kdl(&self) -> KdlDocument {
@@ -8634,22 +5833,12 @@ impl TabInfo {
         is_sync_panes_active.push(self.is_sync_panes_active);
         kdl_doucment.nodes_mut().push(is_sync_panes_active);
 
-        let mut are_floating_panes_visible = KdlNode::new("are_floating_panes_visible");
-        are_floating_panes_visible.push(self.are_floating_panes_visible);
-        kdl_doucment.nodes_mut().push(are_floating_panes_visible);
-
         if !self.other_focused_clients.is_empty() {
             let mut other_focused_clients = KdlNode::new("other_focused_clients");
             for client_id in &self.other_focused_clients {
                 other_focused_clients.push(*client_id as i64);
             }
             kdl_doucment.nodes_mut().push(other_focused_clients);
-        }
-
-        if let Some(active_swap_layout_name) = self.active_swap_layout_name.as_ref() {
-            let mut active_swap_layout = KdlNode::new("active_swap_layout_name");
-            active_swap_layout.push(active_swap_layout_name.to_string());
-            kdl_doucment.nodes_mut().push(active_swap_layout);
         }
 
         let mut viewport_rows = KdlNode::new("viewport_rows");
@@ -8668,19 +5857,9 @@ impl TabInfo {
         display_area_rows.push(self.display_area_rows as i64);
         kdl_doucment.nodes_mut().push(display_area_rows);
 
-        let mut is_swap_layout_dirty = KdlNode::new("is_swap_layout_dirty");
-        is_swap_layout_dirty.push(self.is_swap_layout_dirty);
-        kdl_doucment.nodes_mut().push(is_swap_layout_dirty);
-
         let mut selectable_tiled_panes_count = KdlNode::new("selectable_tiled_panes_count");
         selectable_tiled_panes_count.push(self.selectable_tiled_panes_count as i64);
         kdl_doucment.nodes_mut().push(selectable_tiled_panes_count);
-
-        let mut selectable_floating_panes_count = KdlNode::new("selectable_floating_panes_count");
-        selectable_floating_panes_count.push(self.selectable_floating_panes_count as i64);
-        kdl_doucment
-            .nodes_mut()
-            .push(selectable_floating_panes_count);
 
         let mut tab_id = KdlNode::new("tab_id");
         tab_id.push(self.tab_id as i64);
@@ -8779,10 +5958,8 @@ impl PaneInfo {
         let tab_position = int_node!("tab_position", usize);
         let id = int_node!("id", u32);
 
-        let is_plugin = bool_node!("is_plugin");
         let is_focused = bool_node!("is_focused");
         let is_fullscreen = bool_node!("is_fullscreen");
-        let is_floating = bool_node!("is_floating");
         let is_suppressed = bool_node!("is_suppressed");
         let title = string_node!("title");
         let exited = bool_node!("exited");
@@ -8811,15 +5988,12 @@ impl PaneInfo {
                 }
             });
         let terminal_command = optional_string_node!("terminal_command");
-        let plugin_url = optional_string_node!("plugin_url");
         let is_selectable = bool_node!("is_selectable");
 
         let pane_info = PaneInfo {
             id,
-            is_plugin,
             is_focused,
             is_fullscreen,
-            is_floating,
             is_suppressed,
             is_collapsed: false,
             title,
@@ -8836,15 +6010,9 @@ impl PaneInfo {
             pane_content_columns,
             cursor_coordinates_in_pane,
             terminal_command,
-            plugin_url,
             is_selectable,
-            index_in_pane_group: Default::default(), // we don't serialize this
             default_fg: None,
             default_bg: None,
-            nested_session_name: None,
-            attention: Default::default(),
-            command_state: Default::default(),
-            program_status: vec![],
         };
         Ok((tab_position, pane_info))
     }
@@ -8873,10 +6041,8 @@ impl PaneInfo {
         }
 
         int_node!("id", self.id);
-        bool_node!("is_plugin", self.is_plugin);
         bool_node!("is_focused", self.is_focused);
         bool_node!("is_fullscreen", self.is_fullscreen);
-        bool_node!("is_floating", self.is_floating);
         bool_node!("is_suppressed", self.is_suppressed);
         string_node!("title", self.title.to_string());
         bool_node!("exited", self.exited);
@@ -8901,60 +6067,9 @@ impl PaneInfo {
         if let Some(terminal_command) = &self.terminal_command {
             string_node!("terminal_command", terminal_command.to_string());
         }
-        if let Some(plugin_url) = &self.plugin_url {
-            string_node!("plugin_url", plugin_url.to_string());
-        }
         bool_node!("is_selectable", self.is_selectable);
         kdl_doucment
     }
-}
-
-pub fn parse_plugin_user_configuration(
-    plugin_block: &KdlNode,
-) -> Result<BTreeMap<String, String>, ConfigError> {
-    let mut configuration = BTreeMap::new();
-    for user_configuration_entry in plugin_block.entries() {
-        let name = user_configuration_entry.name();
-        let value = user_configuration_entry.value();
-        if let Some(name) = name {
-            let name = name.to_string();
-            if KdlLayoutParser::is_a_reserved_plugin_property(&name) {
-                continue;
-            }
-            configuration.insert(name, value.to_string());
-        }
-    }
-    if let Some(user_config) = kdl_children_nodes!(plugin_block) {
-        for user_configuration_entry in user_config {
-            let config_entry_name = kdl_name!(user_configuration_entry);
-            if KdlLayoutParser::is_a_reserved_plugin_property(&config_entry_name) {
-                continue;
-            }
-            let config_entry_str_value = kdl_first_entry_as_string!(user_configuration_entry)
-                .map(|s| format!("{}", s.to_string()));
-            let config_entry_int_value = kdl_first_entry_as_i64!(user_configuration_entry)
-                .map(|s| format!("{}", s.to_string()));
-            let config_entry_bool_value = kdl_first_entry_as_bool!(user_configuration_entry)
-                .map(|s| format!("{}", s.to_string()));
-            let config_entry_children = user_configuration_entry
-                .children()
-                .map(|s| format!("{}", s.to_string().trim()));
-            let config_entry_value = config_entry_str_value
-                .or(config_entry_int_value)
-                .or(config_entry_bool_value)
-                .or(config_entry_children)
-                .ok_or(ConfigError::new_kdl_error(
-                    format!(
-                        "Failed to parse plugin block configuration: {:?}",
-                        user_configuration_entry
-                    ),
-                    plugin_block.span().offset(),
-                    plugin_block.span().len(),
-                ))?;
-            configuration.insert(config_entry_name.into(), config_entry_value);
-        }
-    }
-    Ok(configuration)
 }
 
 #[test]
@@ -8971,10 +6086,8 @@ fn serialize_and_deserialize_session_info_with_data() {
     let panes_list = vec![
         PaneInfo {
             id: 1,
-            is_plugin: false,
             is_focused: true,
             is_fullscreen: true,
-            is_floating: false,
             is_suppressed: false,
             is_collapsed: false,
             title: "pane 1".to_owned(),
@@ -8991,22 +6104,14 @@ fn serialize_and_deserialize_session_info_with_data() {
             pane_content_columns: 21,
             cursor_coordinates_in_pane: Some((0, 0)),
             terminal_command: Some("foo".to_owned()),
-            plugin_url: None,
             is_selectable: true,
-            index_in_pane_group: Default::default(), // we don't serialize this
             default_fg: None,
             default_bg: None,
-            nested_session_name: None,
-            attention: Default::default(),
-            command_state: Default::default(),
-            program_status: Default::default(),
         },
         PaneInfo {
             id: 1,
-            is_plugin: true,
             is_focused: true,
             is_fullscreen: true,
-            is_floating: false,
             is_suppressed: false,
             is_collapsed: false,
             title: "pane 1".to_owned(),
@@ -9023,15 +6128,9 @@ fn serialize_and_deserialize_session_info_with_data() {
             pane_content_columns: 21,
             cursor_coordinates_in_pane: Some((0, 0)),
             terminal_command: None,
-            plugin_url: Some("i_am_a_fake_plugin".to_owned()),
             is_selectable: true,
-            index_in_pane_group: Default::default(), // we don't serialize this
             default_fg: None,
             default_bg: None,
-            nested_session_name: None,
-            attention: Default::default(),
-            command_state: Default::default(),
-            program_status: Default::default(),
         },
     ];
     let mut panes = HashMap::new();
@@ -9046,21 +6145,16 @@ fn serialize_and_deserialize_session_info_with_data() {
                 panes_to_hide: 1,
                 is_fullscreen_active: true,
                 is_sync_panes_active: false,
-                are_floating_panes_visible: true,
                 other_focused_clients: vec![2, 3],
                 other_focused_client_slots: vec![],
-                active_swap_layout_name: Some("BASE".to_owned()),
-                is_swap_layout_dirty: true,
                 viewport_rows: 10,
                 viewport_columns: 10,
                 display_area_rows: 10,
                 display_area_columns: 10,
                 selectable_tiled_panes_count: 10,
-                selectable_floating_panes_count: 10,
                 tab_id: 0,
                 is_flashing_bell: false,
                 has_bell_notification: false,
-                attention: Default::default(),
             },
             TabInfo {
                 position: 1,
@@ -9069,21 +6163,16 @@ fn serialize_and_deserialize_session_info_with_data() {
                 panes_to_hide: 0,
                 is_fullscreen_active: false,
                 is_sync_panes_active: true,
-                are_floating_panes_visible: true,
                 other_focused_clients: vec![2, 3],
                 other_focused_client_slots: vec![],
-                active_swap_layout_name: None,
-                is_swap_layout_dirty: false,
                 viewport_rows: 10,
                 viewport_columns: 10,
                 display_area_rows: 10,
                 display_area_columns: 10,
                 selectable_tiled_panes_count: 10,
-                selectable_floating_panes_count: 10,
                 tab_id: 1,
                 is_flashing_bell: false,
                 has_bell_notification: false,
-                attention: Default::default(),
             },
         ],
         panes: PaneManifest { panes },
@@ -9094,13 +6183,9 @@ fn serialize_and_deserialize_session_info_with_data() {
             LayoutInfo::BuiltIn("layout2".to_owned()),
             LayoutInfo::File("layout3".to_owned(), LayoutMetadata::default()),
         ],
-        plugins: Default::default(),
-        web_client_count: 2,
-        web_clients_allowed: true,
         tab_history: Default::default(),
         pane_history: Default::default(),
         creation_time: Duration::from_secs(300),
-        attention_muted: Default::default(),
     };
     let serialized = session_info.to_string();
     let deserealized = SessionInfo::from_string(&serialized, "not this session").unwrap();
@@ -9214,174 +6299,6 @@ fn keybinds_to_string_with_multiple_actions() {
 }
 
 #[test]
-fn can_bind_open_context_menu_and_write_it_back() {
-    let fake_config = r#"
-        keybinds {
-            pane {
-                bind "m" { OpenContextMenu; }
-            }
-        }"#;
-    let document: KdlDocument = fake_config.parse().unwrap();
-    let deserialized = Keybinds::from_kdl(
-        document.get("keybinds").unwrap(),
-        Default::default(),
-        &Default::default(),
-    )
-    .unwrap();
-    let m = KeyWithModifier::new(BareKey::Char('m'));
-    assert_eq!(
-        deserialized.get_actions_for_key_in_mode(&InputMode::Pane, &m),
-        Some(&vec![Action::OpenContextMenu])
-    );
-    assert_eq!(
-        Action::OpenContextMenu
-            .to_kdl()
-            .map(|node| node.name().value().to_owned()),
-        Some("OpenContextMenu".to_owned())
-    );
-}
-
-#[test]
-fn can_bind_toggle_session_card_and_write_it_back() {
-    let fake_config = r#"
-        keybinds {
-            normal {
-                bind "F9" { ToggleSessionCard; }
-            }
-        }"#;
-    let document: KdlDocument = fake_config.parse().unwrap();
-    let deserialized = Keybinds::from_kdl(
-        document.get("keybinds").unwrap(),
-        Default::default(),
-        &Default::default(),
-    )
-    .unwrap();
-    let f9 = KeyWithModifier::new(BareKey::F(9));
-    assert_eq!(
-        deserialized.get_actions_for_key_in_mode(&InputMode::Normal, &f9),
-        Some(&vec![Action::ToggleSessionCard])
-    );
-    assert_eq!(
-        Action::ToggleSessionCard
-            .to_kdl()
-            .map(|node| node.name().value().to_owned()),
-        Some("ToggleSessionCard".to_owned())
-    );
-}
-
-#[test]
-fn can_bind_the_seen_and_tray_actions_and_write_them_back() {
-    let fake_config = r#"
-        keybinds {
-            normal {
-                bind "Alt 1" { MarkPaneSeen; }
-                bind "Alt 2" { MarkAllSeen; }
-                bind "Alt 3" { MarkAllSeen this_session=true; }
-                bind "Alt 4" { ToggleTrayIcon; }
-            }
-        }"#;
-    let document: KdlDocument = fake_config.parse().unwrap();
-    let deserialized = Keybinds::from_kdl(
-        document.get("keybinds").unwrap(),
-        Default::default(),
-        &Default::default(),
-    )
-    .unwrap();
-    let expected = [
-        (
-            '1',
-            Action::MarkPaneSeen {
-                session: None,
-                pane_id: None,
-            },
-        ),
-        (
-            '2',
-            Action::MarkAllSeen {
-                session: None,
-                this_session: false,
-            },
-        ),
-        (
-            '3',
-            Action::MarkAllSeen {
-                session: None,
-                this_session: true,
-            },
-        ),
-        ('4', Action::ToggleTrayIcon),
-    ];
-    for (character, action) in expected {
-        let key = KeyWithModifier::new(BareKey::Char(character)).with_alt_modifier();
-        assert_eq!(
-            deserialized.get_actions_for_key_in_mode(&InputMode::Normal, &key),
-            Some(&vec![action.clone()]),
-            "Alt {}",
-            character
-        );
-        let written = action.to_kdl().expect("the action is written back");
-        let reparsed = Action::try_from((&written, &Options::default())).unwrap();
-        assert_eq!(reparsed, action);
-    }
-}
-
-#[test]
-fn can_bind_dismiss_info_popups_and_write_it_back() {
-    let fake_config = r#"
-        keybinds {
-            normal {
-                bind "Alt x" { DismissInfoPopups; }
-            }
-        }"#;
-    let document: KdlDocument = fake_config.parse().unwrap();
-    let deserialized = Keybinds::from_kdl(
-        document.get("keybinds").unwrap(),
-        Default::default(),
-        &Default::default(),
-    )
-    .unwrap();
-    let alt_x = KeyWithModifier::new(BareKey::Char('x')).with_alt_modifier();
-    assert_eq!(
-        deserialized.get_actions_for_key_in_mode(&InputMode::Normal, &alt_x),
-        Some(&vec![Action::DismissInfoPopups])
-    );
-    assert_eq!(
-        Action::DismissInfoPopups
-            .to_kdl()
-            .map(|node| node.name().value().to_owned()),
-        Some("DismissInfoPopups".to_owned())
-    );
-}
-
-#[test]
-fn can_bind_toggle_mirror_resize_and_write_it_back() {
-    let fake_config = r#"
-        keybinds {
-            normal {
-                bind "Alt m" { ToggleMirrorResize; }
-            }
-        }"#;
-    let document: KdlDocument = fake_config.parse().unwrap();
-    let deserialized = Keybinds::from_kdl(
-        document.get("keybinds").unwrap(),
-        Default::default(),
-        &Default::default(),
-    )
-    .unwrap();
-    let alt_m = KeyWithModifier::new(BareKey::Char('m')).with_alt_modifier();
-    assert_eq!(
-        deserialized.get_actions_for_key_in_mode(&InputMode::Normal, &alt_m),
-        Some(&vec![Action::ToggleMirrorResize])
-    );
-    let written = Action::ToggleMirrorResize
-        .to_kdl()
-        .expect("the action is written back");
-    assert_eq!(written.name().value(), "ToggleMirrorResize");
-    let reparsed = Action::try_from((&written, &Options::default())).unwrap();
-    assert_eq!(reparsed, Action::ToggleMirrorResize);
-}
-
-#[test]
 fn can_bind_theme_actions() {
     // Regression test for https://github.com/zellij-org/zellij/issues/5297
     // SetDarkTheme / SetLightTheme / ToggleTheme work via the CLI but used to be
@@ -9417,51 +6334,6 @@ fn can_bind_theme_actions() {
         Some(&vec![Action::SetLightTheme])
     );
     // The bindings must also survive a serialize -> deserialize round-trip.
-    let serialized = Keybinds::to_kdl(&deserialized, true);
-    let deserialized_from_serialized = Keybinds::from_kdl(
-        serialized
-            .to_string()
-            .parse::<KdlDocument>()
-            .unwrap()
-            .get("keybinds")
-            .unwrap(),
-        Default::default(),
-        &Default::default(),
-    )
-    .unwrap();
-    assert_eq!(deserialized, deserialized_from_serialized);
-}
-
-#[test]
-fn can_bind_named_swap_layout_actions() {
-    let fake_config = r#"
-        keybinds {
-            normal {
-                bind "Ctrl t" { ApplyTiledSwapLayout "vertical"; }
-                bind "Ctrl f" { ApplyFloatingSwapLayout "staggered"; }
-            }
-        }"#;
-    let document: KdlDocument = fake_config.parse().unwrap();
-    let deserialized = Keybinds::from_kdl(
-        document.get("keybinds").unwrap(),
-        Default::default(),
-        &Default::default(),
-    )
-    .unwrap();
-    let ctrl_t = KeyWithModifier::new(BareKey::Char('t')).with_ctrl_modifier();
-    assert_eq!(
-        deserialized.get_actions_for_key_in_mode(&InputMode::Normal, &ctrl_t),
-        Some(&vec![Action::ApplyTiledSwapLayout {
-            name: "vertical".to_owned()
-        }])
-    );
-    let ctrl_f = KeyWithModifier::new(BareKey::Char('f')).with_ctrl_modifier();
-    assert_eq!(
-        deserialized.get_actions_for_key_in_mode(&InputMode::Normal, &ctrl_f),
-        Some(&vec![Action::ApplyFloatingSwapLayout {
-            name: "staggered".to_owned()
-        }])
-    );
     let serialized = Keybinds::to_kdl(&deserialized, true);
     let deserialized_from_serialized = Keybinds::from_kdl(
         serialized
@@ -9567,8 +6439,6 @@ fn keybinds_to_string_with_all_actions() {
                 bind "Ctrl z" { TogglePaneFrames; }
                 bind "Alt a" { ToggleActiveSyncTab; }
                 bind "Alt b" { NewPane "Right"; }
-                bind "Alt c" { TogglePaneEmbedOrFloating; }
-                bind "Alt d" { ToggleFloatingPanes; }
                 bind "Alt e" { CloseFocus; }
                 bind "Alt f" { PaneNameInput 0; }
                 bind "Alt g" { UndoRenamePane; }
@@ -9608,64 +6478,15 @@ fn keybinds_to_string_with_all_actions() {
                     };
                 }
                 bind "Alt t" { Detach; }
-                bind "Alt u" {
-                    LaunchOrFocusPlugin "zellij:session-manager"{
-                        floating true;
-                        move_to_focused_tab true;
-                        skip_plugin_cache true;
-                        config_key_1 "config_value_1";
-                        config_key_2 "config_value_2";
-                    };
-                }
-                bind "Alt v" {
-                    LaunchOrFocusPlugin "zellij:session-manager"{
-                        in_place true;
-                        move_to_focused_tab true;
-                        skip_plugin_cache true;
-                        config_key_1 "config_value_1";
-                        config_key_2 "config_value_2";
-                    };
-                }
-                bind "Alt w" {
-                    LaunchPlugin "zellij:session-manager" {
-                        floating true;
-                        skip_plugin_cache true;
-                        config_key_1 "config_value_1";
-                        config_key_2 "config_value_2";
-                    };
-                }
-                bind "Alt x" {
-                    LaunchPlugin "zellij:session-manager"{
-                        in_place true;
-                        skip_plugin_cache true;
-                        config_key_1 "config_value_1";
-                        config_key_2 "config_value_2";
-                    };
-                }
                 bind "Alt y" { Copy; }
                 bind "Alt z" { SearchInput 0; }
                 bind "Ctrl Alt a" { Search "Up"; }
                 bind "Ctrl Alt b" { SearchToggleOption "CaseSensitivity"; }
                 bind "Ctrl Alt c" { ToggleMouseMode; }
-                bind "Ctrl Alt d" { PreviousSwapLayout; }
-                bind "Ctrl Alt e" { NextSwapLayout; }
                 bind "Ctrl Alt g" { BreakPane; }
                 bind "Ctrl Alt h" { BreakPaneRight; }
                 bind "Ctrl Alt i" { BreakPaneLeft; }
                 bind "Ctrl Alt i" { BreakPaneLeft; }
-                bind "Ctrl Alt j" {
-                    MessagePlugin "zellij:session-manager"{
-                        name "message_name";
-                        payload "message_payload";
-                        cwd "/tmp";
-                        launch_new true;
-                        skip_cache true;
-                        floating true;
-                        title "plugin_title";
-                        config_key_1 "config_value_1";
-                        config_key_2 "config_value_2";
-                    };
-                }
                 bind "Ctrl Alt k" { FocusLastPane; }
             }
         }"#;
@@ -9719,7 +6540,7 @@ fn keybinds_to_string_with_shared_modes() {
                 bind "Ctrl n" { NewPane; SwitchToMode "Locked"; }
             }
             shared_except "locked" "pane" {
-                bind "Ctrl f" { TogglePaneEmbedOrFloating; }
+                bind "Ctrl f" { ToggleFocusFullscreen; }
             }
             shared_among "locked" "pane" {
                 bind "Ctrl p" { WriteChars "foo"; }
@@ -9760,16 +6581,9 @@ fn keybinds_to_string_with_multiple_multiline_actions() {
                 bind "Ctrl n" {
                     NewPane
                     SwitchToMode "Locked"
-                    MessagePlugin "zellij:session-manager"{
-                        name "message_name";
-                        payload "message_payload";
+                    Run "ls" "-l" {
                         cwd "/tmp";
-                        launch_new true;
-                        skip_cache true;
-                        floating true;
-                        title "plugin_title";
-                        config_key_1 "config_value_1";
-                        config_key_2 "config_value_2";
+                        name "my cool pane";
                     };
                 }
             }
@@ -10060,69 +6874,6 @@ fn themes_to_string_with_terminal_colors() {
 }
 
 #[test]
-fn plugins_to_string() {
-    let fake_config = r##"
-        plugins {
-            tab-bar location="zellij:tab-bar"
-            status-bar location="zellij:status-bar"
-            strider location="zellij:strider"
-            compact-bar location="zellij:compact-bar"
-            session-manager location="zellij:session-manager"
-            welcome-screen location="zellij:session-manager" {
-                welcome_screen true
-            }
-            filepicker location="zellij:strider" {
-                cwd "/"
-            }
-        }"##;
-    let document: KdlDocument = fake_config.parse().unwrap();
-    let deserialized = PluginAliases::from_kdl(document.get("plugins").unwrap()).unwrap();
-    let serialized = PluginAliases::to_kdl(&deserialized, true);
-    let deserialized_from_serialized = PluginAliases::from_kdl(
-        serialized
-            .to_string()
-            .parse::<KdlDocument>()
-            .unwrap()
-            .get("plugins")
-            .unwrap(),
-    )
-    .unwrap();
-    assert_eq!(
-        deserialized, deserialized_from_serialized,
-        "Deserialized serialized config equals original config"
-    );
-    insta::assert_snapshot!(serialized.to_string());
-}
-
-#[test]
-fn plugins_to_string_with_file_and_web() {
-    let fake_config = r##"
-        plugins {
-            tab-bar location="https://foo.com/plugin.wasm"
-            filepicker location="file:/path/to/my/plugin.wasm" {
-                cwd "/"
-            }
-        }"##;
-    let document: KdlDocument = fake_config.parse().unwrap();
-    let deserialized = PluginAliases::from_kdl(document.get("plugins").unwrap()).unwrap();
-    let serialized = PluginAliases::to_kdl(&deserialized, true);
-    let deserialized_from_serialized = PluginAliases::from_kdl(
-        serialized
-            .to_string()
-            .parse::<KdlDocument>()
-            .unwrap()
-            .get("plugins")
-            .unwrap(),
-    )
-    .unwrap();
-    assert_eq!(
-        deserialized, deserialized_from_serialized,
-        "Deserialized serialized config equals original config"
-    );
-    insta::assert_snapshot!(serialized.to_string());
-}
-
-#[test]
 fn ui_config_to_string() {
     let fake_config = r##"
         ui {
@@ -10158,8 +6909,6 @@ fn ui_config_with_border_styles_to_string() {
                 rounded_corners true
                 border_style "single"
                 border_top "double"
-                floating_border_style "heavy"
-                floating_border_rounded_corners false
             }
         }"##;
     let document: KdlDocument = fake_config.parse().unwrap();
@@ -10172,21 +6921,10 @@ fn ui_config_with_border_styles_to_string() {
             ..Default::default()
         }
     );
-    assert_eq!(
-        deserialized.pane_frames.floating_border_style,
-        BorderStyleOverride {
-            all: Some(LineStyle::Heavy),
-            rounded_corners: Some(false),
-            ..Default::default()
-        }
-    );
     let resolved = deserialized.pane_frames.resolved_border_style();
     assert_eq!(resolved.top, LineStyle::Double);
     assert_eq!(resolved.bottom, LineStyle::Single);
     assert!(resolved.rounded_corners);
-    let resolved_floating = deserialized.pane_frames.resolved_floating_border_style();
-    assert_eq!(resolved_floating.top, LineStyle::Heavy);
-    assert!(!resolved_floating.rounded_corners);
     let serialized = UiConfig::to_kdl(&deserialized).unwrap();
     let deserialized_from_serialized = UiConfig::from_kdl(
         serialized
@@ -10258,14 +6996,10 @@ fn env_vars_to_string() {
 #[test]
 fn session_options_from_kdl() {
     let fake_config = r##"
-        session_indicator true
-        swap_layout_notification false
         on_quit "ask_detach"
     "##;
     let document: KdlDocument = fake_config.parse().unwrap();
     let options = Options::from_kdl(&document).unwrap();
-    assert_eq!(options.session_indicator, Some(true));
-    assert_eq!(options.swap_layout_notification, Some(false));
     assert_eq!(
         options.on_quit,
         Some(crate::input::options::OnQuit::AskDetach)
@@ -10277,24 +7011,6 @@ fn session_options_from_kdl() {
         Options::from_kdl(&fake_document.to_string().parse::<KdlDocument>().unwrap()).unwrap();
     assert_eq!(options, reparsed);
     insta::assert_snapshot!(fake_document.to_string());
-}
-
-#[test]
-fn session_suggestions_to_string() {
-    let fake_config = r##"
-        session_suggestions {
-            fact "project" command="echo $PROJECT" column="project" at="live"
-            match "directory" "git_branch"
-            match "project"
-            then "alphabetical"
-            script "~/.config/zellij/rank.sh" timeout_ms=300 hide_unlisted=false
-            record "~/.config/zellij/record.sh"
-        }"##;
-    let config = Config::from_kdl(fake_config, None).unwrap();
-    let serialized = config.session_suggestions.to_kdl().unwrap();
-    let reparsed = Config::from_kdl(&serialized.to_string(), None).unwrap();
-    assert_eq!(config.session_suggestions, reparsed.session_suggestions);
-    insta::assert_snapshot!(serialized.to_string());
 }
 
 #[test]
@@ -10321,52 +7037,6 @@ fn selection_options_from_kdl() {
         Some("[]{}<>():,".to_owned()),
         "word separators are parsed verbatim"
     );
-}
-
-#[test]
-fn context_menu_enabled_is_parsed_merged_and_written_back() {
-    let document: KdlDocument = "context_menu_enabled false".parse().unwrap();
-    let deserialized = Options::from_kdl(&document).unwrap();
-    assert_eq!(deserialized.context_menu_enabled, Some(false));
-    let unset: KdlDocument = "".parse().unwrap();
-    assert_eq!(
-        Options::from_kdl(&unset).unwrap().context_menu_enabled,
-        None
-    );
-    let written: Vec<String> = deserialized
-        .to_kdl(false)
-        .iter()
-        .map(|node| node.to_string().trim().to_owned())
-        .collect();
-    assert!(
-        written.contains(&"context_menu_enabled false".to_owned()),
-        "{:?}",
-        written
-    );
-    let merged = deserialized.merge(Options {
-        context_menu_enabled: Some(true),
-        ..Default::default()
-    });
-    assert_eq!(merged.context_menu_enabled, Some(true));
-    let kept = deserialized.merge(Options::default());
-    assert_eq!(kept.context_menu_enabled, Some(false));
-    let from_cli = deserialized.merge_from_cli(Options {
-        context_menu_enabled: Some(true),
-        ..Default::default()
-    });
-    assert_eq!(from_cli.context_menu_enabled, Some(true));
-}
-
-#[test]
-fn context_menu_enabled_has_a_command_line_flag() {
-    use clap::Parser;
-    #[derive(Parser)]
-    struct OptionsCli {
-        #[clap(flatten)]
-        options: Options,
-    }
-    let parsed = OptionsCli::try_parse_from(["zellij", "--context-menu-enabled", "false"]).unwrap();
-    assert_eq!(parsed.options.context_menu_enabled, Some(false));
 }
 
 #[test]
@@ -10459,48 +7129,6 @@ fn explicit_theme_hue_round_trips_through_kdl() {
         Some(ThemeHue::Dark),
         "explicit_theme_hue survives a serialize/parse round trip"
     );
-}
-
-#[test]
-fn dangerously_allow_web_serving_without_a_certificate_is_parsed_and_round_trips() {
-    for (fake_config, expected) in [
-        (
-            "dangerously_allow_web_serving_without_a_certificate true",
-            Some(true),
-        ),
-        (
-            "dangerously_allow_web_serving_without_a_certificate false",
-            Some(false),
-        ),
-        ("", None),
-    ] {
-        let document: KdlDocument = fake_config.parse().unwrap();
-        let deserialized = Options::from_kdl(&document).unwrap();
-        assert_eq!(
-            deserialized.dangerously_allow_web_serving_without_a_certificate, expected,
-            "parsed from {:?}",
-            fake_config
-        );
-        let mut serialized = Options::to_kdl(&deserialized, false);
-        let mut fake_document = KdlDocument::new();
-        fake_document.nodes_mut().append(&mut serialized);
-        let deserialized_from_serialized =
-            Options::from_kdl(&fake_document.to_string().parse::<KdlDocument>().unwrap()).unwrap();
-        assert_eq!(
-            deserialized_from_serialized.dangerously_allow_web_serving_without_a_certificate,
-            expected,
-            "round trip of {:?}",
-            fake_config
-        );
-    }
-}
-
-#[test]
-fn dangerously_allow_web_serving_without_a_certificate_rejects_non_bool() {
-    let document: KdlDocument = "dangerously_allow_web_serving_without_a_certificate \"yes\""
-        .parse()
-        .unwrap();
-    assert!(Options::from_kdl(&document).is_err());
 }
 
 #[test]
@@ -10616,91 +7244,6 @@ fn config_options_to_string_without_options() {
 }
 
 #[test]
-fn nested_session_handling_kdl_round_trip_for_every_variant() {
-    use crate::input::options::NestedSessionHandling;
-    let cases = [
-        ("ask", NestedSessionHandling::Ask),
-        ("fullscreen", NestedSessionHandling::Fullscreen),
-        ("descend", NestedSessionHandling::Descend),
-        ("never", NestedSessionHandling::Never),
-    ];
-    for (value, expected) in cases {
-        let fake_config = format!(
-            r##"
-                nested_session_handling "{value}"
-            "##
-        );
-        let document: KdlDocument = fake_config.parse().unwrap();
-        let parsed = Options::from_kdl(&document).unwrap();
-        assert_eq!(
-            parsed.nested_session_handling,
-            Some(expected),
-            "case: {value}"
-        );
-
-        let mut serialized = Options::to_kdl(&parsed, false);
-        let mut fake_document = KdlDocument::new();
-        fake_document.nodes_mut().append(&mut serialized);
-        let reparsed =
-            Options::from_kdl(&fake_document.to_string().parse::<KdlDocument>().unwrap()).unwrap();
-        assert_eq!(parsed, reparsed, "round-trip mismatch for {value}");
-    }
-}
-
-#[test]
-fn host_notification_protocol_kdl_round_trip_for_every_variant() {
-    use crate::input::options::HostNotificationProtocol;
-    let cases = [
-        ("auto", HostNotificationProtocol::Auto),
-        ("osc9", HostNotificationProtocol::Osc9),
-        ("osc99", HostNotificationProtocol::Osc99),
-        ("bell", HostNotificationProtocol::Bell),
-        ("off", HostNotificationProtocol::Off),
-    ];
-    for (value, expected) in cases {
-        let fake_config = format!(
-            r##"
-                host_notification_protocol "{value}"
-            "##
-        );
-        let document: KdlDocument = fake_config.parse().unwrap();
-        let parsed = Options::from_kdl(&document).unwrap();
-        assert_eq!(
-            parsed.host_notification_protocol,
-            Some(expected),
-            "case: {value}"
-        );
-
-        let mut serialized = Options::to_kdl(&parsed, false);
-        let mut fake_document = KdlDocument::new();
-        fake_document.nodes_mut().append(&mut serialized);
-        let reparsed =
-            Options::from_kdl(&fake_document.to_string().parse::<KdlDocument>().unwrap()).unwrap();
-        assert_eq!(parsed, reparsed, "round-trip mismatch for {value}");
-    }
-}
-
-#[test]
-fn an_unknown_host_notification_protocol_is_a_config_error() {
-    let fake_config = r##"
-        host_notification_protocol "carrier-pigeon"
-    "##;
-    let document: KdlDocument = fake_config.parse().unwrap();
-    assert!(Options::from_kdl(&document).is_err());
-}
-
-#[test]
-fn an_unset_host_notification_protocol_parses_as_none() {
-    let document: KdlDocument = r##"
-        simplified_ui true
-    "##
-    .parse()
-    .unwrap();
-    let parsed = Options::from_kdl(&document).unwrap();
-    assert_eq!(parsed.host_notification_protocol, None);
-}
-
-#[test]
 fn config_options_to_string_with_some_options() {
     let fake_config = r##"
         default_layout "compact"
@@ -10786,593 +7329,6 @@ fn grapheme_clusters_config_parsing() {
 }
 
 #[test]
-fn mirror_resizes_source_pane_config_parsing() {
-    let config = Config::from_kdl("", None).unwrap();
-    assert_eq!(config.options.mirror_resizes_source_pane, None);
-
-    let config = Config::from_kdl("mirror_resizes_source_pane false", None).unwrap();
-    assert_eq!(config.options.mirror_resizes_source_pane, Some(false));
-    let deserialized = Config::from_kdl(&config.to_string(false), None).unwrap();
-    assert_eq!(deserialized.options.mirror_resizes_source_pane, Some(false));
-
-    let config = Config::from_kdl("mirror_resizes_source_pane true", None).unwrap();
-    assert_eq!(config.options.mirror_resizes_source_pane, Some(true));
-    let deserialized = Config::from_kdl(&config.to_string(false), None).unwrap();
-    assert_eq!(deserialized.options.mirror_resizes_source_pane, Some(true));
-}
-
-#[cfg(test)]
-fn context_menu_from(
-    config: &str,
-    base: ContextMenuConfig,
-) -> Result<ContextMenuConfig, ConfigError> {
-    let document: KdlDocument = config.parse().unwrap();
-    ContextMenuConfig::from_kdl(
-        document.get("context_menu").unwrap(),
-        base,
-        &Options::default(),
-    )
-}
-
-#[cfg(test)]
-fn context_menu_base() -> ContextMenuConfig {
-    context_menu_from(
-        r#"
-        context_menu {
-            pane {
-                item "New pane" { NewPane; }
-                separator
-                item "Close pane" { CloseFocusByPaneId; }
-            }
-            tab {
-                item "Close tab" { CloseTabById; }
-            }
-            common {
-                item "Detach" { Detach; }
-            }
-        }"#,
-        ContextMenuConfig::default(),
-    )
-    .unwrap()
-}
-
-#[test]
-fn context_menu_parses_items_separators_and_target_less_actions() {
-    let context_menu = context_menu_base();
-    assert_eq!(
-        context_menu.pane,
-        vec![
-            ContextMenuEntry::item(
-                "New pane",
-                vec![Action::NewPane {
-                    direction: None,
-                    pane_name: None,
-                    start_suppressed: false,
-                }
-                .into()]
-            ),
-            ContextMenuEntry::Separator,
-            ContextMenuEntry::item(
-                "Close pane",
-                vec![ContextMenuAction::ClickedPane(
-                    ClickedPaneAction::CloseFocus
-                )]
-            ),
-        ]
-    );
-    assert_eq!(
-        context_menu.tab,
-        vec![ContextMenuEntry::item(
-            "Close tab",
-            vec![ContextMenuAction::ClickedTab(ClickedTabAction::Close)]
-        )]
-    );
-    assert!(context_menu.bar.is_empty());
-    assert_eq!(
-        context_menu.common,
-        vec![ContextMenuEntry::item(
-            "Detach",
-            vec![Action::Detach.into()]
-        )]
-    );
-}
-
-#[test]
-fn context_menu_parses_explicit_targets_and_new_by_id_actions() {
-    let context_menu = context_menu_from(
-        r#"
-        context_menu {
-            pane {
-                item "a" { ToggleFocusFullscreenByPaneId "terminal_3"; }
-                item "b" { TogglePaneEmbedOrFloatingByPaneId; }
-                item "c" { TogglePanePinnedByPaneId "plugin_2"; }
-                item "d" { TogglePaneInGroupByPaneId; }
-                item "e" { StartRenamePaneByPaneId; }
-                item "f" { NewFloatingPane; }
-            }
-            tab {
-                item "g" { MoveTabByTabId "left"; }
-                item "h" { MoveTabByTabId "right" 4; }
-                item "i" { StartRenameTabByTabId; }
-                item "j" { CloseTabById 2; }
-            }
-        }"#,
-        ContextMenuConfig::default(),
-    )
-    .unwrap();
-    let actions: Vec<Vec<ContextMenuAction>> = context_menu
-        .pane
-        .iter()
-        .chain(context_menu.tab.iter())
-        .filter_map(|entry| match entry {
-            ContextMenuEntry::Item { actions, .. } => Some(actions.clone()),
-            ContextMenuEntry::Separator => None,
-        })
-        .collect();
-    assert_eq!(
-        actions,
-        vec![
-            vec![Action::ToggleFocusFullscreenByPaneId {
-                pane_id: PaneId::Terminal(3)
-            }
-            .into()],
-            vec![ContextMenuAction::ClickedPane(
-                ClickedPaneAction::ToggleEmbedOrFloating
-            )],
-            vec![Action::TogglePanePinnedByPaneId {
-                pane_id: PaneId::Plugin(2)
-            }
-            .into()],
-            vec![ContextMenuAction::ClickedPane(
-                ClickedPaneAction::ToggleInGroup
-            )],
-            vec![ContextMenuAction::ClickedPane(
-                ClickedPaneAction::StartRename
-            )],
-            vec![Action::NewFloatingPane {
-                command: None,
-                pane_name: None,
-                coordinates: None,
-                near_current_pane: false,
-                no_focus: false,
-                tab_id: None,
-            }
-            .into()],
-            vec![ContextMenuAction::ClickedTab(ClickedTabAction::Move(
-                Direction::Left
-            ))],
-            vec![Action::MoveTabByTabId {
-                id: 4,
-                direction: Direction::Right
-            }
-            .into()],
-            vec![ContextMenuAction::ClickedTab(ClickedTabAction::StartRename)],
-            vec![Action::CloseTabById { id: 2 }.into()],
-        ]
-    );
-}
-
-#[test]
-fn every_clicked_pane_or_tab_form_is_written_back_as_it_was_read() {
-    let names = [
-        "CloseFocusByPaneId",
-        "ToggleFocusFullscreenByPaneId",
-        "TogglePaneEmbedOrFloatingByPaneId",
-        "TogglePanePinnedByPaneId",
-        "TogglePaneInGroupByPaneId",
-        "StartRenamePaneByPaneId",
-        "CloseTabById",
-        "StartRenameTabByTabId",
-        "MoveTabByTabId \"left\"",
-        "MoveTabByTabId \"right\"",
-        "CloseFocusByPaneId \"terminal_2\"",
-        "MoveTabByTabId \"left\" 3",
-        "MoveTabToPosition \"start\"",
-        "MoveTabToPosition \"end\"",
-        "MoveTabToPosition 2",
-        "MoveTabToPosition \"end\" 3",
-        "MoveTabToPosition 1 3",
-    ];
-    for text in names {
-        let document: KdlDocument = text.parse().unwrap();
-        let node = document.nodes().first().unwrap();
-        let action = ContextMenuAction::from_kdl(node, &Options::default())
-            .unwrap_or_else(|e| panic!("{} does not parse: {:?}", text, e));
-        let is_clicked_form = !matches!(action, ContextMenuAction::Action(_));
-        assert_eq!(
-            is_clicked_form,
-            !text.contains("terminal_2") && !text.ends_with(" 3")
-        );
-        let written = action.to_kdl().unwrap();
-        let reparsed = ContextMenuAction::from_kdl(&written, &Options::default()).unwrap();
-        assert_eq!(action, reparsed, "{} changed when written back", text);
-    }
-}
-
-#[test]
-fn move_tab_to_position_parses_start_end_and_numbers() {
-    let cases = [
-        (
-            "MoveTabToPosition \"start\"",
-            ContextMenuAction::ClickedTab(ClickedTabAction::MoveToPosition(0)),
-        ),
-        (
-            "MoveTabToPosition \"end\"",
-            ContextMenuAction::ClickedTab(ClickedTabAction::MoveToPosition(TAB_POSITION_END)),
-        ),
-        (
-            "MoveTabToPosition 2",
-            ContextMenuAction::ClickedTab(ClickedTabAction::MoveToPosition(2)),
-        ),
-        (
-            "MoveTabToPosition \"end\" 7",
-            Action::MoveTabToPosition {
-                id: 7,
-                position: TAB_POSITION_END,
-            }
-            .into(),
-        ),
-        (
-            "MoveTabToPosition 1 7",
-            Action::MoveTabToPosition { id: 7, position: 1 }.into(),
-        ),
-    ];
-    for (text, expected) in cases {
-        let document: KdlDocument = text.parse().unwrap();
-        let node = document.nodes().first().unwrap();
-        assert_eq!(
-            ContextMenuAction::from_kdl(node, &Options::default()).unwrap(),
-            expected,
-            "{}",
-            text
-        );
-    }
-    for bad in [
-        "MoveTabToPosition \"middle\"",
-        "MoveTabToPosition -1",
-        "MoveTabToPosition",
-    ] {
-        let document: KdlDocument = bad.parse().unwrap();
-        let node = document.nodes().first().unwrap();
-        assert!(
-            ContextMenuAction::from_kdl(node, &Options::default()).is_err(),
-            "{} should be rejected",
-            bad
-        );
-    }
-}
-
-#[test]
-fn context_menu_rejects_moving_the_clicked_tab_up_or_down() {
-    assert!(context_menu_from(
-        r#"
-        context_menu {
-            tab {
-                item "Up" { MoveTabByTabId "up"; }
-            }
-        }"#,
-        ContextMenuConfig::default()
-    )
-    .is_err());
-}
-
-#[test]
-fn context_menu_user_items_merge_with_defaults() {
-    let context_menu = context_menu_from(
-        r#"
-        context_menu {
-            pane {
-                item "Close pane" { CloseFocus; }
-                item "Clear" { Clear; }
-            }
-        }"#,
-        context_menu_base(),
-    )
-    .unwrap();
-    let labels: Vec<Option<&str>> = context_menu.pane.iter().map(|e| e.label()).collect();
-    assert_eq!(
-        labels,
-        vec![Some("New pane"), None, Some("Close pane"), Some("Clear")]
-    );
-    assert_eq!(
-        context_menu.pane[2],
-        ContextMenuEntry::item("Close pane", vec![Action::CloseFocus.into()])
-    );
-    assert_eq!(context_menu.tab, context_menu_base().tab);
-    assert_eq!(context_menu.common, context_menu_base().common);
-}
-
-#[test]
-fn context_menu_clear_defaults_for_one_section() {
-    let context_menu = context_menu_from(
-        r#"
-        context_menu {
-            pane clear-defaults=true {
-                item "Clear" { Clear; }
-            }
-        }"#,
-        context_menu_base(),
-    )
-    .unwrap();
-    assert_eq!(
-        context_menu.pane,
-        vec![ContextMenuEntry::item(
-            "Clear",
-            vec![Action::ClearScreen.into()]
-        )]
-    );
-    assert_eq!(context_menu.tab, context_menu_base().tab);
-    assert_eq!(context_menu.common, context_menu_base().common);
-}
-
-#[test]
-fn context_menu_clear_defaults_for_whole_block() {
-    let context_menu = context_menu_from(
-        r#"
-        context_menu clear-defaults=true {
-            bar {
-                item "Clear" { Clear; }
-            }
-        }"#,
-        context_menu_base(),
-    )
-    .unwrap();
-    assert!(context_menu.pane.is_empty());
-    assert!(context_menu.tab.is_empty());
-    assert!(context_menu.common.is_empty());
-    assert_eq!(
-        context_menu.bar,
-        vec![ContextMenuEntry::item(
-            "Clear",
-            vec![Action::ClearScreen.into()]
-        )]
-    );
-}
-
-#[test]
-fn context_menu_rejects_unknown_sections_and_entries() {
-    assert!(context_menu_from(
-        r#"
-        context_menu {
-            panes {
-                item "a" { Detach; }
-            }
-        }"#,
-        ContextMenuConfig::default()
-    )
-    .is_err());
-    assert!(context_menu_from(
-        r#"
-        context_menu {
-            pane {
-                entry "a" { Detach; }
-            }
-        }"#,
-        ContextMenuConfig::default()
-    )
-    .is_err());
-    assert!(context_menu_from(
-        r#"
-        context_menu {
-            pane {
-                item "a"
-            }
-        }"#,
-        ContextMenuConfig::default()
-    )
-    .is_err());
-}
-
-#[test]
-fn context_menu_to_kdl_round_trip() {
-    let context_menu = context_menu_from(
-        r#"
-        context_menu {
-            pane {
-                item "New pane" { NewPane; }
-                item "Float" { NewFloatingPane; }
-                separator
-                item "Rename" { StartRenamePaneByPaneId; }
-                item "Close" { CloseFocusByPaneId "terminal_1"; }
-            }
-            tab {
-                item "Left" { MoveTabByTabId "left"; }
-                item "Close" { CloseTabById; }
-            }
-            bar {
-                item "New tab" { NewTab; }
-            }
-            common {
-                item "Settings" {
-                    LaunchOrFocusPlugin "configuration" {
-                        floating true
-                        move_to_focused_tab true
-                    }
-                }
-                item "Detach" { Detach; }
-            }
-        }"#,
-        ContextMenuConfig::default(),
-    )
-    .unwrap();
-    let serialized = context_menu.to_kdl().unwrap().to_string();
-    let reparsed = context_menu_from(&serialized, default_context_menu()).unwrap();
-    assert_eq!(context_menu, reparsed);
-}
-
-#[cfg(test)]
-fn default_context_menu() -> ContextMenuConfig {
-    crate::input::config_settings::default_config()
-        .context_menu
-        .clone()
-}
-
-#[test]
-fn a_changed_context_menu_is_written_as_changes_to_the_default_menu() {
-    let context_menu = context_menu_from(
-        r#"
-        context_menu {
-            pane {
-                remove "New floating pane"
-                item "Clear" after="Rename pane…" { Detach; }
-                item "Close pane" { CloseFocus; }
-            }
-            tab {
-                item "First" before="New tab" { Detach; }
-            }
-            bar clear-defaults=true
-        }"#,
-        default_context_menu(),
-    )
-    .unwrap();
-    let serialized = context_menu.to_kdl().unwrap().to_string();
-    assert!(
-        !serialized.contains("context_menu clear-defaults"),
-        "{}",
-        serialized
-    );
-    assert!(
-        serialized.contains("remove \"New floating pane\""),
-        "{}",
-        serialized
-    );
-    assert!(
-        serialized.contains("after=\"Rename pane…\""),
-        "{}",
-        serialized
-    );
-    assert!(
-        serialized.contains("bar clear-defaults=true"),
-        "{}",
-        serialized
-    );
-    assert!(!serialized.contains("common"), "{}", serialized);
-    assert!(!serialized.contains("item \"New tab\""), "{}", serialized);
-    let reparsed = Config::from_kdl(&serialized, Some(Config::from_default_assets().unwrap()))
-        .unwrap()
-        .context_menu;
-    assert_eq!(context_menu, reparsed);
-    assert!(reparsed.bar.is_empty());
-}
-
-#[test]
-fn a_first_run_config_has_no_context_menu_block() {
-    let config = Config::from_default_assets().unwrap();
-    assert!(!config.to_string(true).contains("context_menu {"));
-    assert!(!config.to_string(false).contains("context_menu {"));
-}
-
-#[test]
-fn context_menu_merge_statements_remove_and_place_items() {
-    let context_menu = context_menu_from(
-        r#"
-        context_menu {
-            pane {
-                remove "New pane"
-                remove "Not a default item"
-                item "Clear" after="Close pane" { Clear; }
-                item "Close pane" before="Clear" { CloseFocus; }
-                separator before="Close pane"
-                item "Top" before="Missing" { Detach; }
-            }
-            tab {
-                item "First" before="Close tab" { Detach; }
-            }
-        }"#,
-        context_menu_base(),
-    )
-    .unwrap();
-    assert_eq!(
-        context_menu.pane,
-        vec![
-            ContextMenuEntry::Separator,
-            ContextMenuEntry::Separator,
-            ContextMenuEntry::item("Close pane", vec![Action::CloseFocus.into()]),
-            ContextMenuEntry::item("Clear", vec![Action::ClearScreen.into()]),
-            ContextMenuEntry::item("Top", vec![Action::Detach.into()]),
-        ]
-    );
-    assert_eq!(
-        context_menu.tab,
-        vec![
-            ContextMenuEntry::item("First", vec![Action::Detach.into()]),
-            ContextMenuEntry::item(
-                "Close tab",
-                vec![ContextMenuAction::ClickedTab(ClickedTabAction::Close)]
-            ),
-        ]
-    );
-    assert_eq!(context_menu.common, context_menu_base().common);
-}
-
-#[test]
-fn context_menu_remove_needs_a_label() {
-    assert!(context_menu_from(
-        r#"
-        context_menu {
-            pane {
-                remove
-            }
-        }"#,
-        context_menu_base()
-    )
-    .is_err());
-}
-
-#[test]
-fn context_menu_files_without_merge_statements_parse_as_before() {
-    let text = r#"
-        context_menu {
-            pane {
-                item "Close pane" { CloseFocus; }
-                separator
-                item "Clear" { Clear; }
-                item "Clear" { Detach; }
-            }
-            tab clear-defaults=true {
-                item "A" { Detach; }
-                item "A" { Detach; }
-                separator
-            }
-        }"#;
-    let context_menu = context_menu_from(text, context_menu_base()).unwrap();
-    assert_eq!(
-        context_menu.pane,
-        vec![
-            ContextMenuEntry::item(
-                "New pane",
-                vec![Action::NewPane {
-                    direction: None,
-                    pane_name: None,
-                    start_suppressed: false,
-                }
-                .into()]
-            ),
-            ContextMenuEntry::Separator,
-            ContextMenuEntry::item("Close pane", vec![Action::CloseFocus.into()]),
-            ContextMenuEntry::Separator,
-            ContextMenuEntry::item("Clear", vec![Action::Detach.into()]),
-        ]
-    );
-    assert_eq!(
-        context_menu.tab,
-        vec![
-            ContextMenuEntry::item("A", vec![Action::Detach.into()]),
-            ContextMenuEntry::item("A", vec![Action::Detach.into()]),
-            ContextMenuEntry::Separator,
-        ]
-    );
-}
-
-#[test]
-fn an_empty_context_menu_is_written_with_empty_sections() {
-    let serialized = ContextMenuConfig::default().to_kdl().unwrap().to_string();
-    let reparsed = context_menu_from(&serialized, default_context_menu()).unwrap();
-    assert_eq!(reparsed, ContextMenuConfig::default());
-    assert_eq!(default_context_menu().to_kdl(), None);
-}
-
-#[test]
 fn keybinds_reject_by_id_actions_without_a_target() {
     for action in [
         "CloseFocusByPaneId",
@@ -11411,53 +7367,6 @@ fn keybinds_accept_by_id_actions_with_a_target() {
 }
 
 #[test]
-fn default_config_context_menu_round_trips_through_config_to_string() {
-    let config = Config::from_default_assets().unwrap();
-    let close_pane = config
-        .context_menu
-        .pane
-        .iter()
-        .find(|entry| entry.label() == Some("Close pane"))
-        .cloned();
-    assert_eq!(
-        close_pane,
-        Some(ContextMenuEntry::item(
-            "Close pane",
-            vec![ContextMenuAction::ClickedPane(
-                ClickedPaneAction::CloseFocus
-            )]
-        ))
-    );
-    assert!(!config.context_menu.tab.is_empty());
-    assert!(!config.context_menu.bar.is_empty());
-    assert!(!config.context_menu.common.is_empty());
-    let serialized = config.to_string(false);
-    let reparsed =
-        Config::from_kdl(&serialized, Some(Config::from_default_assets().unwrap())).unwrap();
-    assert_eq!(config.context_menu, reparsed.context_menu);
-}
-
-#[test]
-fn config_merge_takes_non_empty_context_menu_sections_from_the_other_config() {
-    let mut config = Config::default();
-    config.context_menu = context_menu_base();
-    let mut other = Config::default();
-    other.context_menu.bar = vec![ContextMenuEntry::item(
-        "Clear",
-        vec![Action::ClearScreen.into()],
-    )];
-    config.merge(other).unwrap();
-    assert_eq!(config.context_menu.pane, context_menu_base().pane);
-    assert_eq!(
-        config.context_menu.bar,
-        vec![ContextMenuEntry::item(
-            "Clear",
-            vec![Action::ClearScreen.into()]
-        )]
-    );
-}
-
-#[test]
 fn run_with_background_parses_and_is_written_back() {
     let text = r#"Run "send-scroll" "--direction" "up" { background true; cwd "/tmp"; floating true; name "ignored"; }"#;
     let document: KdlDocument = text.parse().unwrap();
@@ -11477,117 +7386,59 @@ fn run_with_background_parses_and_is_written_back() {
     assert_eq!(reparsed, expected);
 }
 
-#[test]
-fn hidden_bars_options_round_trip_through_kdl() {
-    let fake_config = r##"
-        bars_hidden_on_start "tab-bar" "status-bar"
-        hidden_bars_notification false
-        mode_hints_when_bars_hidden false
-    "##;
-    let document: KdlDocument = fake_config.parse().unwrap();
-    let options = Options::from_kdl(&document).unwrap();
-    assert_eq!(
-        options.bars_hidden_on_start,
-        Some(HiddenBars::from_names(&["tab-bar", "status-bar"]))
-    );
-    assert_eq!(options.hidden_bars_notification, Some(false));
-    assert_eq!(options.mode_hints_when_bars_hidden, Some(false));
-    let mut serialized = Options::to_kdl(&options, false);
-    let mut fake_document = KdlDocument::new();
-    fake_document.nodes_mut().append(&mut serialized);
-    let reparsed =
-        Options::from_kdl(&fake_document.to_string().parse::<KdlDocument>().unwrap()).unwrap();
-    assert_eq!(options, reparsed);
-}
-
-#[test]
-fn bars_hidden_on_start_accepts_all_and_none() {
-    for (value, expected) in [("\"all\"", HiddenBars::All), ("\"none\"", HiddenBars::None)] {
-        let document: KdlDocument = format!("bars_hidden_on_start {}", value).parse().unwrap();
-        let options = Options::from_kdl(&document).unwrap();
-        assert_eq!(options.bars_hidden_on_start, Some(expected));
+pub(crate) fn parse_colour(text: &str) -> Option<PaletteColor> {
+    let text = text.trim();
+    let lower = text.to_ascii_lowercase();
+    if let Some(inner) = lower
+        .strip_prefix("rgb(")
+        .and_then(|rest| rest.strip_suffix(')'))
+    {
+        return match parse_colour(inner)? {
+            PaletteColor::Rgb(rgb) => Some(PaletteColor::Rgb(rgb)),
+            PaletteColor::EightBit(_) => None,
+        };
+    }
+    let bare_hex = text.len() == 6 && text.chars().all(|c| c.is_ascii_hexdigit());
+    let hex = text
+        .strip_prefix('#')
+        .or(if bare_hex { Some(text) } else { None });
+    if let Some(hex) = hex {
+        if !hex.is_ascii() {
+            return None;
+        }
+        return match hex.len() {
+            3 => Some(PaletteColor::Rgb((
+                hex_channel(&hex[0..1])? * 0x11,
+                hex_channel(&hex[1..2])? * 0x11,
+                hex_channel(&hex[2..3])? * 0x11,
+            ))),
+            6 => Some(PaletteColor::Rgb((
+                hex_channel(&hex[0..2])?,
+                hex_channel(&hex[2..4])?,
+                hex_channel(&hex[4..6])?,
+            ))),
+            _ => None,
+        };
+    }
+    let parts: Vec<&str> = text
+        .split(|c: char| c.is_whitespace() || c == ',')
+        .filter(|part| !part.is_empty())
+        .collect();
+    match parts.as_slice() {
+        [index] => index.parse::<u8>().ok().map(PaletteColor::EightBit),
+        [r, g, b] => Some(PaletteColor::Rgb((
+            r.parse().ok()?,
+            g.parse().ok()?,
+            b.parse().ok()?,
+        ))),
+        _ => None,
     }
 }
 
-#[test]
-fn bar_actions_round_trip_through_keybinds() {
-    let config = r#"
-        keybinds clear-defaults=true {
-            normal {
-                bind "Alt a" { ToggleBars; }
-                bind "Alt b" { ToggleBars "status-bar" "tab-bar"; }
-                bind "Alt c" { HideBars "compact-bar"; }
-                bind "Alt d" { ShowBars; }
-                bind "Alt e" { HideBarByPaneId "plugin_3"; }
-            }
-        }"#;
-    let config = Config::from_kdl(config, None).unwrap();
-    let action_for = |key: &str| {
-        config
-            .keybinds
-            .0
-            .get(&InputMode::Normal)
-            .and_then(|binds| binds.get(&KeyWithModifier::from_str(key).unwrap()))
-            .cloned()
-    };
-    assert_eq!(
-        action_for("Alt a"),
-        Some(vec![Action::ToggleBars { bars: vec![] }])
-    );
-    assert_eq!(
-        action_for("Alt b"),
-        Some(vec![Action::ToggleBars {
-            bars: vec!["status-bar".to_owned(), "tab-bar".to_owned()]
-        }])
-    );
-    assert_eq!(
-        action_for("Alt c"),
-        Some(vec![Action::HideBars {
-            bars: vec!["compact-bar".to_owned()]
-        }])
-    );
-    assert_eq!(action_for("Alt d"), Some(vec![Action::ShowBars]));
-    assert_eq!(
-        action_for("Alt e"),
-        Some(vec![Action::HideBarByPaneId {
-            pane_id: PaneId::Plugin(3)
-        }])
-    );
-    for action in [
-        Action::ToggleBars { bars: vec![] },
-        Action::ToggleBars {
-            bars: vec!["status-bar".to_owned()],
-        },
-        Action::HideBars {
-            bars: vec!["compact-bar".to_owned()],
-        },
-        Action::ShowBars,
-    ] {
-        let node = action.to_kdl().unwrap();
-        let reparsed = Action::try_from((&node, &Options::default())).unwrap();
-        assert_eq!(reparsed, action);
+fn hex_channel(text: &str) -> Option<u8> {
+    if text.chars().all(|c| c.is_ascii_hexdigit()) {
+        u8::from_str_radix(text, 16).ok()
+    } else {
+        None
     }
-}
-
-#[test]
-fn the_default_config_offers_to_hide_and_show_bars_in_the_right_click_menu() {
-    let config = Config::from_default_assets().unwrap();
-    let has_action = |entries: &[ContextMenuEntry], wanted: &ContextMenuAction| {
-        entries.iter().any(|entry| match entry {
-            ContextMenuEntry::Item { actions, .. } => actions.contains(wanted),
-            ContextMenuEntry::Separator => false,
-        })
-    };
-    assert!(has_action(
-        &config.context_menu.bar,
-        &ContextMenuAction::ClickedPane(ClickedPaneAction::HideBar)
-    ));
-    assert!(has_action(
-        &config.context_menu.bar,
-        &ContextMenuAction::Action(Action::HideBars { bars: vec![] })
-    ));
-    assert!(has_action(
-        &config.context_menu.common,
-        &ContextMenuAction::Action(Action::ShowBars)
-    ));
 }

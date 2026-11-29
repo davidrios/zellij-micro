@@ -3,48 +3,32 @@ use crate::background_jobs::BackgroundJob;
 use crate::global_async_runtime::get_tokio_runtime as async_runtime;
 use crate::os_input_output::{env_value, AsyncReader, NullAsyncReader, PaneEnv};
 use crate::route::NotificationEnd;
-use crate::session_suggestions::{ContextTrigger, SessionSuggestionsJob};
 use crate::terminal_bytes::TerminalBytes;
 use crate::{
     panes::PaneId,
-    plugins::{DumpSessionLayoutResponse, PluginId, PluginInstruction},
     screen::{ScreenInstruction, TabOverrideResult},
     session_layout_metadata::SessionLayoutMetadata,
     thread_bus::{Bus, ThreadSenders},
     ClientId, ServerInstruction,
 };
 use std::collections::HashSet;
-use std::sync::Arc;
-use std::{
-    collections::HashMap,
-    path::{Path, PathBuf},
-};
+
+use std::{collections::HashMap, path::PathBuf};
 use tokio::task::JoinHandle;
 use zellij_utils::{
-    data::{
-        CommandOrPlugin, Event, FloatingPaneCoordinates, GetPaneCwdResponse, GetPanePidResponse,
-        GetPaneRunningCommandResponse, NewPanePlacement, OriginatingPlugin, SessionInfo,
-    },
+    data::{GetPaneCwdResponse, GetPaneRunningCommandResponse, NewPanePlacement, SessionInfo},
     errors::prelude::*,
     errors::{ContextType, PtyContext},
     input::{
-        actions::ResurrectCommand,
         command::{OpenFilePayload, RunCommand, RunCommandAction, TerminalAction},
-        layout::{
-            FloatingPaneLayout, Layout, Run, RunPluginOrAlias, SwapFloatingLayout, SwapTiledLayout,
-            TabLayoutInfo, TiledPaneLayout,
-        },
+        layout::{Layout, Run, TabLayoutInfo, TiledPaneLayout},
     },
-    pane_size::Size,
-    session_events::CliEvent,
     session_serialization,
 };
 
 pub type VteBytes = Vec<u8>;
-pub type TabIndex = u32;
-
-const ORIGIN_PANE_ID_ENV_VAR: &str = "ZELLIJ_ORIGIN_PANE_ID";
-const PANE_ID_ENV_VAR: &str = "ZELLIJ_PANE_ID";
+const ORIGIN_PANE_ID_ENV_VAR: &str = "UZELLIJ_ORIGIN_PANE_ID";
+const PANE_ID_ENV_VAR: &str = "UZELLIJ_PANE_ID";
 
 fn pane_env_with_origin(pane_env: &PaneEnv, origin_pane_id: Option<PaneId>) -> PaneEnv {
     let mut pane_env = pane_env.clone();
@@ -85,27 +69,22 @@ pub enum PtyInstruction {
         Option<NotificationEnd>,
     ), // Option<usize> is the optional line number
     UpdateActivePane(Option<PaneId>, ClientId),
-    PromptReturned(u32),
-    GoToTab(TabIndex, ClientId),
     NewTab(
         Option<PathBuf>,
         Option<TerminalAction>,
         Option<TiledPaneLayout>,
-        Vec<FloatingPaneLayout>,
-        usize,                               // tab_index
-        HashMap<RunPluginOrAlias, Vec<u32>>, // plugin_ids
-        Option<Vec<CommandOrPlugin>>,        // initial_panes
-        bool,                                // block_on_first_terminal
-        bool,                                // should change focus to new tab
-        (ClientId, bool),                    // bool -> is_web_client
-        Option<NotificationEnd>,             // completion signal
+        usize,                         // tab_index
+        Option<Vec<RunCommandAction>>, // initial_panes
+        bool,                          // block_on_first_terminal
+        bool,                          // should change focus to new tab
+        ClientId,
+        Option<NotificationEnd>, // completion signal
     ), // the String is the tab name
     OverrideLayout(
-        Option<PathBuf>,                                           // CWD
-        Option<TerminalAction>,                                    // Default Shell
-        Vec<(TabLayoutInfo, HashMap<RunPluginOrAlias, Vec<u32>>)>, // (layout, plugin_ids) per tab
-        bool,                                                      // retain_existing_terminal_panes
-        bool,                                                      // retain_existing_plugin_panes
+        Option<PathBuf>,        // CWD
+        Option<TerminalAction>, // Default Shell
+        Vec<TabLayoutInfo>,     // layout per tab
+        bool,                   // retain_existing_terminal_panes
         ClientId,
         Option<NotificationEnd>,
     ),
@@ -128,11 +107,7 @@ pub enum PtyInstruction {
         Option<PaneId>,
     ), // String is an optional pane name
     DumpLayout(SessionLayoutMetadata, ClientId, Option<NotificationEnd>),
-    DumpLayoutToPlugin {
-        session_layout_metadata: SessionLayoutMetadata,
-        plugin_id: PluginId,
-        response_channel: crossbeam::channel::Sender<DumpSessionLayoutResponse>,
-    },
+    ListClientsMetadata(SessionLayoutMetadata, ClientId, Option<NotificationEnd>),
     LogLayoutToHd(SessionLayoutMetadata),
     SaveSessionToDisk {
         session_name: String,
@@ -140,36 +115,10 @@ pub enum PtyInstruction {
         session_layout_metadata: SessionLayoutMetadata,
         completion_tx: Option<NotificationEnd>,
     },
-    FillPluginCwd(
-        Option<bool>,   // should float
-        bool,           // should be opened in place
-        bool,           // close_replaced_pane
-        Option<String>, // pane title
-        RunPluginOrAlias,
-        usize,          // tab index
-        Option<PaneId>, // pane id to replace if this is to be opened "in-place"
-        ClientId,
-        Size,
-        bool,            // skip cache
-        Option<PathBuf>, // if Some, will not fill cwd but just forward the message
-        Option<bool>,    // should focus plugin
-        Option<FloatingPaneCoordinates>,
-        Option<NotificationEnd>,
-    ),
-    ListClientsMetadata(SessionLayoutMetadata, ClientId, Option<NotificationEnd>),
     Reconfigure {
         client_id: ClientId,
         default_editor: Option<PathBuf>,
-        post_command_discovery_hook: Option<String>,
         pane_env: PaneEnv,
-    },
-    ListClientsToPlugin(SessionLayoutMetadata, PluginId, ClientId),
-    ReportPluginCwd(PluginId, PathBuf),
-    SendSigintToPaneId(PaneId),
-    SendSigkillToPaneId(PaneId),
-    GetPanePid {
-        pane_id: PaneId,
-        response_channel: crossbeam::channel::Sender<GetPanePidResponse>,
     },
     GetPaneRunningCommand {
         pane_id: PaneId,
@@ -187,11 +136,6 @@ pub enum PtyInstruction {
         origin_pane_id: Option<PaneId>,
         completion_tx: Option<NotificationEnd>,
     },
-    SetResurrectCommand {
-        terminal_id: u32,
-        resurrect: Option<ResurrectCommand>,
-        completion_tx: Option<NotificationEnd>,
-    },
     Exit,
 }
 
@@ -201,7 +145,6 @@ impl From<&PtyInstruction> for PtyContext {
             PtyInstruction::SpawnTerminal(..) => PtyContext::SpawnTerminal,
             PtyInstruction::OpenInPlaceEditor(..) => PtyContext::OpenInPlaceEditor,
             PtyInstruction::UpdateActivePane(..) => PtyContext::UpdateActivePane,
-            PtyInstruction::GoToTab(..) => PtyContext::GoToTab,
             PtyInstruction::ClosePane(..) => PtyContext::ClosePane,
             PtyInstruction::ClosePaneThatWasNotCreated(..) => {
                 PtyContext::ClosePaneThatWasNotCreated
@@ -213,24 +156,15 @@ impl From<&PtyInstruction> for PtyContext {
             PtyInstruction::DropToShellInPane { .. } => PtyContext::DropToShellInPane,
             PtyInstruction::SpawnInPlaceTerminal(..) => PtyContext::SpawnInPlaceTerminal,
             PtyInstruction::DumpLayout(..) => PtyContext::DumpLayout,
-            PtyInstruction::DumpLayoutToPlugin { .. } => PtyContext::DumpLayoutToPlugin,
+            PtyInstruction::ListClientsMetadata(..) => PtyContext::ListClientsMetadata,
             PtyInstruction::LogLayoutToHd(..) => PtyContext::LogLayoutToHd,
             PtyInstruction::SaveSessionToDisk { .. } => PtyContext::SaveSessionToDisk,
-            PtyInstruction::FillPluginCwd(..) => PtyContext::FillPluginCwd,
-            PtyInstruction::ListClientsMetadata(..) => PtyContext::ListClientsMetadata,
             PtyInstruction::Reconfigure { .. } => PtyContext::Reconfigure,
-            PtyInstruction::ListClientsToPlugin(..) => PtyContext::ListClientsToPlugin,
-            PtyInstruction::ReportPluginCwd(..) => PtyContext::ReportPluginCwd,
-            PtyInstruction::SendSigintToPaneId(..) => PtyContext::SendSigintToPaneId,
-            PtyInstruction::SendSigkillToPaneId(..) => PtyContext::SendSigkillToPaneId,
-            PtyInstruction::GetPanePid { .. } => PtyContext::GetPanePid,
             PtyInstruction::GetPaneRunningCommand { .. } => PtyContext::GetPaneRunningCommand,
             PtyInstruction::GetPaneCwd { .. } => PtyContext::GetPaneCwd,
             PtyInstruction::UpdateAndReportCwds => PtyContext::UpdateAndReportCwds,
             PtyInstruction::NotifyCwdFromOsc7(..) => PtyContext::NotifyCwdFromOsc7,
             PtyInstruction::RunInBackground { .. } => PtyContext::RunInBackground,
-            PtyInstruction::SetResurrectCommand { .. } => PtyContext::SetResurrectCommand,
-            PtyInstruction::PromptReturned(..) => PtyContext::PromptReturned,
             PtyInstruction::Exit => PtyContext::Exit,
         }
     }
@@ -239,23 +173,15 @@ impl From<&PtyInstruction> for PtyContext {
 pub(crate) struct Pty {
     pub active_panes: HashMap<ClientId, PaneId>,
     pub bus: Bus<PtyInstruction>,
-    pub id_to_child_pid: HashMap<u32, u32>, // terminal_id => child pid
-    originating_plugins: HashMap<u32, OriginatingPlugin>,
+    pub id_to_child_pid: HashMap<u32, u32>,
     origin_pane_ids: HashMap<u32, PaneId>,
     debug_to_file: bool,
     task_handles: HashMap<u32, JoinHandle<()>>, // terminal_id to join-handle
     default_editor: Option<PathBuf>,
-    post_command_discovery_hook: Option<String>,
-    pane_env: PaneEnv,
-    plugin_cwds: HashMap<u32, PathBuf>,   // plugin_id -> cwd
+    pane_env: PaneEnv,                    // plugin_id -> cwd
     terminal_cwds: HashMap<u32, PathBuf>, // terminal_id -> cwd
     pane_activity_flags: HashMap<u32, std::sync::Arc<std::sync::atomic::AtomicBool>>,
-    terminal_cmds: HashMap<u32, Vec<String>>,
-    terminal_foreground_cmds: HashMap<u32, Vec<String>>,
-    session_context_pane: Option<PaneId>,
-    terminals_with_prompt_markers: HashSet<u32>,
     terminals_with_shell_cwd: HashSet<u32>,
-    resurrect_commands: HashMap<u32, ResurrectCommand>,
     session_id: Option<String>,
 }
 
@@ -279,27 +205,22 @@ pub(crate) fn pty_thread_main(mut pty: Pty, layout: Box<Layout>, session_id: Str
                     || format!("failed to spawn terminal for {:?}", client_or_tab_index);
                 let (terminal_action, default_shell_cwd) = take_default_shell_cwd(terminal_action);
 
-                let (hold_on_close, run_command, pane_title, open_file_payload) =
-                    match &terminal_action {
-                        Some(TerminalAction::RunCommand(run_command)) => (
-                            run_command.hold_on_close,
-                            Some(run_command.clone()),
-                            if name.is_some() {
-                                // User explicitly provided a name — use it regardless
-                                // of use_terminal_title
-                                name
-                            } else if run_command.use_terminal_title {
-                                None
-                            } else {
-                                Some(run_command.to_string())
-                            },
-                            None,
-                        ),
-                        Some(TerminalAction::OpenFile(open_file_payload)) => {
-                            (false, None, name, Some(open_file_payload.clone()))
+                let (hold_on_close, run_command, pane_title) = match &terminal_action {
+                    Some(TerminalAction::RunCommand(run_command)) => (
+                        run_command.hold_on_close,
+                        Some(run_command.clone()),
+                        if name.is_some() {
+                            // User explicitly provided a name — use it regardless
+                            // of use_terminal_title
+                            name
+                        } else if run_command.use_terminal_title {
+                            None
+                        } else {
+                            Some(run_command.to_string())
                         },
-                        _ => (false, None, name, None),
-                    };
+                    ),
+                    _ => (false, None, name),
+                };
                 let invoked_with = match &terminal_action {
                     Some(TerminalAction::RunCommand(run_command)) => {
                         Some(Run::Command(run_command.clone()))
@@ -323,39 +244,6 @@ pub(crate) fn pty_thread_main(mut pty: Pty, layout: Box<Layout>, session_id: Str
                         } else {
                             None
                         };
-
-                        // if this command originated in a plugin, we send the plugin back an event
-                        // to let it know the command started and which pane_id it has
-                        if let Some(originating_plugin) =
-                            run_command.and_then(|r| r.originating_plugin)
-                        {
-                            pty.originating_plugins
-                                .insert(pid, originating_plugin.clone());
-                            let update_event =
-                                Event::CommandPaneOpened(pid, originating_plugin.context.clone());
-                            pty.bus
-                                .senders
-                                .send_to_plugin(PluginInstruction::Update(vec![(
-                                    Some(originating_plugin.plugin_id),
-                                    Some(originating_plugin.client_id),
-                                    update_event,
-                                )]))
-                                .with_context(err_context)?;
-                        }
-                        if let Some(originating_plugin) =
-                            open_file_payload.and_then(|o| o.originating_plugin)
-                        {
-                            let update_event =
-                                Event::EditPaneOpened(pid, originating_plugin.context.clone());
-                            pty.bus
-                                .senders
-                                .send_to_plugin(PluginInstruction::Update(vec![(
-                                    Some(originating_plugin.plugin_id),
-                                    Some(originating_plugin.client_id),
-                                    update_event,
-                                )]))
-                                .with_context(err_context)?;
-                        }
 
                         pty.bus
                             .senders
@@ -539,25 +427,15 @@ pub(crate) fn pty_thread_main(mut pty: Pty, layout: Box<Layout>, session_id: Str
             PtyInstruction::UpdateActivePane(pane_id, client_id) => {
                 pty.set_active_pane(pane_id, client_id);
             },
-            PtyInstruction::GoToTab(tab_index, client_id) => {
-                pty.bus
-                    .senders
-                    .send_to_screen(ScreenInstruction::GoToTab(tab_index, Some(client_id), None))
-                    .with_context(|| {
-                        format!("failed to move client {} to tab {}", client_id, tab_index)
-                    })?;
-            },
             PtyInstruction::NewTab(
                 cwd,
                 terminal_action,
                 tab_layout,
-                floating_panes_layout,
                 tab_index,
-                plugin_ids,
                 initial_panes,
                 block_on_first_terminal,
                 should_change_focus_to_new_tab,
-                client_id_and_is_web_client,
+                client_id,
                 completion_tx,
             ) => {
                 let err_context = || "failed to open new tab";
@@ -566,22 +444,15 @@ pub(crate) fn pty_thread_main(mut pty: Pty, layout: Box<Layout>, session_id: Str
                     tab_index
                 );
 
-                let floating_panes_layout = if floating_panes_layout.is_empty() {
-                    layout.new_tab().1
-                } else {
-                    floating_panes_layout
-                };
                 pty.spawn_terminals_for_layout(
                     cwd,
-                    tab_layout.unwrap_or_else(|| layout.new_tab().0),
-                    floating_panes_layout,
+                    tab_layout.unwrap_or_else(|| layout.new_tab()),
                     terminal_action.clone(),
-                    plugin_ids,
                     initial_panes,
                     tab_index,
                     block_on_first_terminal,
                     should_change_focus_to_new_tab,
-                    client_id_and_is_web_client,
+                    client_id,
                     completion_tx,
                 )
                 .with_context(err_context)?;
@@ -589,9 +460,8 @@ pub(crate) fn pty_thread_main(mut pty: Pty, layout: Box<Layout>, session_id: Str
             PtyInstruction::OverrideLayout(
                 cwd,
                 default_shell,
-                tab_layouts_with_plugin_ids,
+                tab_layouts,
                 retain_existing_terminal_panes,
-                retain_existing_plugin_panes,
                 client_id,
                 completion_tx,
             ) => {
@@ -600,20 +470,15 @@ pub(crate) fn pty_thread_main(mut pty: Pty, layout: Box<Layout>, session_id: Str
                 let mut all_tab_results = Vec::new();
 
                 // Process each tab
-                for (tab_layout_info, plugin_ids) in tab_layouts_with_plugin_ids {
+                for tab_layout_info in tab_layouts {
                     match pty.spawn_terminals_for_layout_override(
                         cwd.clone(),
                         tab_layout_info.tiled_layout,
-                        tab_layout_info.floating_layouts,
                         default_shell.clone(),
-                        plugin_ids,
                         tab_layout_info.tab_index,
                         tab_layout_info.tab_name,
                         client_id,
-                        tab_layout_info.swap_tiled_layouts,
-                        tab_layout_info.swap_floating_layouts,
                         retain_existing_terminal_panes,
-                        retain_existing_plugin_panes,
                     ) {
                         Ok(tab_result) => all_tab_results.push(tab_result),
                         Err(e) => {
@@ -633,7 +498,6 @@ pub(crate) fn pty_thread_main(mut pty: Pty, layout: Box<Layout>, session_id: Str
                     .send_to_screen(ScreenInstruction::OverrideLayoutComplete(
                         all_tab_results,
                         retain_existing_terminal_panes,
-                        retain_existing_plugin_panes,
                         client_id,
                         completion_tx,
                     ))
@@ -808,43 +672,6 @@ pub(crate) fn pty_thread_main(mut pty: Pty, layout: Box<Layout>, session_id: Str
                     .with_context(err_context)
                     .non_fatal();
             },
-            PtyInstruction::DumpLayoutToPlugin {
-                mut session_layout_metadata,
-                plugin_id,
-                response_channel,
-            } => {
-                let err_context = || format!("Failed to dump layout");
-                pty.populate_session_layout_metadata(&mut session_layout_metadata);
-                pty.bus
-                    .senders
-                    .send_to_plugin(PluginInstruction::DumpLayoutToPlugin {
-                        session_layout_metadata,
-                        plugin_id,
-                        response_channel,
-                    })
-                    .with_context(err_context)
-                    .non_fatal();
-            },
-            PtyInstruction::ListClientsToPlugin(
-                mut session_layout_metadata,
-                plugin_id,
-                client_id,
-            ) => {
-                let err_context = || format!("Failed to dump layout");
-                pty.populate_session_layout_metadata(&mut session_layout_metadata);
-                pty.bus
-                    .senders
-                    .send_to_plugin(PluginInstruction::ListClientsToPlugin(
-                        session_layout_metadata,
-                        plugin_id,
-                        client_id,
-                    ))
-                    .with_context(err_context)
-                    .non_fatal();
-            },
-            PtyInstruction::ReportPluginCwd(plugin_id, cwd) => {
-                pty.plugin_cwds.insert(plugin_id, cwd);
-            },
             PtyInstruction::LogLayoutToHd(mut session_layout_metadata) => {
                 let err_context = || format!("Failed to dump layout");
                 pty.populate_session_layout_metadata(&mut session_layout_metadata);
@@ -886,15 +713,6 @@ pub(crate) fn pty_thread_main(mut pty: Pty, layout: Box<Layout>, session_id: Str
                             kdl_and_files.clone(),
                         );
 
-                        // Update session save time for plugin query
-                        let timestamp_millis = std::time::SystemTime::now()
-                            .duration_since(std::time::UNIX_EPOCH)
-                            .unwrap_or_default()
-                            .as_millis() as u64;
-                        let _ = pty.bus.senders.send_to_plugin(
-                            PluginInstruction::UpdateSessionSaveTime(timestamp_millis),
-                        );
-
                         let _ = pty.bus.senders.send_to_background_jobs(
                             BackgroundJob::ReportLayoutInfo(kdl_and_files),
                         );
@@ -904,59 +722,12 @@ pub(crate) fn pty_thread_main(mut pty: Pty, layout: Box<Layout>, session_id: Str
                     },
                 };
             },
-            PtyInstruction::FillPluginCwd(
-                should_float,
-                should_be_open_in_place,
-                close_replaced_pane,
-                pane_title,
-                run,
-                tab_index,
-                pane_id_to_replace,
-                client_id,
-                size,
-                skip_cache,
-                cwd,
-                should_focus_plugin,
-                floating_pane_coordinates,
-                completion_tx,
-            ) => {
-                pty.fill_plugin_cwd(
-                    should_float,
-                    should_be_open_in_place,
-                    close_replaced_pane,
-                    pane_title,
-                    run,
-                    tab_index,
-                    pane_id_to_replace,
-                    client_id,
-                    size,
-                    skip_cache,
-                    cwd,
-                    should_focus_plugin,
-                    floating_pane_coordinates,
-                    completion_tx,
-                )?;
-            },
             PtyInstruction::Reconfigure {
                 default_editor,
-                post_command_discovery_hook,
                 pane_env,
                 client_id: _,
             } => {
-                pty.reconfigure(default_editor, post_command_discovery_hook, pane_env);
-            },
-            PtyInstruction::SendSigintToPaneId(pane_id) => {
-                pty.send_sigint_to_pane(pane_id);
-            },
-            PtyInstruction::SendSigkillToPaneId(pane_id) => {
-                pty.send_sigkill_to_pane(pane_id);
-            },
-            PtyInstruction::GetPanePid {
-                pane_id,
-                response_channel,
-            } => {
-                let response = pty.get_pane_pid(pane_id);
-                let _ = response_channel.send(response);
+                pty.reconfigure(default_editor, pane_env);
             },
             PtyInstruction::GetPaneRunningCommand {
                 pane_id,
@@ -988,23 +759,6 @@ pub(crate) fn pty_thread_main(mut pty: Pty, layout: Box<Layout>, session_id: Str
                     .non_fatal();
                 drop(completion_tx);
             },
-            PtyInstruction::SetResurrectCommand {
-                terminal_id,
-                resurrect,
-                completion_tx,
-            } => {
-                if let Err(message) = pty.set_resurrect_command(terminal_id, resurrect) {
-                    if let Some(mut completion_tx) = completion_tx {
-                        completion_tx.set_error_message(message);
-                    }
-                }
-            },
-            PtyInstruction::PromptReturned(terminal_id) => {
-                pty.terminals_with_prompt_markers.insert(terminal_id);
-                if pty.session_context_pane == Some(PaneId::Terminal(terminal_id)) {
-                    pty.report_session_context(ContextTrigger::PromptReturned);
-                }
-            },
             PtyInstruction::Exit => break,
         }
     }
@@ -1016,7 +770,6 @@ impl Pty {
         bus: Bus<PtyInstruction>,
         debug_to_file: bool,
         default_editor: Option<PathBuf>,
-        post_command_discovery_hook: Option<String>,
         pane_env: PaneEnv,
     ) -> Self {
         Pty {
@@ -1026,19 +779,11 @@ impl Pty {
             debug_to_file,
             task_handles: HashMap::new(),
             default_editor,
-            originating_plugins: HashMap::new(),
             origin_pane_ids: HashMap::new(),
-            post_command_discovery_hook,
             pane_env,
-            plugin_cwds: HashMap::new(),
             terminal_cwds: HashMap::new(),
             pane_activity_flags: HashMap::new(),
-            terminal_cmds: HashMap::new(),
-            terminal_foreground_cmds: HashMap::new(),
-            session_context_pane: None,
-            terminals_with_prompt_markers: HashSet::new(),
             terminals_with_shell_cwd: HashSet::new(),
-            resurrect_commands: HashMap::new(),
             session_id: None,
         }
     }
@@ -1103,7 +848,6 @@ impl Pty {
                         .and_then(|input| input.get_cwd(pid))
                 })
                 .or_else(|| self.terminal_cwds.get(terminal_id).cloned()),
-            PaneId::Plugin(plugin_id) => self.plugin_cwds.get(plugin_id).cloned(),
         }
     }
     fn run_in_background(
@@ -1146,7 +890,6 @@ impl Pty {
                 .active_panes
                 .get(&client_id)
                 .and_then(|pane| match pane {
-                    PaneId::Plugin(plugin_id) => self.plugin_cwds.get(plugin_id).cloned(),
                     PaneId::Terminal(id) => {
                         // Try to get CWD from OS, fall back to cached value
                         self.id_to_child_pid
@@ -1181,7 +924,6 @@ impl Pty {
                         })
                         .or_else(|| self.terminal_cwds.get(terminal_pane_id).cloned())
                 },
-                PaneId::Plugin(plugin_id) => self.plugin_cwds.get(plugin_id).cloned(),
             };
         };
     }
@@ -1213,21 +955,12 @@ impl Pty {
                 terminal_action
             },
         };
-        let (hold_on_start, hold_on_close, originating_command_plugin, originating_edit_plugin) =
-            match &terminal_action {
-                TerminalAction::RunCommand(run_command) => (
-                    run_command.hold_on_start,
-                    run_command.hold_on_close,
-                    run_command.originating_plugin.clone(),
-                    None,
-                ),
-                TerminalAction::OpenFile(open_file_payload) => (
-                    false,
-                    false,
-                    None,
-                    open_file_payload.originating_plugin.clone(),
-                ),
-            };
+        let (hold_on_start, hold_on_close) = match &terminal_action {
+            TerminalAction::RunCommand(run_command) => {
+                (run_command.hold_on_start, run_command.hold_on_close)
+            },
+            TerminalAction::OpenFile(_) => (false, false),
+        };
 
         if hold_on_start {
             // we don't actually open a terminal in this case, just wait for the user to run it
@@ -1245,39 +978,11 @@ impl Pty {
             return Ok((terminal_id, starts_held));
         }
 
-        let originating_command_plugin = Arc::new(originating_command_plugin.clone());
-        let originating_edit_plugin = Arc::new(originating_edit_plugin.clone());
         let quit_cb = Box::new({
             let senders = self.bus.senders.clone();
             move |pane_id, exit_status, command| {
                 // if this command originated in a plugin, we send the plugin an event letting it
                 // know the command exited and some other useful information
-                if let PaneId::Terminal(pane_id) = pane_id {
-                    if let Some(originating_command_plugin) = originating_command_plugin.as_ref() {
-                        let update_event = Event::CommandPaneExited(
-                            pane_id,
-                            exit_status,
-                            originating_command_plugin.context.clone(),
-                        );
-                        let _ = senders.send_to_plugin(PluginInstruction::Update(vec![(
-                            Some(originating_command_plugin.plugin_id),
-                            Some(originating_command_plugin.client_id),
-                            update_event,
-                        )]));
-                    }
-                    if let Some(originating_edit_plugin) = originating_edit_plugin.as_ref() {
-                        let update_event = Event::EditPaneExited(
-                            pane_id,
-                            exit_status,
-                            originating_edit_plugin.context.clone(),
-                        );
-                        let _ = senders.send_to_plugin(PluginInstruction::Update(vec![(
-                            Some(originating_edit_plugin.plugin_id),
-                            Some(originating_edit_plugin.client_id),
-                            update_event,
-                        )]));
-                    }
-                }
 
                 if hold_on_close {
                     let _ = senders.send_to_screen(ScreenInstruction::HoldPane(
@@ -1354,122 +1059,49 @@ impl Pty {
         &mut self,
         cwd: Option<PathBuf>,
         layout: TiledPaneLayout,
-        floating_panes_layout: Vec<FloatingPaneLayout>,
         default_shell: Option<TerminalAction>,
-        plugin_ids: HashMap<RunPluginOrAlias, Vec<u32>>,
-        initial_panes: Option<Vec<CommandOrPlugin>>,
+        initial_panes: Option<Vec<RunCommandAction>>,
         tab_index: usize,
         block_on_first_terminal: bool,
         should_change_focus_to_new_tab: bool,
-        client_id_and_is_web_client: (ClientId, bool),
+        client_id: ClientId,
         completion_tx: Option<NotificationEnd>,
     ) -> Result<()> {
         let err_context = || format!("failed to spawn terminals for layout for");
 
         let mut default_shell =
             default_shell.unwrap_or_else(|| self.get_default_terminal(cwd, None));
-        let (client_id, is_web_client) = client_id_and_is_web_client;
         self.fill_cwd(&mut default_shell, client_id);
 
         // Match initial_panes commands to empty slots in the layout
         let mut layout = layout;
         if let Some(ref initial_panes_vec) = initial_panes {
-            for initial_pane in initial_panes_vec.iter() {
-                if let CommandOrPlugin::Command(run_command_action) = initial_pane {
-                    let run_command: RunCommand = run_command_action.clone().into();
-                    if !layout.replace_next_empty_slot_with_run(Run::Command(run_command)) {
-                        log::warn!("More initial_panes provided than empty slots available");
-                        break;
-                    }
-                } else if let CommandOrPlugin::File(file_to_open) = initial_pane {
-                    if !layout.replace_next_empty_slot_with_run(Run::EditFile(
-                        file_to_open.path.clone(),
-                        file_to_open.line_number,
-                        file_to_open.cwd.clone(),
-                    )) {
-                        log::warn!("More initial_panes provided than empty slots available");
-                        break;
-                    }
+            for run_command_action in initial_panes_vec.iter() {
+                let run_command: RunCommand = run_command_action.clone().into();
+                if !layout.replace_next_empty_slot_with_run(Run::Command(run_command)) {
+                    log::warn!("More initial_panes provided than empty slots available");
+                    break;
                 }
-                // Skip CommandOrPlugin::Plugin entries (already handled by plugin thread)
             }
         }
 
         let extracted_run_instructions = layout.extract_run_instructions();
-        let extracted_floating_run_instructions = floating_panes_layout
-            .iter()
-            .filter(|f| !f.already_running)
-            .map(|f| f.run.clone());
         let mut new_pane_pids: Vec<(u32, bool, Option<RunCommand>, Result<Box<dyn AsyncReader>>)> =
             vec![]; // (terminal_id,
                     // starts_held,
                     // run_command,
                     // file_descriptor)
 
-        let mut new_floating_panes_pids: Vec<(
-            u32,
-            bool,
-            Option<RunCommand>,
-            Result<Box<dyn AsyncReader>>,
-        )> = vec![]; // same
-                     // as
-                     // new_pane_pids
-
-        let mut originating_plugins_to_inform = vec![];
-
         for run_instruction in extracted_run_instructions {
-            let originating_plugin = run_instruction.as_ref().and_then(|r| {
-                if let Run::Command(run_command) = r {
-                    run_command.originating_plugin.clone()
-                } else {
-                    None
-                }
-            });
-            let mut terminal_id = None;
             if let Some(new_pane_data) =
                 self.apply_run_instruction(run_instruction, default_shell.clone())?
             {
-                terminal_id = Some(new_pane_data.0);
                 new_pane_pids.push(new_pane_data);
-            }
-            if let (Some(originating_plugin), Some(terminal_id)) = (originating_plugin, terminal_id)
-            {
-                originating_plugins_to_inform.push((terminal_id, originating_plugin));
-            }
-        }
-        for run_instruction in extracted_floating_run_instructions {
-            let originating_plugin = run_instruction.as_ref().and_then(|r| {
-                if let Run::Command(run_command) = r {
-                    run_command.originating_plugin.clone()
-                } else {
-                    None
-                }
-            });
-            let mut terminal_id = None;
-            if let Some(new_pane_data) =
-                self.apply_run_instruction(run_instruction, default_shell.clone())?
-            {
-                terminal_id = Some(new_pane_data.0);
-                new_floating_panes_pids.push(new_pane_data);
-            }
-            if let (Some(originating_plugin), Some(terminal_id)) = (originating_plugin, terminal_id)
-            {
-                originating_plugins_to_inform.push((terminal_id, originating_plugin));
             }
         }
 
         // Option<RunCommand> should only be Some if the pane starts held
         let new_tab_pane_ids: Vec<(u32, Option<RunCommand>)> = new_pane_pids
-            .iter()
-            .map(|(terminal_id, starts_held, run_command, _)| {
-                if *starts_held {
-                    (*terminal_id, run_command.clone())
-                } else {
-                    (*terminal_id, None)
-                }
-            })
-            .collect();
-        let new_tab_floating_pane_ids: Vec<(u32, Option<RunCommand>)> = new_floating_panes_pids
             .iter()
             .map(|(terminal_id, starts_held, run_command, _)| {
                 if *starts_held {
@@ -1497,21 +1129,17 @@ impl Pty {
             };
 
         log::info!(
-            "spawn_terminals_for_layout: {} tiled + {} floating panes created, sending ApplyLayout",
-            new_tab_pane_ids.len(),
-            new_tab_floating_pane_ids.len()
+            "spawn_terminals_for_layout: {} panes created, sending ApplyLayout",
+            new_tab_pane_ids.len()
         );
         self.bus
             .senders
             .send_to_screen(ScreenInstruction::ApplyLayout(
                 layout,
-                floating_panes_layout,
                 new_tab_pane_ids.clone(),
-                new_tab_floating_pane_ids.clone(),
-                plugin_ids,
                 tab_index,
                 should_change_focus_to_new_tab,
-                (client_id, is_web_client),
+                client_id,
                 direct_completion_tx,
                 blocking_terminal,
             ))
@@ -1519,7 +1147,6 @@ impl Pty {
         let mut terminals_to_start = vec![];
 
         terminals_to_start.append(&mut new_pane_pids);
-        terminals_to_start.append(&mut new_floating_panes_pids);
         for (terminal_id, starts_held, run_command, reader_result) in terminals_to_start {
             if starts_held {
                 // we do not run a command or start listening for bytes on held panes
@@ -1571,25 +1198,17 @@ impl Pty {
                 },
             }
         }
-        for (terminal_id, originating_plugin) in originating_plugins_to_inform {
-            self.inform_originating_plugin_of_open(terminal_id, originating_plugin);
-        }
         Ok(())
     }
     pub fn spawn_terminals_for_layout_override(
         &mut self,
         cwd: Option<PathBuf>,
         layout: TiledPaneLayout,
-        floating_panes_layout: Vec<FloatingPaneLayout>,
         default_shell: Option<TerminalAction>,
-        plugin_ids: HashMap<RunPluginOrAlias, Vec<u32>>,
         tab_index: usize,
         tab_name: Option<String>,
         client_id: ClientId,
-        swap_tiled_layouts: Option<Vec<SwapTiledLayout>>,
-        swap_floating_layouts: Option<Vec<SwapFloatingLayout>>,
         _retain_existing_terminal_panes: bool,
-        _retain_existing_plugin_panes: bool,
     ) -> Result<TabOverrideResult> {
         let err_context = || format!("failed to spawn terminals for layout for");
 
@@ -1598,65 +1217,17 @@ impl Pty {
         self.fill_cwd(&mut default_shell, client_id);
 
         let extracted_run_instructions = layout.extract_run_instructions();
-        let extracted_floating_run_instructions = floating_panes_layout
-            .iter()
-            .filter(|f| !f.already_running)
-            .map(|f| f.run.clone());
         let mut new_pane_pids: Vec<(u32, bool, Option<RunCommand>, Result<Box<dyn AsyncReader>>)> =
             vec![]; // (terminal_id,
                     // starts_held,
                     // run_command,
                     // file_descriptor)
 
-        let mut new_floating_panes_pids: Vec<(
-            u32,
-            bool,
-            Option<RunCommand>,
-            Result<Box<dyn AsyncReader>>,
-        )> = vec![]; // same
-                     // as
-                     // new_pane_pids
-
-        let mut originating_plugins_to_inform = vec![];
-
         for run_instruction in extracted_run_instructions {
-            let originating_plugin = run_instruction.as_ref().and_then(|r| {
-                if let Run::Command(run_command) = r {
-                    run_command.originating_plugin.clone()
-                } else {
-                    None
-                }
-            });
-            let mut terminal_id = None;
             if let Some(new_pane_data) =
                 self.apply_run_instruction(run_instruction, default_shell.clone())?
             {
-                terminal_id = Some(new_pane_data.0);
                 new_pane_pids.push(new_pane_data);
-            }
-            if let (Some(originating_plugin), Some(terminal_id)) = (originating_plugin, terminal_id)
-            {
-                originating_plugins_to_inform.push((terminal_id, originating_plugin));
-            }
-        }
-        for run_instruction in extracted_floating_run_instructions {
-            let originating_plugin = run_instruction.as_ref().and_then(|r| {
-                if let Run::Command(run_command) = r {
-                    run_command.originating_plugin.clone()
-                } else {
-                    None
-                }
-            });
-            let mut terminal_id = None;
-            if let Some(new_pane_data) =
-                self.apply_run_instruction(run_instruction, default_shell.clone())?
-            {
-                terminal_id = Some(new_pane_data.0);
-                new_floating_panes_pids.push(new_pane_data);
-            }
-            if let (Some(originating_plugin), Some(terminal_id)) = (originating_plugin, terminal_id)
-            {
-                originating_plugins_to_inform.push((terminal_id, originating_plugin));
             }
         }
 
@@ -1671,33 +1242,17 @@ impl Pty {
                 }
             })
             .collect();
-        let new_tab_floating_pane_ids: Vec<(u32, Option<RunCommand>)> = new_floating_panes_pids
-            .iter()
-            .map(|(terminal_id, starts_held, run_command, _)| {
-                if *starts_held {
-                    (*terminal_id, run_command.clone())
-                } else {
-                    (*terminal_id, None)
-                }
-            })
-            .collect();
 
         let tab_result = TabOverrideResult {
             tab_index,
             tab_name,
             tiled_layout: layout,
-            floating_layouts: floating_panes_layout,
-            swap_tiled_layouts,
-            swap_floating_layouts,
             new_terminal_pids: new_tab_pane_ids,
-            new_floating_pane_pids: new_tab_floating_pane_ids,
-            plugin_ids,
         };
 
         let mut terminals_to_start = vec![];
 
         terminals_to_start.append(&mut new_pane_pids);
-        terminals_to_start.append(&mut new_floating_panes_pids);
         for (terminal_id, starts_held, run_command, reader_result) in terminals_to_start {
             if starts_held {
                 // we do not run a command or start listening for bytes on held panes
@@ -1749,27 +1304,7 @@ impl Pty {
                 },
             }
         }
-        for (terminal_id, originating_plugin) in originating_plugins_to_inform {
-            self.inform_originating_plugin_of_open(terminal_id, originating_plugin);
-        }
         Ok(tab_result)
-    }
-    fn inform_originating_plugin_of_open(
-        &mut self,
-        terminal_id: u32,
-        originating_plugin: OriginatingPlugin,
-    ) {
-        self.originating_plugins
-            .insert(terminal_id, originating_plugin.clone());
-        let update_event = Event::CommandPaneOpened(terminal_id, originating_plugin.context);
-        let _ = self
-            .bus
-            .senders
-            .send_to_plugin(PluginInstruction::Update(vec![(
-                Some(originating_plugin.plugin_id),
-                Some(originating_plugin.client_id),
-                update_event,
-            )]));
     }
 
     fn apply_run_instruction(
@@ -1794,14 +1329,6 @@ impl Pty {
             }
         });
 
-        let originating_plugin = run_instruction.as_ref().and_then(|r| {
-            if let Run::Command(run_command) = r {
-                run_command.originating_plugin.clone()
-            } else {
-                None
-            }
-        });
-
         match run_instruction {
             Some(Run::Command(mut command)) => {
                 let starts_held = command.hold_on_start;
@@ -1809,21 +1336,6 @@ impl Pty {
                 let quit_cb = Box::new({
                     let senders = self.bus.senders.clone();
                     move |pane_id, exit_status, command| {
-                        if let PaneId::Terminal(terminal_pane_id) = pane_id {
-                            if let Some(originating_plugin) = originating_plugin.as_ref() {
-                                let update_event = Event::CommandPaneExited(
-                                    terminal_pane_id,
-                                    exit_status,
-                                    originating_plugin.context.clone(),
-                                );
-                                let _ = senders.send_to_plugin(PluginInstruction::Update(vec![(
-                                    Some(originating_plugin.plugin_id),
-                                    Some(originating_plugin.client_id),
-                                    update_event,
-                                )]));
-                            }
-                        }
-
                         if hold_on_close {
                             let _ = senders.send_to_screen(ScreenInstruction::HoldPane(
                                 pane_id,
@@ -2002,8 +1514,6 @@ impl Pty {
                     },
                 }
             },
-            // Investigate moving plugin loading to here.
-            Some(Run::Plugin(_)) => Ok(None),
         }
     }
     pub fn close_pane(&mut self, id: PaneId) -> Result<()> {
@@ -2026,10 +1536,7 @@ impl Pty {
                 }
                 self.pane_activity_flags.remove(&id);
                 self.terminal_cwds.remove(&id);
-                self.terminal_cmds.remove(&id);
-                self.terminal_foreground_cmds.remove(&id);
                 self.terminals_with_shell_cwd.remove(&id);
-                self.resurrect_commands.remove(&id);
                 self.origin_pane_ids.remove(&id);
                 self.bus
                     .os_input
@@ -2038,11 +1545,6 @@ impl Pty {
                     .and_then(|os_input| os_input.clear_terminal_id(id))
                     .with_context(err_context)?;
             },
-            PaneId::Plugin(pid) => drop(
-                self.bus
-                    .senders
-                    .send_to_plugin(PluginInstruction::Unload(pid)),
-            ),
         }
         let _ = self
             .bus
@@ -2059,67 +1561,25 @@ impl Pty {
     }
     pub fn set_active_pane(&mut self, pane_id: Option<PaneId>, client_id: ClientId) {
         if let Some(pane_id) = pane_id {
-            let previous = self.active_panes.insert(client_id, pane_id);
-            if previous != Some(pane_id) && matches!(pane_id, PaneId::Terminal(_)) {
-                self.session_context_pane = Some(pane_id);
-                self.report_session_context(ContextTrigger::FocusChanged);
-            }
+            self.active_panes.insert(client_id, pane_id);
         }
-    }
-    fn report_session_context(&self, trigger: ContextTrigger) {
-        let Some(PaneId::Terminal(terminal_id)) = self.session_context_pane else {
-            return;
-        };
-        let folder = self.terminal_cwds.get(&terminal_id).cloned().or_else(|| {
-            self.id_to_child_pid.get(&terminal_id).and_then(|pid| {
-                self.bus
-                    .os_input
-                    .as_ref()
-                    .and_then(|os_input| os_input.get_cwd(*pid))
-            })
-        });
-        let _ = self
-            .bus
-            .senders
-            .send_to_background_jobs(BackgroundJob::SessionSuggestions(
-                SessionSuggestionsJob::FocusedPaneContext { folder, trigger },
-            ));
     }
     pub fn rerun_command_in_pane(
         &mut self,
         pane_id: PaneId,
-        mut run_command: RunCommand,
+        run_command: RunCommand,
     ) -> Result<()> {
         let err_context = || format!("failed to rerun command in pane {:?}", pane_id);
 
         match pane_id {
             PaneId::Terminal(id) => {
-                if let Some(originating_plugins) = self.originating_plugins.get(&id) {
-                    run_command.originating_plugin = Some(originating_plugins.clone());
-                }
                 let _ = self.task_handles.remove(&id); // if all is well, this shouldn't be here
                 let _ = self.id_to_child_pid.remove(&id); // if all is wlel, this shouldn't be here
 
                 let hold_on_close = run_command.hold_on_close;
-                let command_text = run_command.to_string();
-                let originating_plugin = Arc::new(run_command.originating_plugin.clone());
                 let quit_cb = Box::new({
                     let senders = self.bus.senders.clone();
                     move |pane_id, exit_status, command| {
-                        if let PaneId::Terminal(pane_id) = pane_id {
-                            if let Some(originating_plugin) = originating_plugin.as_ref() {
-                                let update_event = Event::CommandPaneExited(
-                                    pane_id,
-                                    exit_status,
-                                    originating_plugin.context.clone(),
-                                );
-                                let _ = senders.send_to_plugin(PluginInstruction::Update(vec![(
-                                    Some(originating_plugin.plugin_id),
-                                    Some(originating_plugin.client_id),
-                                    update_event,
-                                )]));
-                            }
-                        }
                         if hold_on_close {
                             let _ = senders.send_to_screen(ScreenInstruction::HoldPane(
                                 pane_id,
@@ -2169,171 +1629,36 @@ impl Pty {
                     self.id_to_child_pid.insert(id, child_pid);
                     self.capture_initial_cwd(id, child_pid);
                 }
-                let _ = self.bus.senders.send_to_screen(
-                    ScreenInstruction::AttentionCommandPaneStarted(
-                        PaneId::Terminal(id),
-                        Some(command_text),
-                    ),
-                );
-                if let Some(originating_plugin) = self.originating_plugins.get(&id) {
-                    self.bus
-                        .senders
-                        .send_to_plugin(PluginInstruction::Update(vec![(
-                            Some(originating_plugin.plugin_id),
-                            Some(originating_plugin.client_id),
-                            Event::CommandPaneReRun(id, originating_plugin.context.clone()),
-                        )]))
-                        .with_context(err_context)?;
-                }
                 Ok(())
             },
-            _ => Err(anyhow!("cannot respawn plugin panes")).with_context(err_context),
         }
-    }
-    pub fn set_resurrect_command(
-        &mut self,
-        terminal_id: u32,
-        resurrect: Option<ResurrectCommand>,
-    ) -> std::result::Result<(), String> {
-        if !self.id_to_child_pid.contains_key(&terminal_id) {
-            return Err(format!("Terminal pane terminal_{} not found", terminal_id));
-        }
-        match resurrect {
-            Some(resurrect) => {
-                self.resurrect_commands.insert(terminal_id, resurrect);
-            },
-            None => {
-                self.resurrect_commands.remove(&terminal_id);
-            },
-        }
-        Ok(())
     }
     pub fn populate_session_layout_metadata(
         &mut self,
         session_layout_metadata: &mut SessionLayoutMetadata,
     ) {
         let terminal_ids = session_layout_metadata.all_terminal_ids();
-        let mut terminal_ids_to_commands: HashMap<u32, Vec<String>> = HashMap::new();
-        let mut terminal_ids_to_cwds: HashMap<u32, PathBuf> = HashMap::new();
-
         let pids: Vec<_> = terminal_ids
             .iter()
             .filter_map(|id| self.id_to_child_pid.get(&id))
             .copied()
             .collect();
-        let (pids_to_cwds, pids_to_cmds) = self
+        let (pids_to_cwds, _pids_to_cmds) = self
             .bus
             .os_input
             .as_ref()
             .map(|os_input| os_input.get_cwds(pids))
             .unwrap_or_default();
-        let panes: Vec<(u32, u32)> = terminal_ids
-            .iter()
-            .filter_map(|id| self.id_to_child_pid.get(id).map(|pid| (*id, *pid)))
+        let terminal_ids_to_cwds: HashMap<u32, PathBuf> = terminal_ids
+            .into_iter()
+            .filter_map(|terminal_id| {
+                let pid = self.id_to_child_pid.get(&terminal_id)?;
+                pids_to_cwds.get(pid).map(|cwd| (terminal_id, cwd.clone()))
+            })
             .collect();
-        let foreground_cmds = self
-            .bus
-            .os_input
-            .as_ref()
-            .map(|os_input| os_input.get_foreground_cmds(&panes, &self.post_command_discovery_hook))
-            .unwrap_or_default();
-
-        for terminal_id in terminal_ids {
-            let process_id = self.id_to_child_pid.get(&terminal_id);
-            let cwd = process_id.and_then(|pid| pids_to_cwds.get(pid));
-            let cmd_sysinfo = process_id.and_then(|pid| pids_to_cmds.get(pid));
-            let cmd_foreground = foreground_cmds.get(&terminal_id);
-            if let Some(cmd) = cmd_foreground {
-                terminal_ids_to_commands.insert(terminal_id, cmd.clone());
-            } else if let Some(cmd) = cmd_sysinfo {
-                terminal_ids_to_commands.insert(terminal_id, cmd.clone());
-            }
-            if let Some(cwd) = cwd {
-                terminal_ids_to_cwds.insert(terminal_id, cwd.clone());
-            }
-            if let Some(resurrect) = self.resurrect_commands.get(&terminal_id) {
-                let mut command_line = vec![resurrect.command.to_string_lossy().into_owned()];
-                command_line.extend(resurrect.args.iter().cloned());
-                terminal_ids_to_commands.insert(terminal_id, command_line);
-                if let Some(cwd) = &resurrect.cwd {
-                    terminal_ids_to_cwds.insert(terminal_id, cwd.clone());
-                }
-            }
-        }
         session_layout_metadata.update_default_shell(default_shell_from(&self.pane_env));
-        session_layout_metadata.update_terminal_commands(terminal_ids_to_commands);
+        session_layout_metadata.clear_terminal_commands();
         session_layout_metadata.update_terminal_cwds(terminal_ids_to_cwds);
-        session_layout_metadata.update_default_editor(&self.default_editor);
-        session_layout_metadata.detect_editor_panes();
-    }
-    pub fn fill_plugin_cwd(
-        &self,
-        should_float: Option<bool>,
-        should_open_in_place: bool, // should be opened in place
-        close_replaced_pane: bool,  // close_replaced_pane
-        pane_title: Option<String>, // pane title
-        mut run: RunPluginOrAlias,
-        tab_index: usize,                   // tab index
-        pane_id_to_replace: Option<PaneId>, // pane id to replace if this is to be opened "in-place"
-        client_id: ClientId,
-        size: Size,
-        skip_cache: bool,
-        cwd: Option<PathBuf>,
-        should_focus_plugin: Option<bool>,
-        floating_pane_coordinates: Option<FloatingPaneCoordinates>,
-        completion_tx: Option<NotificationEnd>,
-    ) -> Result<()> {
-        let get_focused_cwd = || {
-            self.active_panes
-                .get(&client_id)
-                .and_then(|pane| match pane {
-                    PaneId::Plugin(plugin_id) => self.plugin_cwds.get(plugin_id).cloned(),
-                    PaneId::Terminal(id) => {
-                        // Try to get CWD from OS, fall back to cached value
-                        self.id_to_child_pid
-                            .get(id)
-                            .and_then(|&pid| {
-                                self.bus
-                                    .os_input
-                                    .as_ref()
-                                    .and_then(|input| input.get_cwd(pid))
-                            })
-                            .or_else(|| self.terminal_cwds.get(id).cloned())
-                    },
-                })
-        };
-
-        let cwd = cwd.or_else(get_focused_cwd);
-        let focused_plugin_id = self
-            .active_panes
-            .get(&client_id)
-            .and_then(|pane| match pane {
-                PaneId::Plugin(plugin_id) => Some(*plugin_id),
-                _ => None,
-            });
-
-        if let RunPluginOrAlias::Alias(alias) = &mut run {
-            let cwd = get_focused_cwd();
-            alias.set_caller_cwd_if_not_set(cwd);
-        }
-        self.bus.senders.send_to_plugin(PluginInstruction::Load(
-            should_float,
-            should_open_in_place,
-            close_replaced_pane,
-            pane_title,
-            run,
-            Some(tab_index),
-            pane_id_to_replace,
-            client_id,
-            size,
-            cwd,
-            focused_plugin_id,
-            skip_cache,
-            should_focus_plugin,
-            floating_pane_coordinates,
-            completion_tx,
-        ))?;
-        Ok(())
     }
     fn capture_initial_cwd(&mut self, terminal_id: u32, child_pid: u32) {
         if let Some(os_input) = self.bus.os_input.as_ref() {
@@ -2368,7 +1693,7 @@ impl Pty {
             .copied()
             .collect();
 
-        let (pids_to_cwds, pids_to_cmds) = self
+        let (pids_to_cwds, _pids_to_cmds) = self
             .bus
             .os_input
             .as_ref()
@@ -2381,127 +1706,13 @@ impl Pty {
 
             let cwd = cwd.filter(|_| !self.terminals_with_shell_cwd.contains(terminal_id));
             if let Some(cwd) = cwd {
-                if self.terminal_cwds.get(terminal_id) != Some(cwd) {
-                    let pane_id = PaneId::Terminal(*terminal_id);
-                    let focused_client_ids: Vec<ClientId> = self
-                        .active_panes
-                        .iter()
-                        .filter(|(_, active_pane)| *active_pane == &pane_id)
-                        .map(|(client_id, _)| *client_id)
-                        .collect();
-                    let _ = self
-                        .bus
-                        .senders
-                        .send_to_plugin(PluginInstruction::Update(vec![(
-                            None,
-                            None,
-                            Event::CwdChanged(pane_id.into(), cwd.clone(), focused_client_ids),
-                        )]));
-                    self.notify_event_subscribers_of_cwd(pane_id, cwd);
-                    self.terminal_cwds.insert(*terminal_id, cwd.clone());
-                    if self.session_context_pane == Some(pane_id) {
-                        self.report_session_context(ContextTrigger::FolderChanged);
-                    }
-                }
                 self.terminal_cwds.insert(*terminal_id, cwd.clone());
-            }
-
-            let cmd = process_id.and_then(|pid| pids_to_cmds.get(pid));
-            if let Some(cmd) = cmd {
-                self.terminal_cmds.insert(*terminal_id, cmd.clone());
-            }
-        }
-
-        let panes: Vec<(u32, u32)> = active_terminal_ids
-            .iter()
-            .filter_map(|id| self.id_to_child_pid.get(id).map(|pid| (*id, *pid)))
-            .collect();
-        let foreground_cmds = self
-            .bus
-            .os_input
-            .as_ref()
-            .map(|os_input| os_input.get_foreground_cmds(&panes, &self.post_command_discovery_hook))
-            .unwrap_or_default();
-
-        for terminal_id in &active_terminal_ids {
-            let foreground_cmd: Vec<String> = foreground_cmds
-                .get(terminal_id)
-                .cloned()
-                .unwrap_or_default();
-
-            if self.terminal_foreground_cmds.get(terminal_id) != Some(&foreground_cmd) {
-                let pane_id = PaneId::Terminal(*terminal_id);
-                let focused_client_ids: Vec<ClientId> = self
-                    .active_panes
-                    .iter()
-                    .filter(|(_, active_pane)| *active_pane == &pane_id)
-                    .map(|(client_id, _)| *client_id)
-                    .collect();
-                if foreground_cmd.is_empty()
-                    && self.session_context_pane == Some(pane_id)
-                    && !self.terminals_with_prompt_markers.contains(terminal_id)
-                {
-                    self.report_session_context(ContextTrigger::PromptReturned);
-                }
-                let (command, is_foreground) = if foreground_cmd.is_empty() {
-                    let shell_cmd = self
-                        .terminal_cmds
-                        .get(terminal_id)
-                        .cloned()
-                        .unwrap_or_default();
-                    (shell_cmd, false)
-                } else {
-                    (foreground_cmd.clone(), true)
-                };
-                let _ =
-                    self.bus
-                        .senders
-                        .send_to_screen(ScreenInstruction::AttentionForegroundChanged(
-                            pane_id,
-                            if foreground_cmd.is_empty() {
-                                None
-                            } else {
-                                Some(foreground_cmd.join(" "))
-                            },
-                        ));
-                let _ = self
-                    .bus
-                    .senders
-                    .send_to_screen(ScreenInstruction::NotifyEventSubscribers(
-                        CliEvent::PaneCommandChanged {
-                            pane_id: pane_id.into(),
-                            tab_id: None,
-                            command: command.clone(),
-                            is_foreground,
-                        },
-                    ));
-                let _ = self
-                    .bus
-                    .senders
-                    .send_to_plugin(PluginInstruction::Update(vec![(
-                        None,
-                        None,
-                        Event::CommandChanged(
-                            pane_id.into(),
-                            command,
-                            is_foreground,
-                            focused_client_ids,
-                        ),
-                    )]));
-                self.terminal_foreground_cmds
-                    .insert(*terminal_id, foreground_cmd);
             }
         }
     }
 
-    pub fn reconfigure(
-        &mut self,
-        default_editor: Option<PathBuf>,
-        post_command_discovery_hook: Option<String>,
-        pane_env: PaneEnv,
-    ) {
+    pub fn reconfigure(&mut self, default_editor: Option<PathBuf>, pane_env: PaneEnv) {
         self.default_editor = default_editor;
-        self.post_command_discovery_hook = post_command_discovery_hook;
         self.pane_env = pane_env;
         self.add_session_id_to_pane_env();
     }
@@ -2520,114 +1731,17 @@ impl Pty {
         }
     }
 
-    fn notify_event_subscribers_of_cwd(&self, pane_id: PaneId, cwd: &Path) {
-        let _ = self
-            .bus
-            .senders
-            .send_to_screen(ScreenInstruction::NotifyEventSubscribers(
-                CliEvent::PaneCwdChanged {
-                    pane_id: pane_id.into(),
-                    tab_id: None,
-                    cwd: cwd.display().to_string(),
-                },
-            ));
-    }
-
     pub fn notify_cwd_from_osc7(&mut self, terminal_id: u32, path: PathBuf) {
         use std::sync::atomic::Ordering;
 
         self.terminals_with_shell_cwd.insert(terminal_id);
 
-        if self.terminal_cwds.get(&terminal_id) != Some(&path) {
-            let pane_id = PaneId::Terminal(terminal_id);
-            let focused_client_ids: Vec<ClientId> = self
-                .active_panes
-                .iter()
-                .filter(|(_, active_pane)| *active_pane == &pane_id)
-                .map(|(client_id, _)| *client_id)
-                .collect();
-            let _ = self
-                .bus
-                .senders
-                .send_to_plugin(PluginInstruction::Update(vec![(
-                    None,
-                    None,
-                    Event::CwdChanged(pane_id.into(), path.clone(), focused_client_ids),
-                )]));
-            self.notify_event_subscribers_of_cwd(pane_id, &path);
-            self.terminal_cwds.insert(terminal_id, path);
-            if self.session_context_pane == Some(pane_id) {
-                self.report_session_context(ContextTrigger::FolderChanged);
-            }
-        }
+        self.terminal_cwds.insert(terminal_id, path);
         if let Some(flag) = self.pane_activity_flags.get(&terminal_id) {
             flag.store(false, Ordering::Relaxed);
         }
     }
 
-    pub fn send_sigint_to_pane(&self, pane_id: PaneId) {
-        let err_context = || format!("failed to send SIGINT to pane {:?}", pane_id);
-
-        match pane_id {
-            PaneId::Terminal(terminal_id) => {
-                if let Some(&child_pid) = self.id_to_child_pid.get(&terminal_id) {
-                    self.bus
-                        .os_input
-                        .as_ref()
-                        .context("no OS I/O interface found")
-                        .and_then(|os_input| os_input.send_sigint(child_pid))
-                        .with_context(err_context)
-                        .non_fatal();
-                } else {
-                    log::warn!("Terminal pane {} not found or not running", terminal_id);
-                }
-            },
-            PaneId::Plugin(plugin_id) => {
-                log::warn!("Cannot send SIGINT to plugin pane {}", plugin_id);
-            },
-        }
-    }
-
-    pub fn send_sigkill_to_pane(&self, pane_id: PaneId) {
-        let err_context = || format!("failed to send SIGKILL to pane {:?}", pane_id);
-
-        match pane_id {
-            PaneId::Terminal(terminal_id) => {
-                if let Some(&child_pid) = self.id_to_child_pid.get(&terminal_id) {
-                    self.bus
-                        .os_input
-                        .as_ref()
-                        .context("no OS I/O interface found")
-                        .and_then(|os_input| os_input.force_kill(child_pid))
-                        .with_context(err_context)
-                        .non_fatal();
-                } else {
-                    log::warn!("Terminal pane {} not found or not running", terminal_id);
-                }
-            },
-            PaneId::Plugin(plugin_id) => {
-                log::warn!("Cannot send SIGKILL to plugin pane {}", plugin_id);
-            },
-        }
-    }
-
-    pub fn get_pane_pid(&self, pane_id: PaneId) -> GetPanePidResponse {
-        match pane_id {
-            PaneId::Terminal(terminal_id) => {
-                if let Some(&child_pid) = self.id_to_child_pid.get(&terminal_id) {
-                    GetPanePidResponse::Ok(child_pid as i32)
-                } else {
-                    GetPanePidResponse::Err(format!(
-                        "Terminal pane {} not found or not running",
-                        terminal_id
-                    ))
-                }
-            },
-            PaneId::Plugin(plugin_id) => {
-                GetPanePidResponse::Err(format!("Cannot get PID for plugin pane {}", plugin_id))
-            },
-        }
-    }
     pub fn get_pane_running_command(&self, pane_id: PaneId) -> GetPaneRunningCommandResponse {
         match pane_id {
             PaneId::Terminal(terminal_id) => {
@@ -2635,10 +1749,8 @@ impl Pty {
                     // Query OS for current running command
                     if let Some(os_input) = self.bus.os_input.as_ref() {
                         // First, try to get the foreground command (e.g., nvim running in bash)
-                        let foreground_cmds = os_input.get_foreground_cmds(
-                            &[(terminal_id, child_pid)],
-                            &self.post_command_discovery_hook,
-                        );
+                        let foreground_cmds =
+                            os_input.get_foreground_cmds(&[(terminal_id, child_pid)], &None);
                         let cmd_foreground = foreground_cmds.get(&terminal_id);
 
                         // If no foreground command, fall back to the shell itself
@@ -2665,10 +1777,6 @@ impl Pty {
                     ))
                 }
             },
-            PaneId::Plugin(plugin_id) => GetPaneRunningCommandResponse::Err(format!(
-                "Cannot get running command for plugin pane {}",
-                plugin_id
-            )),
         }
     }
     pub fn get_pane_cwd(&self, pane_id: PaneId) -> GetPaneCwdResponse {
@@ -2695,9 +1803,6 @@ impl Pty {
                         terminal_id
                     ))
                 }
-            },
-            PaneId::Plugin(plugin_id) => {
-                GetPaneCwdResponse::Err(format!("Cannot get CWD for plugin pane {}", plugin_id))
             },
         }
     }

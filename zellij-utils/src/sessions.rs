@@ -598,7 +598,6 @@ pub fn resurrection_layout(session_name_to_resurrect: &str) -> Result<Option<Lay
         &raw_layout,
         Some(layout_file_name.display().to_string()),
         None,
-        None,
     ) {
         Ok(layout) => Ok(Some(layout)),
         Err(e) => {
@@ -814,16 +813,6 @@ pub fn read_live_session_states(
     session_infos_on_machine
 }
 
-pub fn read_live_session_states_default_dirs(
-    current_session_name: &str,
-) -> BTreeMap<String, SessionInfo> {
-    read_live_session_states(
-        current_session_name,
-        &*ZELLIJ_SOCK_DIR,
-        &*ZELLIJ_SESSION_INFO_CACHE_DIR,
-    )
-}
-
 pub fn generate_unique_session_name() -> Option<String> {
     let sessions = get_sessions().map(|sessions| {
         sessions
@@ -861,12 +850,6 @@ pub fn generate_unique_session_name() -> Option<String> {
 /// hash collisions, e.g. with 4096 unique names, the likelihood of a collision in 10 session names is 1%.
 pub fn get_name_generator() -> impl Iterator<Item = String> {
     names::Generator::new(&ADJECTIVES, &NOUNS, names::Name::Plain)
-}
-
-/// Generates a random human-readable name using curated adjectives and nouns.
-/// Returns a single name in the format: AdjectiveNoun (e.g., "BraveRustacean")
-pub fn generate_random_name() -> String {
-    get_name_generator().next().unwrap()
 }
 
 const ADJECTIVES: &[&'static str] = &[

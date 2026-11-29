@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
 
 ## [Unreleased]
 
+### uzellij
+* Forked from Zellij 0.47.0-dev (commit d73e7d5b) and renamed to `uzellij`, with its own
+  folders and `UZELLIJ_*` environment variables.
+* Removed: the plugin system and all plugins, floating and stacked panes, swap layouts, the web
+  server and client, remote attach, the `zellij terminal` GUI and desktop integration, nested
+  sessions, attention tracking and desktop notifications, pane mirrors, popups, the context
+  menu, pane groups, mouse hover effects, session suggestions and loading layouts from URLs.
+* Session resurrection restores each pane's working directory with a plain shell and never
+  re-runs commands.
+
+The entries below are from upstream Zellij.
+
 ## [0.46.1] - 2026-11-24
 * fix: "Show inbox" opens the inbox even when it's empty (https://github.com/zellij-org/zellij/pull/5869)
 * fix: broken links to the inbox integrations and plugin workers docs (https://github.com/zellij-org/zellij/pull/5877)

@@ -1,7 +1,7 @@
 use super::kitty_graphics::{
     format_kitty_error, format_kitty_reply, KittyAction, KittyCommand, KittyCommandParser,
     KittyError, KittyErrorCode, KittyGrid, KittyHostSupport, KittyImageChunk, KittyImageStore,
-    KittyPlacement, KittyReplyData, KittyRowsBelowTheViewport, KittyVerticalAnchor,
+    KittyReplyData, KittyRowsBelowTheViewport, KittyVerticalAnchor,
 };
 use super::sixel::{PixelRect, SixelGrid, SixelImageStore};
 use base64::alphabet::STANDARD as BASE64_STANDARD_ALPHABET;
@@ -9,12 +9,9 @@ use base64::engine::general_purpose::{GeneralPurpose, GeneralPurposeConfig};
 use base64::engine::{DecodePaddingMode, Engine as _};
 use std::borrow::Cow;
 use std::cell::RefCell;
-use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::rc::Rc;
-use zellij_utils::data::{
-    HighlightLayer, HighlightStyle, HostTerminalThemeMode, RegexHighlight, Style,
-};
+use zellij_utils::data::{HighlightLayer, HostTerminalThemeMode, Style};
 use zellij_utils::errors::prelude::*;
 
 use std::{
@@ -30,7 +27,6 @@ use zellij_utils::{
     data::{Palette, PaletteColor, Styling},
     input::mouse::{MouseEvent, MouseEventType},
     input::options::DEFAULT_WORD_SEPARATORS,
-    nested_session::{self, NestedSessionMessage},
     pane_size::SizeInPixels,
     position::Position,
 };
@@ -39,222 +35,11 @@ const TABSTOP_WIDTH: usize = 8; // TODO: is this always right?
 pub const MAX_TITLE_STACK_SIZE: usize = 1000;
 pub const MAX_TITLE_BYTES: usize = 4096;
 const MAX_XTGETTCAP_BYTES: usize = 4096;
-const MAX_NESTED_FRAME_BYTES: usize = 1_048_576;
 
 const BASE64_DECODER: GeneralPurpose = GeneralPurpose::new(
     &BASE64_STANDARD_ALPHABET,
     GeneralPurposeConfig::new().with_decode_padding_mode(DecodePaddingMode::Indifferent),
 );
-
-const MAX_TRACKED_NOTIFICATION_IDS: usize = 256;
-const MAX_NOTIFICATION_ASSEMBLY_BYTES: usize = 4096;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum PendingNotification {
-    Osc99 {
-        payload: String,
-        terminator: String,
-        wants_report: bool,
-        display: Option<(String, String)>,
-    },
-    Osc9 {
-        body: String,
-    },
-    Osc777 {
-        title: String,
-        body: String,
-    },
-}
-
-impl PendingNotification {
-    pub fn title_and_body(&self) -> (String, String) {
-        match self {
-            PendingNotification::Osc99 { display, .. } => display.clone().unwrap_or_default(),
-            PendingNotification::Osc9 { body } => (String::new(), body.clone()),
-            PendingNotification::Osc777 { title, body } => (title.clone(), body.clone()),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Osc99PayloadType {
-    Title,
-    Body,
-    Close,
-    Query,
-    Alive,
-    Other,
-}
-
-impl Osc99PayloadType {
-    pub(crate) fn from_metadata_value(value: &str) -> Self {
-        match value {
-            "title" => Osc99PayloadType::Title,
-            "body" => Osc99PayloadType::Body,
-            "close" => Osc99PayloadType::Close,
-            "?" => Osc99PayloadType::Query,
-            "alive" => Osc99PayloadType::Alive,
-            _ => Osc99PayloadType::Other,
-        }
-    }
-    pub(crate) fn is_control_request(&self) -> bool {
-        matches!(
-            self,
-            Osc99PayloadType::Close | Osc99PayloadType::Query | Osc99PayloadType::Alive
-        )
-    }
-}
-
-pub(crate) fn split_osc99_payload(payload: &str) -> (&str, &str) {
-    match payload.find(';') {
-        Some(idx) => (
-            payload.get(..idx).unwrap_or_default(),
-            payload.get(idx + 1..).unwrap_or_default(),
-        ),
-        None => (payload, ""),
-    }
-}
-
-pub(crate) fn parse_osc99_metadata(metadata: &str) -> BTreeMap<&str, &str> {
-    metadata
-        .split(':')
-        .filter_map(|kv| kv.split_once('='))
-        .collect()
-}
-
-fn action_wants_report(action_value: &str) -> bool {
-    action_value.split(',').any(|value| value == "report")
-}
-
-#[derive(Debug, Clone, Default)]
-struct NotificationAssembly {
-    title: String,
-    body: String,
-}
-
-fn append_bounded(destination: &mut String, payload: &str) {
-    let remaining = MAX_NOTIFICATION_ASSEMBLY_BYTES.saturating_sub(destination.len());
-    if remaining == 0 {
-        return;
-    }
-    if payload.len() <= remaining {
-        destination.push_str(payload);
-        return;
-    }
-    let mut truncate_at = remaining;
-    while truncate_at > 0 && !payload.is_char_boundary(truncate_at) {
-        truncate_at -= 1;
-    }
-    destination.push_str(&payload[..truncate_at]);
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct NotificationTracker {
-    wants_report: HashMap<String, bool>,
-    assemblies: HashMap<String, NotificationAssembly>,
-    known_ids: VecDeque<String>,
-}
-
-impl NotificationTracker {
-    fn remember(&mut self, id: &str) {
-        if self.known_ids.iter().any(|known| known == id) {
-            return;
-        }
-        self.known_ids.push_back(id.to_owned());
-        while self.known_ids.len() > MAX_TRACKED_NOTIFICATION_IDS {
-            if let Some(evicted) = self.known_ids.pop_front() {
-                self.wants_report.remove(&evicted);
-                self.assemblies.remove(&evicted);
-            }
-        }
-    }
-    fn wants_report(&mut self, id: &str, action: Option<&str>) -> bool {
-        match action {
-            Some(action_value) => {
-                let wants_report = action_wants_report(action_value);
-                if !id.is_empty() {
-                    self.remember(id);
-                    self.wants_report.insert(id.to_owned(), wants_report);
-                }
-                wants_report
-            },
-            None => self.wants_report.get(id).copied().unwrap_or(false),
-        }
-    }
-    fn assemble(
-        &mut self,
-        id: &str,
-        payload_type: Osc99PayloadType,
-        is_done: bool,
-        payload: String,
-    ) -> Option<(String, String)> {
-        if payload_type == Osc99PayloadType::Close {
-            self.assemblies.remove(id);
-            return None;
-        }
-        if payload_type.is_control_request() {
-            return None;
-        }
-        if !payload.is_empty() {
-            self.remember(id);
-            let assembly = self.assemblies.entry(id.to_owned()).or_default();
-            match payload_type {
-                Osc99PayloadType::Title => append_bounded(&mut assembly.title, &payload),
-                Osc99PayloadType::Body => append_bounded(&mut assembly.body, &payload),
-                _ => {},
-            }
-        }
-        if !is_done {
-            return None;
-        }
-        let assembly = self.assemblies.remove(id)?;
-        if assembly.title.is_empty() && assembly.body.is_empty() {
-            None
-        } else {
-            Some((assembly.title, assembly.body))
-        }
-    }
-}
-
-pub(crate) fn namespace_notification_id(
-    metadata: &str,
-    pane_id: u32,
-    wants_report: bool,
-) -> String {
-    let flags = if wants_report { "r" } else { "" };
-    let mut found_id = false;
-    let mut found_action = false;
-    let mut payload_type = Osc99PayloadType::Title;
-    let mut parts: Vec<String> = Vec::new();
-    for kv in metadata.split(':') {
-        if kv.is_empty() {
-            continue;
-        }
-        if let Some(id_value) = kv.strip_prefix("i=") {
-            found_id = true;
-            parts.push(format!("i=p{}{}.{}", pane_id, flags, id_value));
-        } else if let Some(action_value) = kv.strip_prefix("a=") {
-            found_action = true;
-            if action_wants_report(action_value) {
-                parts.push(kv.to_owned());
-            } else {
-                parts.push(format!("a={},report", action_value));
-            }
-        } else {
-            if let Some(payload_value) = kv.strip_prefix("p=") {
-                payload_type = Osc99PayloadType::from_metadata_value(payload_value);
-            }
-            parts.push(kv.to_owned());
-        }
-    }
-    if !found_id {
-        parts.insert(0, format!("i=p{}{}.", pane_id, flags));
-    }
-    if !found_action && !payload_type.is_control_request() {
-        parts.push("a=focus,report".to_owned());
-    }
-    parts.join(":")
-}
 
 use crate::vt_parser::{Handler, Sequence};
 use zellij_utils::{consts::VERSION, shared::version_number};
@@ -270,7 +55,6 @@ use crate::panes::terminal_character::{
     TerminalCharacter, EMPTY_TERMINAL_CHARACTER,
 };
 use crate::panes::Selection;
-use crate::ui::components::UiComponentParser;
 use zellij_utils::data::PaneContents;
 
 fn get_top_non_canonical_rows(rows: &mut VecDeque<Row>) -> Vec<Row> {
@@ -650,33 +434,6 @@ pub fn create_horizontal_tabstops(columns: usize) -> BTreeSet<usize> {
     horizontal_tabstops
 }
 
-pub fn parse_osc7_path(raw: &[u8]) -> Option<std::path::PathBuf> {
-    let s = std::str::from_utf8(raw).ok()?;
-    let rest = s.strip_prefix("file://")?;
-    let slash_idx = rest.find('/')?;
-    let encoded_path = &rest[slash_idx..];
-    let mut out = Vec::with_capacity(encoded_path.len());
-    let bytes = encoded_path.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' {
-            let end = i.checked_add(3)?;
-            if end > bytes.len() {
-                return None;
-            }
-            let hex = std::str::from_utf8(&bytes[i + 1..end]).ok()?;
-            let byte = u8::from_str_radix(hex, 16).ok()?;
-            out.push(byte);
-            i = end;
-        } else {
-            out.push(bytes[i]);
-            i += 1;
-        }
-    }
-    let decoded = String::from_utf8(out).ok()?;
-    Some(std::path::PathBuf::from(decoded))
-}
-
 macro_rules! dump_screen {
     ($lines:expr) => {{
         let mut is_first = true;
@@ -775,171 +532,6 @@ fn utf8_mouse_coordinates(column: usize, line: isize) -> Vec<u8> {
     coordinates
 }
 
-/// Find the canonical root row for a logical line group containing `row_idx`,
-/// collect the non-canonical tail rows, and build the concatenated text with
-/// a byte-offset boundary table.
-///
-/// Returns `(canonical_idx, group_len, text, boundaries)` where `group_len`
-/// is the total number of viewport rows in the group (1 + tail count).
-/// Returns `None` if `row_idx` is out of bounds.
-fn collect_and_build_logical_line(
-    viewport: &VecDeque<Row>,
-    row_idx: usize,
-) -> Option<(usize, usize, String, Vec<(usize, usize)>)> {
-    if row_idx >= viewport.len() {
-        return None;
-    }
-    // Walk backward to find the canonical root.
-    let mut canonical = row_idx;
-    while canonical > 0 {
-        match viewport.get(canonical) {
-            Some(r) if !r.is_canonical => canonical -= 1,
-            _ => break,
-        }
-    }
-    let canonical_row = viewport.get(canonical)?;
-    // Collect non-canonical tail rows.
-    let mut tail_count = 0;
-    loop {
-        let tail_idx = canonical + tail_count + 1;
-        match viewport.get(tail_idx) {
-            Some(r) if !r.is_canonical => tail_count += 1,
-            _ => break,
-        }
-    }
-    let group_len = 1 + tail_count;
-    // Build concatenated text and boundary table.
-    let mut text = String::new();
-    let mut boundaries: Vec<(usize, usize)> = Vec::with_capacity(group_len);
-    boundaries.push((canonical, 0));
-    for ch in &canonical_row.columns {
-        ch.push_text_to(&mut text);
-    }
-    for i in 0..tail_count {
-        let idx = canonical + 1 + i;
-        boundaries.push((idx, text.len()));
-        if let Some(row) = viewport.get(idx) {
-            for ch in &row.columns {
-                ch.push_text_to(&mut text);
-            }
-        }
-    }
-    Some((canonical, group_len, text, boundaries))
-}
-
-/// Map a byte offset in the concatenated logical-line string back to
-/// (viewport_row_idx, display_column).
-///
-/// display_column is the sum of character.width() for all characters
-/// before the target character in that row — NOT a char count or byte count.
-/// This correctly handles wide characters (CJK, emoji).
-///
-/// `boundaries` is the table produced by `collect_and_build_logical_line`.
-/// `viewport` is `&self.viewport`.
-fn byte_offset_to_display_col(
-    byte_offset: usize,
-    boundaries: &[(usize, usize)],
-    viewport: &VecDeque<Row>,
-) -> Option<(usize, usize)> {
-    if boundaries.is_empty() {
-        return None;
-    }
-    // Find which row the byte offset falls in (last boundary whose byte_start <= offset).
-    let boundary_idx = boundaries
-        .partition_point(|&(_, byte_start)| byte_start <= byte_offset)
-        .saturating_sub(1);
-    let &(row_idx, row_byte_start) = boundaries.get(boundary_idx)?;
-    let intra_byte_offset = byte_offset - row_byte_start;
-
-    // Count display columns up to (but not including) the character at intra_byte_offset.
-    let row = viewport.get(row_idx)?;
-    let mut display_col = 0usize;
-    let mut bytes_seen = 0usize;
-    for ch in &row.columns {
-        if bytes_seen >= intra_byte_offset {
-            break;
-        }
-        bytes_seen += ch.utf8_len();
-        display_col += ch.width();
-    }
-    Some((row_idx, display_col))
-}
-
-/// Convert a regex match into a `Selection` spanning the matched display region.
-/// Returns `None` if the boundary table or viewport lookup fails.
-fn match_to_selection(
-    mat: &regex::Match,
-    boundaries: &[(usize, usize)],
-    viewport: &VecDeque<Row>,
-) -> Option<(Selection, usize, usize, usize, usize)> {
-    let (start_row, start_col) = byte_offset_to_display_col(mat.start(), boundaries, viewport)?;
-    let (end_row, end_col) = byte_offset_to_display_col(mat.end(), boundaries, viewport)?;
-    let mut sel = Selection::default();
-    sel.set_start_and_end_positions(
-        Position::new(start_row as i32, start_col as u16),
-        Position::new(end_row as i32, end_col as u16),
-    );
-    Some((sel, start_row, start_col, end_row, end_col))
-}
-
-/// Extract the effective match from a set of captures.
-/// If capture group 1 exists, it is used (allowing patterns to include
-/// context such as surrounding whitespace in the full match while
-/// highlighting only the content in group 1). Otherwise the full match
-/// (group 0) is returned.
-fn highlight_match<'t>(captures: &regex::Captures<'t>) -> Option<regex::Match<'t>> {
-    captures.get(1).or_else(|| captures.get(0))
-}
-
-fn highlight_matches<'r, 't>(
-    regex: &'r regex::Regex,
-    text: &'t str,
-) -> impl Iterator<Item = regex::Match<'t>> + 'r
-where
-    't: 'r,
-{
-    let mut pos = 0;
-    std::iter::from_fn(move || {
-        while pos <= text.len() {
-            let captures = regex.captures_at(text, pos)?;
-            let mat = highlight_match(&captures);
-            let end = match (mat, captures.get(0)) {
-                (Some(m), _) => m.end(),
-                (None, Some(whole)) => whole.end(),
-                (None, None) => return None,
-            };
-            pos = if end > pos {
-                end
-            } else {
-                text[pos..]
-                    .chars()
-                    .next()
-                    .map(|c| pos + c.len_utf8())
-                    .unwrap_or(text.len() + 1)
-            };
-            if mat.is_some() {
-                return mat;
-            }
-        }
-        None
-    })
-}
-
-/// Check whether a (row, col) position falls within a display span.
-/// The span is inclusive at start and exclusive at end.
-fn position_in_span(
-    row: usize,
-    col: usize,
-    start_row: usize,
-    start_col: usize,
-    end_row: usize,
-    end_col: usize,
-) -> bool {
-    let after_start = row > start_row || (row == start_row && col >= start_col);
-    let before_end = row < end_row || (row == end_row && col < end_col);
-    after_start && before_end
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum RegionRowsScrolled {
     IntoScrollback,
@@ -1017,19 +609,12 @@ pub struct Grid {
     pub search_results: SearchResult,
     pub pending_clipboard_update: Option<String>,
     pub pending_osc7_cwd: Option<std::path::PathBuf>,
-    pub pending_prompt_return: bool,
-    pub pending_desktop_notifications: Vec<PendingNotification>,
-    notification_tracker: NotificationTracker,
     /// Whitelisted host-terminal queries intercepted from the app running
     /// in this pane (CSI 14t / 16t pixel-dim queries, OSC 10;? / 11;? /
     /// 4;N;? color queries). Each entry is the raw byte sequence that
     /// Zellij should forward to the host terminal; the host's reply is
     /// later routed back to this pane's pty.
     pub pending_forwarded_queries: Vec<crate::host_query::HostQuery>,
-    pub pending_nested_session_messages: Vec<NestedSessionMessage>,
-    pub ui_components_enabled: bool,
-    ui_component_bytes: Option<Vec<u8>>,
-    nested_frame_bytes: Option<Vec<u8>>,
     xtgettcap_bytes: Option<Vec<u8>>,
     style: Style,
     debug: bool,
@@ -1049,17 +634,13 @@ pub struct Grid {
     /// Pane-scoped override for the default background colour. Same
     /// invariant as `pane_default_fg`.
     pub pane_default_bg: Option<(u8, u8, u8)>,
-    pub plugin_highlights: HashMap<u32, Vec<(String, CompiledHighlight)>>,
-    // key: plugin_id (u32), inner vec: (pattern, compiled) pairs
-    pub hover_position: Option<Position>, // pane-relative cursor cell; None when outside pane
-    pub cached_hover_tooltip: Option<String>,
     osc133_markers_seen: bool,
     style_cache: StyleCache,
     osc133_command_selection: bool,
     command_output_flash: Option<Selection>,
     word_separators: String,
     pub osc7_payload: Option<String>,
-    pub shell_reports: crate::attention::signals::ShellReportState,
+    pub shell_reports: crate::shell_integration::signals::ShellReportState,
     unseen_output_mark: Option<(usize, usize)>,
 }
 
@@ -1132,28 +713,6 @@ fn encode_hex_ascii(value: &str) -> String {
         .bytes()
         .map(|byte| format!("{:02X}", byte))
         .collect::<String>()
-}
-
-/// A compiled highlight entry for one plugin/pattern combination.
-#[derive(Clone)]
-pub struct CompiledHighlight {
-    pub regex: regex::Regex,
-    pub fg: Option<AnsiCode>,
-    pub bg: Option<AnsiCode>,
-    pub context: BTreeMap<String, String>,
-    pub on_hover: bool,
-    pub bold: bool,
-    pub italic: bool,
-    pub underline: bool,
-    pub tooltip_text: Option<String>,
-    pub layer: HighlightLayer,
-}
-
-impl CompiledHighlight {
-    /// Whether this highlight would produce any visible styling change.
-    pub fn has_visual_effect(&self) -> bool {
-        self.bg.is_some() || self.fg.is_some() || self.bold || self.italic || self.underline
-    }
 }
 
 const CLICK_TIME_THRESHOLD: u128 = 400; // Doherty Threshold
@@ -1295,49 +854,6 @@ impl Debug for Grid {
     }
 }
 
-fn resolve_highlight_colors(
-    style_decl: &HighlightStyle,
-    style: &Style,
-) -> (Option<AnsiCode>, Option<AnsiCode>) {
-    let palette_to_ansi = |c: PaletteColor| -> AnsiCode {
-        match c {
-            PaletteColor::Rgb(rgb) => AnsiCode::RgbCode(rgb),
-            PaletteColor::EightBit(i) => AnsiCode::ColorIndex(i),
-        }
-    };
-    let tu = &style.colors.text_unselected;
-    let emphasis = [tu.emphasis_0, tu.emphasis_1, tu.emphasis_2, tu.emphasis_3];
-    match style_decl {
-        HighlightStyle::None => (None, None),
-        HighlightStyle::Emphasis0 => (Some(palette_to_ansi(emphasis[0])), None),
-        HighlightStyle::Emphasis1 => (Some(palette_to_ansi(emphasis[1])), None),
-        HighlightStyle::Emphasis2 => (Some(palette_to_ansi(emphasis[2])), None),
-        HighlightStyle::Emphasis3 => (Some(palette_to_ansi(emphasis[3])), None),
-        HighlightStyle::BackgroundEmphasis0 => (
-            Some(palette_to_ansi(tu.background)),
-            Some(palette_to_ansi(emphasis[0])),
-        ),
-        HighlightStyle::BackgroundEmphasis1 => (
-            Some(palette_to_ansi(tu.background)),
-            Some(palette_to_ansi(emphasis[1])),
-        ),
-        HighlightStyle::BackgroundEmphasis2 => (
-            Some(palette_to_ansi(tu.background)),
-            Some(palette_to_ansi(emphasis[2])),
-        ),
-        HighlightStyle::BackgroundEmphasis3 => (
-            Some(palette_to_ansi(tu.background)),
-            Some(palette_to_ansi(emphasis[3])),
-        ),
-        HighlightStyle::CustomRgb { fg, bg } => {
-            (fg.map(AnsiCode::RgbCode), bg.map(AnsiCode::RgbCode))
-        },
-        HighlightStyle::CustomIndex { fg, bg } => {
-            (fg.map(AnsiCode::ColorIndex), bg.map(AnsiCode::ColorIndex))
-        },
-    }
-}
-
 impl Grid {
     pub fn new(
         rows: usize,
@@ -1414,14 +930,7 @@ impl Grid {
             sixel_host_support: true,
             pending_clipboard_update: None,
             pending_osc7_cwd: None,
-            pending_prompt_return: false,
-            pending_desktop_notifications: Vec::new(),
-            notification_tracker: NotificationTracker::default(),
             pending_forwarded_queries: Vec::new(),
-            pending_nested_session_messages: Vec::new(),
-            ui_components_enabled: false,
-            ui_component_bytes: None,
-            nested_frame_bytes: None,
             xtgettcap_bytes: None,
             style,
             debug,
@@ -1435,9 +944,6 @@ impl Grid {
             click: Click::default(),
             pane_default_fg: None,
             pane_default_bg: None,
-            plugin_highlights: HashMap::new(),
-            hover_position: None,
-            cached_hover_tooltip: None,
             osc133_markers_seen: false,
             style_cache: StyleCache::default(),
             osc133_command_selection: true,
@@ -1461,16 +967,6 @@ impl Grid {
     }
     pub fn render_full_viewport(&mut self) {
         self.output_buffer.update_all_lines();
-    }
-    pub fn reset_input_modes_left_by_lost_guest(&mut self) {
-        if self.alternate_screen_state.is_none() {
-            return;
-        }
-        self.mouse_mode = MouseMode::NoEncoding;
-        self.mouse_tracking = MouseTracking::Off;
-        self.focus_event_tracking = false;
-        self.supports_kitty_keyboard_protocol = false;
-        self.color_palette_notification_enabled = false;
     }
     pub fn update_line_for_rendering(&mut self, line_index: usize) {
         self.output_buffer.update_line(line_index);
@@ -1512,48 +1008,6 @@ impl Grid {
     }
     pub fn cursor_shape(&self) -> CursorShape {
         self.cursor.get_shape()
-    }
-    pub fn mirror_screen(&mut self) -> zellij_utils::pane_mirror::MirrorScreen {
-        let mut chunks = OutputBuffer::default().changed_chunks_in_viewport(
-            self.viewport.make_contiguous(),
-            self.width,
-            self.height,
-            0,
-            0,
-            None,
-        );
-        for chunk in chunks.iter_mut() {
-            chunk.add_changed_colors(self.changed_colors);
-            chunk.add_pane_defaults(
-                self.pane_default_fg.map(AnsiCode::RgbCode),
-                self.pane_default_bg.map(AnsiCode::RgbCode),
-            );
-        }
-        let cursor = self
-            .cursor_coordinates()
-            .map(|(x, y, visible)| {
-                crate::output::mirror_cursor_state(x, y, visible, self.cursor_shape().get_csi_str())
-            })
-            .unwrap_or_default();
-        let wants_mouse = self.mouse_tracking != MouseTracking::Off;
-        let link_handler = self.link_handler.borrow();
-        let mut screen = crate::output::mirror_screen_from_chunks(
-            chunks,
-            self.width,
-            self.height,
-            self.styled_underlines,
-            &link_handler,
-            cursor,
-            wants_mouse,
-        );
-        screen.alternate_screen = self.alternate_screen_state.is_some();
-        screen
-    }
-    pub fn viewport_scroll_state(&self) -> Option<(usize, u64)> {
-        if self.alternate_screen_state.is_some() {
-            return None;
-        }
-        Some((self.lines_below.len(), self.scrollback_epoch))
     }
     fn invalidate_scroll_offset(&mut self) {
         self.scrollback_epoch = self.scrollback_epoch.wrapping_add(1);
@@ -1869,9 +1323,6 @@ impl Grid {
     pub fn note_change(&mut self) {
         self.change_counter = self.change_counter.wrapping_add(1);
     }
-    pub fn will_render_all_lines(&self) -> bool {
-        self.output_buffer.renders_all_lines()
-    }
     fn resize_and_reflow(&mut self, new_rows: usize, new_columns: usize, force_rewrap: bool) {
         // Do nothing if this pane hasn't been given a proper size yet
         if new_columns == 0 || new_rows == 0 {
@@ -2126,48 +1577,6 @@ impl Grid {
         self.search_results.unset_active_selection_if_nonexistent();
         self.output_buffer.update_all_lines();
     }
-    pub fn as_character_lines(&self) -> Vec<Vec<TerminalCharacter>> {
-        // this is only used in the tests
-        // it's not part of testing the app, but rather is used to interpret the snapshots created
-        // by it
-        let mut lines: Vec<Vec<TerminalCharacter>> = self
-            .viewport
-            .iter()
-            .map(|r| {
-                let excess_width = r.excess_width();
-                let mut line: Vec<TerminalCharacter> = r.columns.iter().cloned().collect();
-                // pad line
-                line.resize(
-                    self.width.saturating_sub(excess_width),
-                    EMPTY_TERMINAL_CHARACTER,
-                );
-                line
-            })
-            .collect();
-        let empty_row = vec![EMPTY_TERMINAL_CHARACTER; self.width];
-        for _ in lines.len()..self.height {
-            lines.push(empty_row.clone());
-        }
-        lines
-    }
-    fn rows_that_must_be_resent(&self) -> Option<Vec<usize>> {
-        let shiftable = crate::output::row_shifts_enabled()
-            && !self.sixel_grid.has_images()
-            && self.kitty_grid.placement_count() == 0
-            && self.search_results.selections.is_empty()
-            && self.selection.is_empty()
-            && self.viewport.len() == self.height
-            && self.lines_below.is_empty();
-        if !shiftable {
-            return None;
-        }
-        Some(
-            self.hover_position
-                .map(|hover| hover.line.0.max(0) as usize)
-                .into_iter()
-                .collect(),
-        )
-    }
     pub fn link_urls_in_changed_lines(&mut self) {
         let mut changed: Vec<isize> = self
             .output_buffer
@@ -2217,14 +1626,12 @@ impl Grid {
         Vec<KittyImageChunk>,
     ) {
         self.link_urls_in_changed_lines();
-        let fresh_rows = self.rows_that_must_be_resent();
         let changed_character_chunks = self.output_buffer.changed_chunks_in_viewport(
             self.viewport.make_contiguous(),
             self.width,
             self.height,
             x_offset,
             y_offset,
-            fresh_rows.as_deref(),
         );
         let changed_rects = self
             .output_buffer
@@ -2317,8 +1724,6 @@ impl Grid {
 
         let (mut character_chunks, sixel_image_chunks, kitty_image_chunks) =
             self.read_changes(content_x, content_y);
-
-        let plugin_highlight_selections = self.compute_plugin_highlight_selections();
 
         for character_chunk in character_chunks.iter_mut() {
             character_chunk.add_changed_colors(self.changed_colors);
@@ -2415,15 +1820,6 @@ impl Grid {
                         content_x,
                         content_y,
                     );
-                }
-            }
-            // Apply pre-computed plugin highlight selections to this chunk.
-            for hs in &plugin_highlight_selections {
-                if hs
-                    .selection
-                    .contains_row(character_chunk.y.saturating_sub(content_y))
-                {
-                    character_chunk.add_selection_and_colors(*hs, content_x, content_y);
                 }
             }
         }
@@ -3300,315 +2696,6 @@ impl Grid {
     fn set_preceding_character(&mut self, terminal_character: TerminalCharacter) {
         self.preceding_char = Some(terminal_character);
     }
-    /// Called by the server-side handler for SetPaneRegexHighlights.
-    /// Upserts highlights keyed by pattern string for the given plugin.
-    pub fn set_plugin_regex_highlights(
-        &mut self,
-        plugin_id: u32,
-        highlights: Vec<RegexHighlight>,
-        style: &Style,
-    ) {
-        let slot = self
-            .plugin_highlights
-            .entry(plugin_id)
-            .or_insert_with(Vec::new);
-        for h in highlights {
-            let (fg, bg) = resolve_highlight_colors(&h.style, style);
-            if let Ok(regex) = regex::Regex::new(&h.pattern) {
-                // Upsert: replace existing entry with same pattern and on_hover flag, or push new
-                let on_hover = h.on_hover;
-                if let Some(existing) = slot
-                    .iter_mut()
-                    .find(|(p, c)| p == &h.pattern && c.on_hover == on_hover)
-                {
-                    existing.1 = CompiledHighlight {
-                        regex,
-                        fg,
-                        bg,
-                        context: h.context,
-                        on_hover: h.on_hover,
-                        bold: h.bold,
-                        italic: h.italic,
-                        underline: h.underline,
-                        tooltip_text: h.tooltip_text.clone(),
-                        layer: h.layer,
-                    };
-                } else {
-                    slot.push((
-                        h.pattern,
-                        CompiledHighlight {
-                            regex,
-                            fg,
-                            bg,
-                            context: h.context,
-                            on_hover: h.on_hover,
-                            bold: h.bold,
-                            italic: h.italic,
-                            underline: h.underline,
-                            tooltip_text: h.tooltip_text,
-                            layer: h.layer,
-                        },
-                    ));
-                }
-            } else {
-                log::warn!(
-                    "Plugin {} supplied invalid regex: {:?}",
-                    plugin_id,
-                    h.pattern
-                );
-            }
-        }
-        self.output_buffer.update_all_lines();
-        self.recompute_hover_tooltip();
-    }
-
-    /// Called by the server-side handler for ClearPaneHighlights.
-    pub fn clear_plugin_highlights(&mut self, plugin_id: u32) {
-        if self.plugin_highlights.remove(&plugin_id).is_some() {
-            self.output_buffer.update_all_lines();
-            self.recompute_hover_tooltip();
-        }
-    }
-
-    /// Returns (plugin_id, pattern, matched_string, context) if the given
-    /// pane-relative position falls inside any plugin highlight match, or None.
-    /// Uses logical-line grouping so multi-line (wrapped) matches are detected.
-    pub fn plugin_highlight_at(
-        &self,
-        position: &Position,
-    ) -> Option<(u32, String, String, BTreeMap<String, String>)> {
-        let click_row = position.line.0 as usize;
-        let click_col = position.column.0 as usize;
-
-        let (_canonical, _group_len, logical_text, boundaries) =
-            collect_and_build_logical_line(&self.viewport, click_row)?;
-
-        let mut best: Option<(
-            HighlightLayer,
-            u32,
-            String,
-            String,
-            BTreeMap<String, String>,
-        )> = None;
-        for (plugin_id, pattern_map) in &self.plugin_highlights {
-            for (pattern, compiled) in pattern_map {
-                for mat in highlight_matches(&compiled.regex, &logical_text) {
-                    if let Some((_sel, start_row, start_col, end_row, end_col)) =
-                        match_to_selection(&mat, &boundaries, &self.viewport)
-                    {
-                        if position_in_span(
-                            click_row, click_col, start_row, start_col, end_row, end_col,
-                        ) {
-                            let dominated = match &best {
-                                Some((best_layer, ..)) => compiled.layer > *best_layer,
-                                None => true,
-                            };
-                            if dominated {
-                                best = Some((
-                                    compiled.layer,
-                                    *plugin_id,
-                                    pattern.clone(),
-                                    mat.as_str().to_string(),
-                                    compiled.context.clone(),
-                                ));
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        best.map(|(_layer, plugin_id, pattern, matched, ctx)| (plugin_id, pattern, matched, ctx))
-    }
-
-    pub fn set_hover_position(&mut self, new_pos: Option<Position>) -> bool {
-        if self.hover_position == new_pos {
-            return false;
-        }
-
-        let has_hover_consumer = self
-            .plugin_highlights
-            .values()
-            .any(|highlights| highlights.iter().any(|(_, c)| c.on_hover));
-
-        if !has_hover_consumer {
-            self.hover_position = new_pos;
-            return false;
-        }
-
-        // Mark the canonical group containing the old hover row dirty.
-        if let Some(old_pos) = self.hover_position {
-            self.mark_logical_line_dirty(old_pos.line.0 as usize);
-        }
-        // Mark the canonical group containing the new hover row dirty.
-        if let Some(new_pos_inner) = new_pos {
-            self.mark_logical_line_dirty(new_pos_inner.line.0 as usize);
-        }
-
-        self.hover_position = new_pos;
-        self.recompute_hover_tooltip();
-        true
-    }
-
-    /// Mark all physical rows belonging to the logical line group that contains
-    /// `row_idx` as dirty in the output buffer.
-    fn mark_logical_line_dirty(&mut self, row_idx: usize) {
-        if let Some((canonical, group_len, _, _)) =
-            collect_and_build_logical_line(&self.viewport, row_idx)
-        {
-            for r in canonical..canonical + group_len {
-                self.output_buffer.update_line(r);
-            }
-        }
-    }
-
-    /// Recompute the cached hover tooltip from the current hover position and
-    /// plugin highlights.  Called whenever the hover position, highlight set, or
-    /// highlight clearing changes.
-    fn recompute_hover_tooltip(&mut self) {
-        self.cached_hover_tooltip = None;
-        let hover_pos = match self.hover_position {
-            Some(p) => p,
-            None => return,
-        };
-        if self.mouse_tracking != MouseTracking::Off {
-            return;
-        }
-        if self.plugin_highlights.is_empty() {
-            return;
-        }
-        let hover_row = hover_pos.line.0 as usize;
-        let hover_col = hover_pos.column.0 as usize;
-        let (_canonical, _group_len, logical_text, boundaries) =
-            match collect_and_build_logical_line(&self.viewport, hover_row) {
-                Some(v) => v,
-                None => return,
-            };
-        let mut best_layer: Option<HighlightLayer> = None;
-        let mut best_tooltip: Option<String> = None;
-        for (_plugin_id, pattern_map) in &self.plugin_highlights {
-            for (_pattern, compiled) in pattern_map {
-                if !compiled.on_hover || compiled.tooltip_text.is_none() {
-                    continue;
-                }
-                for mat in highlight_matches(&compiled.regex, &logical_text) {
-                    if let Some((_sel, start_row, start_col, end_row, end_col)) =
-                        match_to_selection(&mat, &boundaries, &self.viewport)
-                    {
-                        if position_in_span(
-                            hover_row, hover_col, start_row, start_col, end_row, end_col,
-                        ) {
-                            let dominated = match best_layer {
-                                Some(bl) => compiled.layer > bl,
-                                None => true,
-                            };
-                            if dominated {
-                                best_layer = Some(compiled.layer);
-                                best_tooltip = compiled.tooltip_text.clone();
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        self.cached_hover_tooltip = best_tooltip;
-    }
-
-    /// Pre-compute plugin highlight selections across all logical line groups in
-    /// the viewport.  Hover highlights are emitted first so they take priority
-    /// when the cursor overlaps a match; non-hover highlights follow.
-    fn compute_plugin_highlight_selections(&self) -> Vec<HighlightSelection> {
-        if self.plugin_highlights.is_empty() {
-            return vec![];
-        }
-        let mut selections = Vec::new();
-        let viewport_len = self.viewport.len();
-        let mut ridx = 0;
-        while ridx < viewport_len {
-            let (_canonical, group_len, logical_text, boundaries) =
-                match collect_and_build_logical_line(&self.viewport, ridx) {
-                    Some(v) => v,
-                    None => break,
-                };
-
-            // Hover highlights are pushed first so that `.find()` in
-            // `adjust_styles_for_possible_selection` returns the hover
-            // style when the cursor overlaps the match.  They are suppressed
-            // when mouse tracking is active (events pass through to the app)
-            // and on unfocused panes (hover_position is not set for those).
-            if self.mouse_tracking == MouseTracking::Off {
-                if let Some(hover_pos) = self.hover_position {
-                    let hover_row = hover_pos.line.0 as usize;
-                    let group_end_row = ridx + group_len - 1;
-                    if hover_row >= ridx && hover_row <= group_end_row {
-                        let hover_col = hover_pos.column.0;
-                        for (_plugin_id, pattern_map) in &self.plugin_highlights {
-                            for (_pattern, compiled) in pattern_map {
-                                if !compiled.on_hover || !compiled.has_visual_effect() {
-                                    continue;
-                                }
-                                for mat in highlight_matches(&compiled.regex, &logical_text) {
-                                    if let Some((sel, start_row, start_col, end_row, end_col)) =
-                                        match_to_selection(&mat, &boundaries, &self.viewport)
-                                    {
-                                        if position_in_span(
-                                            hover_row, hover_col, start_row, start_col, end_row,
-                                            end_col,
-                                        ) {
-                                            selections.push(HighlightSelection {
-                                                selection: sel,
-                                                bg: compiled.bg,
-                                                fg: compiled.fg,
-                                                bold: compiled.bold,
-                                                italic: compiled.italic,
-                                                underline: compiled.underline,
-                                                layer: compiled.layer,
-                                            });
-                                            break; // only one match per pattern per hover
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Non-hover highlights are pushed after hover so that hover
-            // takes precedence for overlapping regions.
-            for (_plugin_id, pattern_map) in &self.plugin_highlights {
-                for (_pattern, compiled) in pattern_map {
-                    if compiled.on_hover || !compiled.has_visual_effect() {
-                        continue;
-                    }
-                    for mat in highlight_matches(&compiled.regex, &logical_text) {
-                        if let Some((sel, _, _, _, _)) =
-                            match_to_selection(&mat, &boundaries, &self.viewport)
-                        {
-                            selections.push(HighlightSelection {
-                                selection: sel,
-                                bg: compiled.bg,
-                                fg: compiled.fg,
-                                bold: compiled.bold,
-                                italic: compiled.italic,
-                                underline: compiled.underline,
-                                layer: compiled.layer,
-                            });
-                        }
-                    }
-                }
-            }
-
-            ridx += group_len; // advance past this logical line group
-        }
-        // Sort by layer priority (highest first) and within the same layer,
-        // hover highlights before non-hover (hover entries were pushed first,
-        // so a stable sort preserves their relative order).
-        selections.sort_by(|a, b| {
-            use std::cmp::Reverse;
-            Reverse(a.layer).cmp(&Reverse(b.layer))
-        });
-        selections
-    }
 
     pub fn start_selection(&mut self, start: &Position) {
         let old_selection = self.selection;
@@ -4169,14 +3256,14 @@ impl Grid {
         true
     }
 
-    fn handle_reported_cwd(&mut self, cwd: zellij_utils::attention::ReportedCwd) {
+    fn handle_reported_cwd(&mut self, cwd: zellij_utils::shell_integration::ReportedCwd) {
         if cwd.is_local {
-            if let Some(path) = crate::attention::shell::usable_local_path(&cwd.path) {
+            if let Some(path) = crate::shell_integration::shell::usable_local_path(&cwd.path) {
                 self.pending_osc7_cwd = Some(std::path::PathBuf::from(path));
             }
         }
         self.shell_reports
-            .push(crate::attention::signals::PaneSignal::Cwd(cwd));
+            .push(crate::shell_integration::signals::PaneSignal::Cwd(cwd));
     }
 
     fn command_text_from_screen(&self) -> Option<String> {
@@ -4196,7 +3283,7 @@ impl Grid {
                         let start = Self::osc133_marker_position(line, marker.column);
                         let end = Self::osc133_marker_position(cursor_line, cursor_column);
                         let text = self.text_in_range(start, end)?;
-                        return crate::attention::shell::clean_command_text(&text);
+                        return crate::shell_integration::shell::clean_command_text(&text);
                     },
                     _ => return None,
                 }
@@ -4205,9 +3292,9 @@ impl Grid {
         None
     }
 
-    fn handle_shell_mark(&mut self, mark: crate::attention::shell::ShellMark) {
-        use crate::attention::shell::MarkKind;
-        use crate::attention::signals::PaneSignal;
+    fn handle_shell_mark(&mut self, mark: crate::shell_integration::shell::ShellMark) {
+        use crate::shell_integration::shell::MarkKind;
+        use crate::shell_integration::signals::PaneSignal;
         if self.shell_reports.is_duplicate(&mark) {
             return;
         }
@@ -4223,7 +3310,6 @@ impl Grid {
             MarkKind::PromptStart { main: true } => {
                 if !self.shell_reports.prompt_open {
                     self.shell_reports.prompt_open = true;
-                    self.pending_prompt_return = true;
                     signal = Some(PaneSignal::PromptShown {
                         aid: mark.options.aid.clone(),
                     });
@@ -4238,9 +3324,9 @@ impl Grid {
                     .or_else(|| self.shell_reports.pending_command_text.take())
                     .or_else(|| {
                         self.command_text_from_screen().map(|text| {
-                            zellij_utils::attention::CommandText {
+                            zellij_utils::shell_integration::CommandText {
                                 text,
-                                source: zellij_utils::attention::CommandTextSource::Screen,
+                                source: zellij_utils::shell_integration::CommandTextSource::Screen,
                             }
                         })
                     });
@@ -4276,24 +3362,6 @@ impl Grid {
             self.shell_reports.push(signal);
         }
         self.shell_reports.remember(mark);
-    }
-
-    #[cfg(test)]
-    pub fn osc133_end_exit_codes(&self) -> Vec<Option<i32>> {
-        let first_line = -(self.lines_above.len() as isize);
-        let last_line = (self.viewport.len() + self.lines_below.len()) as isize - 1;
-        let mut exit_codes = vec![];
-        for line in first_line..=last_line {
-            let Some(row) = self.row_at(line) else {
-                continue;
-            };
-            for marker in row.osc133_markers.iter() {
-                if let Osc133MarkerKind::End(exit_code) = marker.kind {
-                    exit_codes.push(exit_code);
-                }
-            }
-        }
-        exit_codes
     }
 
     fn update_selected_lines(&mut self, old_selection: &Selection, new_selection: &Selection) {
@@ -4556,26 +3624,6 @@ impl Grid {
                 }
             },
         }
-    }
-    pub fn kitty_commands_handled(&self) -> u64 {
-        self.kitty_grid.commands_handled()
-    }
-    pub fn kitty_placement_count(&self) -> usize {
-        self.kitty_grid.placement_count()
-    }
-    pub fn kitty_placements(&self) -> &[KittyPlacement] {
-        self.kitty_grid.placements()
-    }
-    #[cfg(test)]
-    pub(crate) fn sixel_image_cell_rows_in_viewport(&self) -> Vec<usize> {
-        let mut rows: Vec<usize> = self
-            .sixel_grid
-            .image_cell_coordinates_in_viewport(self.height, self.lines_above.len())
-            .iter()
-            .map(|(top_edge, _, _, _)| *top_edge)
-            .collect();
-        rows.sort();
-        rows
     }
     fn mouse_buttons_value_x10(&self, event: &MouseEvent) -> u8 {
         let mut value = 35; // Default to no buttons down.
@@ -4956,16 +4004,6 @@ impl Grid {
             None
         }
     }
-    pub fn delete_viewport_and_scroll(&mut self) {
-        self.invalidate_scroll_offset();
-        self.lines_above = VecDeque::new();
-        self.viewport.clear();
-        self.lines_below = VecDeque::new();
-        self.scrollback_display_rows = 0;
-    }
-    pub fn reset_cursor_position(&mut self) {
-        self.cursor = Cursor::new(0, 0, self.styled_underlines);
-    }
     /// Queue a CSI ?997;{1|2}n DSR notification of host color-palette
     /// theme mode onto this grid's pty-write queue. No-op when the app
     /// has not opted in via `CSI ? 2031 h`.
@@ -5021,9 +4059,6 @@ impl Grid {
     }
     pub fn update_sixel_host_support(&mut self, supported: bool) {
         self.sixel_host_support = supported;
-    }
-    pub fn has_selection(&self) -> bool {
-        !self.selection.is_empty()
     }
     pub fn pane_contents(
         &self,
@@ -5381,7 +4416,7 @@ impl Handler for Grid {
             7 => {
                 self.ring_bell = true;
                 self.shell_reports
-                    .push(crate::attention::signals::PaneSignal::Bell);
+                    .push(crate::shell_integration::signals::PaneSignal::Bell);
             },
             8 => {
                 // backspace
@@ -5439,15 +4474,6 @@ impl Handler for Grid {
                     params.iter().collect(),
                 );
             }
-        } else if c == 'z' && self.ui_components_enabled {
-            // UI-component (Zellij internal)
-            self.ui_component_bytes = Some(vec![]);
-        } else if c == 'n'
-            && intermediates.is_empty()
-            && params.value_count() == 1
-            && params.iter().next() == Some(&[nested_session::NESTED_DCS_PARAM][..])
-        {
-            self.nested_frame_bytes = Some(vec![]);
         }
     }
 
@@ -5457,14 +4483,6 @@ impl Handler for Grid {
             // we explicitly set this to false here because in the context of Sixel, we only render the
             // image when it's done, i.e. in the unhook method
             self.should_render = false;
-        } else if let Some(ui_component_bytes) = self.ui_component_bytes.as_mut() {
-            ui_component_bytes.push(byte);
-        } else if let Some(nested_frame_bytes) = self.nested_frame_bytes.as_mut() {
-            if nested_frame_bytes.len() < MAX_NESTED_FRAME_BYTES {
-                nested_frame_bytes.push(byte);
-            } else {
-                self.nested_frame_bytes = None;
-            }
         } else if let Some(xtgettcap_bytes) = self.xtgettcap_bytes.as_mut() {
             if xtgettcap_bytes.len() < MAX_XTGETTCAP_BYTES {
                 xtgettcap_bytes.push(byte);
@@ -5477,19 +4495,6 @@ impl Handler for Grid {
     fn unhook(&mut self) {
         if self.sixel_grid.is_parsing() {
             self.create_sixel_image();
-        } else if let Some(mut ui_component_bytes) = self.ui_component_bytes.take() {
-            let component_bytes = ui_component_bytes.drain(..);
-            let style = self.style.clone();
-            let arrow_fonts = self.arrow_fonts;
-            UiComponentParser::new(self, style, arrow_fonts)
-                .parse(component_bytes.collect())
-                .non_fatal();
-        } else if let Some(nested_frame_bytes) = self.nested_frame_bytes.take() {
-            if let Some(message) = nested_session::decode_base64(&nested_frame_bytes)
-                .and_then(|payload_bytes| nested_session::decode_payload(&payload_bytes))
-            {
-                self.pending_nested_session_messages.push(message);
-            }
         } else if let Some(xtgettcap_bytes) = self.xtgettcap_bytes.take() {
             self.answer_xtgettcap(&xtgettcap_bytes);
         }
@@ -5526,7 +4531,7 @@ impl Handler for Grid {
                         params[1..].iter().map(|x| str::from_utf8(x).ok()).collect();
                     if let Some(segments) = segments {
                         let uri = segments.join(";");
-                        if let Some(cwd) = crate::attention::shell::parse_osc7_uri(&uri) {
+                        if let Some(cwd) = crate::shell_integration::shell::parse_osc7_uri(&uri) {
                             self.handle_reported_cwd(cwd);
                         }
                         if !uri.is_empty() && !uri.chars().any(|c| c.is_control()) {
@@ -5536,23 +4541,8 @@ impl Handler for Grid {
                 }
             },
 
-            b"7501" => match crate::attention::program_status::parse(params, bell_terminated) {
-                Some(crate::attention::program_status::ProgramStatusMessage::Query) => {
-                    self.pending_messages_to_pty.push(
-                        crate::attention::program_status::query_reply(bell_terminated),
-                    );
-                },
-                Some(message) => {
-                    self.shell_reports
-                        .push(crate::attention::signals::PaneSignal::ProgramStatus(
-                            message,
-                        ));
-                },
-                None => {},
-            },
-
             b"633" => {
-                if let Some(mark) = crate::attention::shell::parse_osc633(params) {
+                if let Some(mark) = crate::shell_integration::shell::parse_osc633(params) {
                     self.handle_shell_mark(mark);
                 }
             },
@@ -5561,7 +4551,7 @@ impl Handler for Grid {
                 if let Some(raw) = params.get(1).and_then(|p| str::from_utf8(p).ok()) {
                     if let Some(host) = raw.strip_prefix("RemoteHost=") {
                         self.shell_reports.iterm_remote_host = Some(host.to_owned());
-                    } else if let Some(cwd) = crate::attention::shell::parse_iterm2_cwd(
+                    } else if let Some(cwd) = crate::shell_integration::shell::parse_iterm2_cwd(
                         raw,
                         self.shell_reports.iterm_remote_host.as_deref(),
                     ) {
@@ -5699,7 +4689,7 @@ impl Handler for Grid {
             },
 
             b"133" => {
-                if let Some(mark) = crate::attention::shell::parse_osc133(params) {
+                if let Some(mark) = crate::shell_integration::shell::parse_osc133(params) {
                     self.handle_shell_mark(mark);
                 }
             },
@@ -5798,49 +4788,6 @@ impl Handler for Grid {
                 // TBD - reset text cursor color - currently unimplemented
             },
 
-            b"99" => {
-                if params.len() > 1 {
-                    let payload = params
-                        .get(1..)
-                        .unwrap_or_default()
-                        .iter()
-                        .flat_map(|x| str::from_utf8(x))
-                        .collect::<Vec<&str>>()
-                        .join(";");
-                    if !payload.is_empty() {
-                        let (metadata, rest) = split_osc99_payload(&payload);
-                        let metadata = parse_osc99_metadata(metadata);
-                        let id = metadata.get("i").copied().unwrap_or_default();
-                        let payload_type = metadata
-                            .get("p")
-                            .map(|value| Osc99PayloadType::from_metadata_value(value))
-                            .unwrap_or(Osc99PayloadType::Title);
-                        let is_done = metadata.get("d").copied().unwrap_or("1") != "0";
-                        let decoded = if metadata.get("e").copied() == Some("1") {
-                            BASE64_DECODER
-                                .decode(rest.as_bytes())
-                                .map(|decoded| String::from_utf8_lossy(&decoded).into_owned())
-                                .unwrap_or_else(|_| rest.to_owned())
-                        } else {
-                            rest.to_owned()
-                        };
-                        let wants_report = self
-                            .notification_tracker
-                            .wants_report(id, metadata.get("a").copied());
-                        let display =
-                            self.notification_tracker
-                                .assemble(id, payload_type, is_done, decoded);
-                        self.pending_desktop_notifications
-                            .push(PendingNotification::Osc99 {
-                                payload,
-                                terminator: terminator.to_string(),
-                                wants_report,
-                                display,
-                            });
-                    }
-                }
-            },
-
             b"9" => {
                 if params.len() > 2 && params[1] == b"9" {
                     let raw = params[2..]
@@ -5848,50 +4795,10 @@ impl Handler for Grid {
                         .flat_map(|x| str::from_utf8(x))
                         .collect::<Vec<&str>>()
                         .join(";");
-                    if let Some(cwd) = crate::attention::shell::parse_conemu_cwd(&raw) {
+                    if let Some(cwd) = crate::shell_integration::shell::parse_conemu_cwd(&raw) {
                         self.handle_reported_cwd(cwd);
                     }
                     return;
-                }
-                if params.len() > 1 {
-                    let is_conemu_subcommand = params.len() > 2
-                        && params
-                            .get(1)
-                            .and_then(|param| str::from_utf8(param).ok())
-                            .and_then(|param| param.parse::<u8>().ok())
-                            .map(|subcommand| (1..=12).contains(&subcommand))
-                            .unwrap_or(false);
-                    let body = params
-                        .get(1..)
-                        .unwrap_or_default()
-                        .iter()
-                        .flat_map(|x| str::from_utf8(x))
-                        .collect::<Vec<&str>>()
-                        .join(";");
-                    if !body.is_empty() && !is_conemu_subcommand {
-                        self.pending_desktop_notifications
-                            .push(PendingNotification::Osc9 { body });
-                    }
-                }
-            },
-
-            b"777" => {
-                let parts: Vec<&str> = params
-                    .get(1..)
-                    .unwrap_or_default()
-                    .iter()
-                    .flat_map(|x| str::from_utf8(x))
-                    .collect();
-                if parts.first().map(|s| *s) == Some("notify") {
-                    let title = parts.get(1).map(|s| s.to_string()).unwrap_or_default();
-                    let body = parts
-                        .get(2..)
-                        .map(|rest| rest.join(";"))
-                        .unwrap_or_default();
-                    if !title.is_empty() || !body.is_empty() {
-                        self.pending_desktop_notifications
-                            .push(PendingNotification::Osc777 { title, body });
-                    }
                 }
             },
 
@@ -6034,7 +4941,9 @@ impl Handler for Grid {
                             }
                             self.alternate_screen_state = None;
                             self.shell_reports.push(
-                                crate::attention::signals::PaneSignal::AlternateScreen(false),
+                                crate::shell_integration::signals::PaneSignal::AlternateScreen(
+                                    false,
+                                ),
                             );
                             self.invalidate_scroll_offset();
                             self.clear_viewport_before_rendering = true;
@@ -6158,8 +5067,11 @@ impl Handler for Grid {
                                 alternate_kittygrid,
                                 current_supports_kitty_keyboard_protocol,
                             ));
-                            self.shell_reports
-                                .push(crate::attention::signals::PaneSignal::AlternateScreen(true));
+                            self.shell_reports.push(
+                                crate::shell_integration::signals::PaneSignal::AlternateScreen(
+                                    true,
+                                ),
+                            );
                             self.clear_viewport_before_rendering = true;
                             self.scrollback_display_rows = 0;
                             self.output_buffer.update_all_lines(); // make sure the screen gets cleared in the next render
@@ -6896,11 +5808,6 @@ impl Row {
             first_row
         }
     }
-    pub fn with_character(mut self, terminal_character: TerminalCharacter) -> Self {
-        self.columns.push(terminal_character);
-        self.width = None;
-        self
-    }
     pub fn canonical(mut self) -> Self {
         self.is_canonical = true;
         self
@@ -7045,23 +5952,6 @@ impl Row {
             }
         }
         self.mark_widths_changed();
-    }
-    pub fn absolute_character_index_and_position_in_char(&self, x: usize) -> (usize, usize) {
-        // returns x's width aware index as well as its position inside the wide char (eg. 1 if
-        // it's in the middle of a 2-char wide character)
-        let mut accumulated_width = 0;
-        let mut absolute_index = x;
-        let mut position_inside_character = 0;
-        for (i, terminal_character) in self.columns.iter().enumerate() {
-            accumulated_width += terminal_character.width();
-            absolute_index = i;
-            if accumulated_width > x {
-                let character_start_position = accumulated_width - terminal_character.width();
-                position_inside_character = x - character_start_position;
-                break;
-            }
-        }
-        (absolute_index, position_inside_character)
     }
     #[inline]
     fn plain_ascii_room(&mut self, x: usize) -> usize {
@@ -7237,9 +6127,6 @@ impl Row {
         self.osc133_markers.retain(|marker| marker.column <= x);
         self.width = None;
     }
-    pub fn position_accounting_for_widechars(&self, x: usize) -> usize {
-        self.character_index_and_start_column(x).0
-    }
     fn character_index_and_start_column(&self, x: usize) -> (usize, usize) {
         let mut column = 0;
         for (index, terminal_character) in self.columns.iter().enumerate() {
@@ -7301,24 +6188,6 @@ impl Row {
         self.width = combined_width;
         self.only_single_width = self.only_single_width && to_append.only_single_width;
         self.may_have_groups |= to_append.may_have_groups;
-    }
-    pub fn drain_until(&mut self, x: usize) -> Vec<TerminalCharacter> {
-        let mut drained_part_len = 0;
-        let mut split_pos = 0;
-        for next_character in self.columns.iter() {
-            // drained_part_len == 0 here is so that if the grid is resized
-            // to a size of 1, we won't drop wide characters
-            if drained_part_len + next_character.width() <= x || drained_part_len == 0 {
-                drained_part_len += next_character.width();
-                split_pos += 1
-            } else {
-                break;
-            }
-        }
-        // Can't use split_off because it doesn't reduce capacity, causing OOM with long lines
-        let drained_part = self.columns.drain(..split_pos).collect();
-        self.width = None;
-        drained_part
     }
     pub fn replace_and_pad_beginning(&mut self, to: usize, terminal_character: TerminalCharacter) {
         let (to_position_accounting_for_widechars, character_start_column) =
@@ -7541,48 +6410,5 @@ mod grid_tests;
 mod grapheme_perf_tests;
 
 #[cfg(test)]
-#[path = "./unit/grapheme_ui_component_tests.rs"]
-mod grapheme_ui_component_tests;
-
-#[cfg(test)]
 #[path = "./unit/grapheme_grid_tests.rs"]
 mod grapheme_grid_tests;
-
-#[cfg(test)]
-mod osc7_parser_tests {
-    use super::parse_osc7_path;
-    use std::path::PathBuf;
-
-    #[test]
-    fn osc7_parser_extracts_path() {
-        let raw = b"file://host/home/user/foo";
-        assert_eq!(parse_osc7_path(raw), Some(PathBuf::from("/home/user/foo")));
-    }
-
-    #[test]
-    fn osc7_parser_decodes_percent_encoded_path() {
-        let raw = b"file://localhost/tmp/with%20space";
-        assert_eq!(parse_osc7_path(raw), Some(PathBuf::from("/tmp/with space")));
-    }
-
-    #[test]
-    fn osc7_parser_rejects_missing_scheme() {
-        assert_eq!(parse_osc7_path(b"/home/user"), None);
-    }
-
-    #[test]
-    fn osc7_parser_rejects_missing_path() {
-        assert_eq!(parse_osc7_path(b"file://host"), None);
-    }
-
-    #[test]
-    fn osc7_parser_rejects_truncated_percent_escape() {
-        assert_eq!(parse_osc7_path(b"file://host/foo%2"), None);
-    }
-
-    #[test]
-    fn osc7_parser_rejects_non_utf8_input() {
-        let raw = &[0xFFu8, 0xFE, 0xFD];
-        assert_eq!(parse_osc7_path(raw), None);
-    }
-}

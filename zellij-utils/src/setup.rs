@@ -58,60 +58,6 @@ pub const DEFAULT_LAYOUT: &[u8] = include_bytes!(concat!(
     "assets/layouts/default.kdl"
 ));
 
-pub const DEFAULT_SWAP_LAYOUT: &[u8] = include_bytes!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/",
-    "assets/layouts/default.swap.kdl"
-));
-
-pub const STRIDER_LAYOUT: &[u8] = include_bytes!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/",
-    "assets/layouts/strider.kdl"
-));
-
-pub const STRIDER_SWAP_LAYOUT: &[u8] = include_bytes!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/",
-    "assets/layouts/strider.swap.kdl"
-));
-
-pub const NO_STATUS_LAYOUT: &[u8] = include_bytes!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/",
-    "assets/layouts/disable-status-bar.kdl"
-));
-
-pub const COMPACT_BAR_LAYOUT: &[u8] = include_bytes!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/",
-    "assets/layouts/compact.kdl"
-));
-
-pub const COMPACT_BAR_SWAP_LAYOUT: &[u8] = include_bytes!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/",
-    "assets/layouts/compact.swap.kdl"
-));
-
-pub const CLASSIC_LAYOUT: &[u8] = include_bytes!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/",
-    "assets/layouts/classic.kdl"
-));
-
-pub const CLASSIC_SWAP_LAYOUT: &[u8] = include_bytes!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/",
-    "assets/layouts/classic.swap.kdl"
-));
-
-pub const WELCOME_LAYOUT: &[u8] = include_bytes!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/",
-    "assets/layouts/welcome.kdl"
-));
-
 pub const FISH_EXTRA_COMPLETION: &[u8] = include_bytes!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/",
@@ -168,11 +114,7 @@ pub fn dump_specified_layout(layout: &str) -> std::io::Result<()> {
         return dump_asset(bundled_layout.layout.as_bytes());
     }
     match layout {
-        "strider" => dump_asset(STRIDER_LAYOUT),
-        "default" => dump_asset(DEFAULT_LAYOUT),
-        "compact" => dump_asset(COMPACT_BAR_LAYOUT),
-        "disable-status" => dump_asset(NO_STATUS_LAYOUT),
-        "classic" => dump_asset(CLASSIC_LAYOUT),
+        "default" | "compact" => dump_asset(DEFAULT_LAYOUT),
         custom => {
             info!("Dump {custom} layout");
             let custom = add_layout_ext(custom);
@@ -214,64 +156,6 @@ pub fn dump_specified_keybinds(name: &str) -> std::io::Result<()> {
     }
 }
 
-pub fn dump_specified_swap_layout(swap_layout: &str) -> std::io::Result<()> {
-    if let Some(bundled_layout) = crate::distribution::builtin_layout(swap_layout) {
-        return match bundled_layout.swap_layout {
-            Some(swap_layout) => dump_asset(swap_layout.as_bytes()),
-            None => Err(std::io::Error::new(
-                std::io::ErrorKind::Other,
-                format!("Swap Layout not found for: {}", bundled_layout.name),
-            )),
-        };
-    }
-    match swap_layout {
-        "strider" => dump_asset(STRIDER_SWAP_LAYOUT),
-        "default" => dump_asset(DEFAULT_SWAP_LAYOUT),
-        "compact" => dump_asset(COMPACT_BAR_SWAP_LAYOUT),
-        "classic" => dump_asset(CLASSIC_SWAP_LAYOUT),
-        not_found => Err(std::io::Error::new(
-            std::io::ErrorKind::Other,
-            format!("Swap Layout not found for: {}", not_found),
-        )),
-    }
-}
-
-#[cfg(not(target_family = "wasm"))]
-pub fn dump_builtin_plugins(path: &PathBuf) -> Result<()> {
-    for (name, bytes) in crate::distribution::embedded_plugins() {
-        let asset_path = PathBuf::from("plugins").join(format!("{}.wasm", name));
-        let plugin_path = path.join(&asset_path);
-        plugin_path
-            .parent()
-            .with_context(|| {
-                format!(
-                    "failed to acquire parent path of '{}'",
-                    plugin_path.display()
-                )
-            })
-            .and_then(|parent_path| {
-                std::fs::create_dir_all(parent_path).context("failed to create parent path")
-            })
-            .with_context(|| {
-                format!(
-                    "failed to create folder '{}' to dump plugin '{}' to",
-                    path.display(),
-                    plugin_path.display()
-                )
-            })?;
-
-        std::fs::write(plugin_path, bytes)
-            .with_context(|| format!("failed to dump builtin plugin '{}'", asset_path.display()))?;
-    }
-
-    Ok(())
-}
-
-#[cfg(target_family = "wasm")]
-pub fn dump_builtin_plugins(_path: &PathBuf) -> Result<()> {
-    Ok(())
-}
-
 #[derive(Debug, Default, Clone, Args, Serialize, Deserialize)]
 pub struct Setup {
     /// Dump the default configuration file to stdout
@@ -292,10 +176,6 @@ pub struct Setup {
     #[clap(long, value_parser)]
     pub dump_layout: Option<String>,
 
-    /// Dump the specified swap layout file to stdout
-    #[clap(long, value_parser)]
-    pub dump_swap_layout: Option<String>,
-
     #[clap(
         long,
         value_name = "PRESET",
@@ -305,16 +185,6 @@ pub struct Setup {
     #[serde(default)]
     pub dump_keybinds: Option<String>,
 
-    /// Dump the builtin plugins to DIR or "DATA DIR" if unspecified
-    #[clap(
-        long,
-        value_name = "DIR",
-        value_parser,
-        exclusive = true,
-        num_args(0..=1)
-    )]
-    pub dump_plugins: Option<Option<PathBuf>>,
-
     /// Generates completion for the specified shell
     #[clap(long, value_name = "SHELL", value_parser)]
     pub generate_completion: Option<String>,
@@ -322,68 +192,9 @@ pub struct Setup {
     /// Generates auto-start script for the specified shell
     #[clap(long, value_name = "SHELL", value_parser)]
     pub generate_auto_start: Option<String>,
-
-    /// Install the desktop entry, as the setup screen does: a launcher and icons on Linux, a
-    /// Start menu shortcut and an "Open Zellij here" Explorer item on Windows
-    #[clap(long, value_parser, conflicts_with_all = SETUP_ONLY_FLAGS)]
-    #[serde(default)]
-    pub install_desktop_entry: bool,
-
-    /// Remove the desktop entry Zellij installed, as the setup screen's Uninstall button does
-    #[clap(long, value_parser, conflicts_with_all = SETUP_ONLY_FLAGS)]
-    #[serde(default)]
-    pub uninstall_desktop_entry: bool,
-
-    /// Copy this Zellij to a permanent folder, or update an older Zellij that is already
-    /// installed, as the setup screen does
-    #[clap(long, value_parser, conflicts_with_all = SETUP_ONLY_FLAGS)]
-    #[serde(default)]
-    pub copy_to_permanent_folder: bool,
-
-    /// Replace a different file that is in the way of --copy-to-permanent-folder
-    #[clap(long, value_parser, requires = "copy_to_permanent_folder")]
-    #[serde(default)]
-    pub replace_existing: bool,
-
-    /// Make Zellij the default terminal, installing the desktop entry if it is missing, as the
-    /// setup screen does
-    #[clap(long, value_parser, conflicts_with_all = SETUP_ONLY_FLAGS)]
-    #[serde(default)]
-    pub make_default_terminal: bool,
-
-    /// Choose the keybinding preset (for example "unlock-first") and save it to the config file
-    #[clap(long, value_name = "PRESET", value_parser, conflicts_with_all = SETUP_ONLY_FLAGS)]
-    #[serde(default)]
-    pub keybinding_preset: Option<String>,
 }
 
-const SETUP_ONLY_FLAGS: [&str; 9] = [
-    "dump_config",
-    "clean",
-    "check",
-    "dump_layout",
-    "dump_swap_layout",
-    "dump_keybinds",
-    "dump_plugins",
-    "generate_completion",
-    "generate_auto_start",
-];
-
-impl Setup {
-    pub fn desktop_actions(&self) -> crate::desktop_integration::SetupActions {
-        crate::desktop_integration::SetupActions {
-            copy_to_permanent_folder: self.copy_to_permanent_folder,
-            install_desktop_entry: self.install_desktop_entry,
-            uninstall_desktop_entry: self.uninstall_desktop_entry,
-            make_default_terminal: self.make_default_terminal,
-        }
-    }
-    pub fn runs_setup_actions(&self) -> bool {
-        let actions = self.desktop_actions();
-        actions != crate::desktop_integration::SetupActions::default()
-            || self.keybinding_preset.is_some()
-    }
-}
+impl Setup {}
 
 impl Setup {
     /// Entrypoint from main
@@ -507,11 +318,6 @@ impl Setup {
             std::process::exit(0);
         }
 
-        if let Some(swap_layout) = &self.dump_swap_layout {
-            dump_specified_swap_layout(swap_layout)?;
-            std::process::exit(0);
-        }
-
         if let Some(keybinds) = &self.dump_keybinds {
             dump_specified_keybinds(keybinds)?;
             std::process::exit(0);
@@ -527,34 +333,11 @@ impl Setup {
             std::process::exit(0);
         }
 
-        if let Some(maybe_path) = &self.dump_plugins {
-            if crate::distribution::embedded_plugins().is_empty() {
-                return Err(anyhow!(
-                    "This zellij was built without bundled plugins (feature \
-                     'disable_automatic_asset_installation'). Builtin plugins are provided by the \
-                     distributor of this build and must be placed in the plugin directory, \
-                     visible in the output of `zellij setup --check`."
-                ))
-                .context("failed to dump plugins");
-            }
-            let data_dir = &opts.data_dir.clone().unwrap_or_else(get_default_data_dir);
-            let dir = match maybe_path {
-                Some(path) => path,
-                None => data_dir,
-            };
-
-            println!("Dumping plugins to '{}'", dir.display());
-            dump_builtin_plugins(&dir)?;
-            std::process::exit(0);
-        }
-
         Ok(())
     }
 
     pub fn check_defaults_config(opts: &CliArgs, config_options: &Options) -> std::io::Result<()> {
-        let data_dir = opts.data_dir.clone().unwrap_or_else(get_default_data_dir);
         let config_dir = opts.config_dir.clone().or_else(find_default_config_dir);
-        let plugin_dir = data_dir.join("plugins");
         let layout_dir = config_options
             .layout_dir
             .clone()
@@ -582,24 +365,6 @@ impl Setup {
                 distribution.display_name, distribution.version, distribution.name
             )
             .unwrap();
-            let bundled_plugins = crate::distribution::own_plugin_names();
-            if !bundled_plugins.is_empty() {
-                writeln!(
-                    &mut message,
-                    "[DISTRIBUTION PLUGINS]: {}",
-                    bundled_plugins.join(", ")
-                )
-                .unwrap();
-            }
-            let removed_plugins = crate::distribution::removed_builtin_plugin_names();
-            if !removed_plugins.is_empty() {
-                writeln!(
-                    &mut message,
-                    "[REMOVED BUILTIN PLUGINS]: {}",
-                    removed_plugins.join(", ")
-                )
-                .unwrap();
-            }
             let bundled_layouts: Vec<&str> = distribution
                 .layouts
                 .iter()
@@ -656,32 +421,6 @@ impl Setup {
             .unwrap();
         }
         writeln!(&mut message, "[CACHE DIR]: {}", ZELLIJ_CACHE_DIR.display()).unwrap();
-        writeln!(&mut message, "[DATA DIR]: \"{}\"", data_dir.display()).unwrap();
-        writeln!(&mut message, "[PLUGIN DIR]: \"{}\"", plugin_dir.display()).unwrap();
-        if !crate::distribution::embedded_plugins().is_empty() {
-            writeln!(
-                &mut message,
-                " Builtin, default plugins will not be loaded from disk."
-            )
-            .unwrap();
-            writeln!(
-                &mut message,
-                " Create a custom layout if you require this behavior."
-            )
-            .unwrap();
-        } else {
-            writeln!(
-                &mut message,
-                " This zellij was built without bundled plugins."
-            )
-            .unwrap();
-            writeln!(
-                &mut message,
-                " Builtin plugins are loaded from the 'PLUGIN DIR' above, or from '{}'.",
-                system_data_dir.join("plugins").display()
-            )
-            .unwrap();
-        }
         let keybinds_dir = config_options
             .keybinds_dir
             .clone()
@@ -835,9 +574,6 @@ impl Setup {
             (layout_info, chosen_layout)
         };
         match layout_info {
-            Some(LayoutInfo::Url(ref layout_url)) => {
-                Layout::from_url(layout_url, config).map(|(_layout, config)| (layout_info, config))
-            },
             Some(LayoutInfo::Stringified(ref raw_layout)) => {
                 Layout::from_stringified_layout(raw_layout, config)
                     .map(|(_layout, config)| (layout_info, config))
@@ -865,7 +601,6 @@ fn merge_attach_command_options(
 ) -> Option<Options> {
     let attach_options = match cli_args.command.clone() {
         Some(Command::Sessions(Sessions::Attach { args, .. })) => args.options,
-        Some(Command::Terminal(terminal_args)) => terminal_args.attach.options,
         _ => None,
     };
     match attach_options.as_deref() {
@@ -1059,14 +794,14 @@ mod setup_test {
         assert_eq!(cwd, PathBuf::from(env!("CARGO_MANIFEST_DIR")));
 
         let cli_args = CliArgs {
-            layout: Some(PathBuf::from("assets/layouts/compact.kdl")),
+            layout: Some(PathBuf::from("assets/layouts/default.kdl")),
             ..Default::default()
         };
         let (_, layout_info, _, _, _) = Setup::from_cli_args(&cli_args).unwrap();
         let Some(LayoutInfo::File(layout_path, _)) = layout_info else {
             panic!("layout info has unexpected format: {:?}", &layout_info);
         };
-        let expected = cwd.join("assets/layouts/compact.kdl");
+        let expected = cwd.join("assets/layouts/default.kdl");
         assert_eq!(layout_path, expected.display().to_string());
     }
 
@@ -1078,14 +813,14 @@ mod setup_test {
         assert_eq!(cwd, PathBuf::from(env!("CARGO_MANIFEST_DIR")));
 
         let cli_args = CliArgs {
-            layout: Some(PathBuf::from("assets/layouts/compact")),
+            layout: Some(PathBuf::from("assets/layouts/default")),
             ..Default::default()
         };
         let (_, layout_info, _, _, _) = Setup::from_cli_args(&cli_args).unwrap();
         let Some(LayoutInfo::File(layout_path, _)) = layout_info else {
             panic!("layout info has unexpected format");
         };
-        let expected = cwd.join("assets/layouts/compact");
+        let expected = cwd.join("assets/layouts/default");
         assert_eq!(layout_path, expected.display().to_string());
     }
 

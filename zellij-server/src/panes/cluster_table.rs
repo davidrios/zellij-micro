@@ -159,26 +159,3 @@ pub fn text(id: u32) -> Option<Rc<str>> {
 pub fn bytes() -> usize {
     TABLE.try_with(|table| table.borrow().bytes).unwrap_or(0)
 }
-
-pub fn live_entries() -> usize {
-    TABLE
-        .try_with(|table| table.borrow().by_text.len())
-        .unwrap_or(0)
-}
-
-#[cfg(test)]
-pub fn set_limit_for_tests(limit: usize) {
-    TABLE.with(|table| table.borrow_mut().limit = limit);
-}
-
-#[cfg(test)]
-pub fn refs_for_tests(id: u32) -> u32 {
-    TABLE.with(|table| {
-        table
-            .borrow()
-            .entries
-            .get(id as usize)
-            .map(|e| e.refs)
-            .unwrap_or(0)
-    })
-}

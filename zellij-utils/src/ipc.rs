@@ -1,8 +1,8 @@
 //! IPC stuff for starting to split things into a client and server model.
 use crate::{
-    data::{ClientId, ConnectToSession, HostTerminalThemeMode, KeyWithModifier, PaneId, Style},
+    data::{ClientId, ConnectToSession, HostTerminalThemeMode, KeyWithModifier, Style},
     errors::{prelude::*, ErrorContext},
-    input::{actions::Action, cli_assets::CliAssets, terminal::TerminalSettings},
+    input::{actions::Action, cli_assets::CliAssets},
     pane_size::{Size, SizeInPixels},
 };
 use interprocess::local_socket::Stream as LocalSocketStream;
@@ -21,9 +21,9 @@ use crate::client_server_contract::client_server_contract::{
 };
 use prost::Message;
 
-mod attention_conversion;
 mod enum_conversions;
 mod protobuf_conversion;
+mod session_history_conversion;
 
 #[cfg(test)]
 mod tests;
@@ -79,7 +79,6 @@ pub struct PixelDimensions {
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq)]
 pub struct PaneReference {
     pub pane_id: u32,
-    pub is_plugin: bool,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq)]
@@ -99,74 +98,10 @@ impl PixelDimensions {
     }
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
-pub struct MobileSizePayload {
-    pub cols: usize,
-    pub rows: usize,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
-pub struct MobileActivePanePayload {
-    pub pane_id: u32,
-    pub is_plugin: bool,
-    pub tab_position: usize,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
-pub struct MobileTabPayload {
-    pub position: usize,
-    pub name: String,
-    pub active: bool,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
-pub struct MobilePanePayload {
-    pub tab_position: usize,
-    pub pane_id: u32,
-    pub is_plugin: bool,
-    pub title: String,
-    pub is_floating: bool,
-    pub last_activity_secs_ago: u64,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
-pub struct MobileSessionPayload {
-    pub name: String,
-    pub web_clients_allowed: bool,
-    pub tab_count: usize,
-    pub pane_count: usize,
-    pub connected_clients: usize,
-    pub creation_secs_ago: u64,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
-pub struct MobileRenderPrefsPayload {
-    pub single_pane: bool,
-    pub fit: bool,
-    pub active_pane_is_fullscreen: bool,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
-pub struct MobileStatePayload {
-    pub session_name: String,
-    pub now_secs: u64,
-    pub is_welcome_screen: bool,
-    pub desktop_client_connected: bool,
-    pub desktop_size: Option<MobileSizePayload>,
-    pub active_pane: Option<MobileActivePanePayload>,
-    pub tabs: Vec<MobileTabPayload>,
-    pub panes: Vec<MobilePanePayload>,
-    pub sessions: Vec<MobileSessionPayload>,
-    pub render_prefs: MobileRenderPrefsPayload,
-}
-
 // Types of messages sent from the client to the server
 #[allow(clippy::large_enum_variant)]
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub enum ClientToServerMsg {
-    DetachSession {
-        client_ids: Vec<ClientId>,
-    },
     TerminalPixelDimensions {
         pixel_dimensions: PixelDimensions,
     },
@@ -184,17 +119,11 @@ pub enum ClientToServerMsg {
     },
     FirstClientConnected {
         cli_assets: CliAssets,
-        is_web_client: bool,
     },
     AttachClient {
         cli_assets: CliAssets,
         tab_position_to_focus: Option<usize>,
         pane_to_focus: Option<PaneReference>,
-        is_web_client: bool,
-    },
-    AttachWatcherClient {
-        terminal_size: Size,
-        is_web_client: bool,
     },
     Action {
         action: Action,
@@ -210,32 +139,12 @@ pub enum ClientToServerMsg {
     ClientExited,
     KillSession,
     ConnStatus,
-    WebServerStarted {
-        base_url: String,
-    },
-    FailedToStartWebServer {
-        error: String,
-    },
-    SubscribeToPaneRenders {
-        pane_ids: Vec<PaneId>,
-        scrollback: Option<usize>,
-        ansi: bool,
-    },
-    DesktopNotificationResponse {
-        raw_bytes: Vec<u8>,
-    },
     ForwardedReplyFromHost {
         token: u32,
         reply_bytes: Vec<u8>,
     },
     HostTerminalThemeChanged {
         mode: HostTerminalThemeMode,
-    },
-    SoftKeyboardVisibilityChanged {
-        visible: bool,
-    },
-    NestedSessionFrameFromHost {
-        payload_bytes: Vec<u8>,
     },
     KittyGraphicsSupport {
         supported: bool,
@@ -247,48 +156,8 @@ pub enum ClientToServerMsg {
     SixelSupport {
         supported: bool,
     },
-    RequestSessionList,
-    RequestSessionPreview {
-        tab_index: Option<u32>,
-        pane_id: Option<(u32, bool)>,
-        anchor: Option<crate::data::PreviewAnchor>,
-    },
-    RequestSessionAttention {
-        include_command_text: bool,
-    },
-    PeerAttentionChanged {
-        session_name: String,
-        attention: Option<crate::attention::SessionAttention>,
-    },
-    SetMobileRenderPreferences {
-        single_pane: bool,
-        fit: bool,
-    },
     HostTerminalFocusChanged {
         focused: bool,
-    },
-    StructuredRenderSupport {
-        supported: bool,
-        row_shifts: bool,
-    },
-    ClipboardPasteSupport {
-        supported: bool,
-        shortcut: Option<String>,
-    },
-    RenderFrameAck {
-        seq: u64,
-    },
-    FontFamilies {
-        families: Vec<String>,
-    },
-    PaneMirror {
-        payload: Vec<u8>,
-    },
-    AdoptSessionHistory {
-        history: crate::session_history::SessionHistory,
-    },
-    SubscribeToEvents {
-        filter: crate::session_events::CliEventFilter,
     },
 }
 
@@ -297,9 +166,6 @@ pub enum ClientToServerMsg {
 pub enum ServerToClientMsg {
     Render {
         content: String,
-    },
-    RenderFrame {
-        frame: Vec<u8>,
     },
     UnblockInputThread,
     Exit {
@@ -315,66 +181,17 @@ pub enum ServerToClientMsg {
     SwitchSession {
         connect_to_session: ConnectToSession,
     },
-    UnblockCliPipeInput {
-        pipe_name: String,
-        exit_code: Option<i32>,
-    },
-    CliPipeOutput {
-        pipe_name: String,
-        output: String,
-    },
-    QueryTerminalSize,
-    SetSoftKeyboard {
-        on: bool,
-    },
-    PasteFromClipboard {
-        pane_id: Option<PaneId>,
-    },
-    StartWebServer,
     RenamedSession {
         name: String,
     },
     ConfigFileUpdated,
-    TerminalSettingsChanged {
-        settings: Box<TerminalSettings>,
-    },
     HostTerminalThemeChanged {
         mode: HostTerminalThemeMode,
-    },
-    PaneRenderUpdate {
-        pane_id: PaneId,
-        viewport: Vec<String>,
-        scrollback: Option<Vec<String>>,
-        is_initial: bool,
-    },
-    SubscribedPaneClosed {
-        pane_id: PaneId,
     },
     ForwardQueryToHost {
         token: u32,
         query_bytes: Vec<u8>,
         resolve_async: bool,
-    },
-    EmitNestedSessionFrame {
-        payload_bytes: Vec<u8>,
-    },
-    MobileState {
-        payload: MobileStatePayload,
-    },
-    HostProgramStatus {
-        status: Option<crate::attention::HostProgramStatus>,
-    },
-    SessionAttention {
-        attention: crate::attention::SessionAttention,
-    },
-    SessionPreview {
-        preview: Option<crate::data::SessionPreview>,
-    },
-    PaneMirror {
-        payload: Vec<u8>,
-    },
-    SessionEvent {
-        json: String,
     },
 }
 
@@ -385,7 +202,6 @@ pub enum ExitReason {
     ForceDetached,
     CannotAttach,
     Disconnect,
-    WebClientsForbidden,
     KickedByHost,
     CustomExitStatus(i32),
     Error(String),
@@ -403,10 +219,6 @@ impl Display for ExitReason {
             Self::CannotAttach => write!(
                 f,
                 "Session attached to another client. Use --force flag to force connect."
-            ),
-            Self::WebClientsForbidden => write!(
-                f,
-                "Web clients are not allowed in this session - cannot attach"
             ),
             Self::Disconnect => {
                 let session_tip = match crate::envs::get_session_name() {
@@ -525,10 +337,6 @@ where
         }
     }
 
-    pub fn recv_client_msg(&mut self) -> Option<(ClientToServerMsg, ErrorContext)> {
-        self.try_recv_client_msg().ok()
-    }
-
     pub fn recv_server_msg(&mut self) -> Option<(ServerToClientMsg, ErrorContext)> {
         self.try_recv_server_msg().ok()
     }
@@ -600,39 +408,6 @@ fn write_protobuf_message<T: Message>(writer: &mut impl Write, msg: &T) -> Resul
     writer.write_all(&len.to_le_bytes())?;
     writer.write_all(&encoded)?;
     Ok(())
-}
-
-// Protobuf helper functions
-pub fn send_protobuf_client_to_server(
-    sender: &mut IpcSenderWithContext<ClientToServerMsg>,
-    msg: ClientToServerMsg,
-) -> Result<()> {
-    let proto_msg: ProtoClientToServerMsg = msg.into();
-    write_protobuf_message(&mut sender.sender, &proto_msg)?;
-    let _ = sender.sender.flush();
-    Ok(())
-}
-
-pub fn send_protobuf_server_to_client(
-    sender: &mut IpcSenderWithContext<ServerToClientMsg>,
-    msg: ServerToClientMsg,
-) -> Result<()> {
-    let proto_msg: ProtoServerToClientMsg = msg.into();
-    write_protobuf_message(&mut sender.sender, &proto_msg)?;
-    let _ = sender.sender.flush();
-    Ok(())
-}
-
-pub fn recv_protobuf_client_to_server(
-    receiver: &mut IpcReceiverWithContext<ClientToServerMsg>,
-) -> Option<(ClientToServerMsg, ErrorContext)> {
-    receiver.try_recv_client_msg().ok()
-}
-
-pub fn recv_protobuf_server_to_client(
-    receiver: &mut IpcReceiverWithContext<ServerToClientMsg>,
-) -> Option<(ServerToClientMsg, ErrorContext)> {
-    receiver.try_recv_server_msg().ok()
 }
 
 /// Asynchronously send `ClientToServerMsg::KillSession` to the peer at `path`

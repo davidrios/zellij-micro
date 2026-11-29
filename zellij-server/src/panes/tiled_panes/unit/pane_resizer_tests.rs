@@ -1,8 +1,7 @@
 #![allow(dead_code)]
 
 use super::pane_resizer_test_mock::{
-    dim_fixed, dim_pct, run_layout, spec, spec_stacked, with_override, Outcome, PaneSnapshot,
-    PaneSpec, Run,
+    dim_fixed, dim_pct, run_layout, spec, with_override, Outcome, PaneSnapshot, PaneSpec, Run,
 };
 use crate::panes::PaneId;
 use zellij_utils::input::layout::SplitDirection;
@@ -39,9 +38,6 @@ impl Fixture {
     }
     fn run(&self) -> Run {
         run_layout(&self.specs, self.direction, self.space)
-    }
-    fn has_stacked(&self) -> bool {
-        self.specs.iter().any(|s| s.stacked.is_some())
     }
 }
 
@@ -174,31 +170,6 @@ fn fixtures() -> Vec<Fixture> {
             bands: vec![],
         },
         Fixture {
-            name: "stack_main_pane_carries_whole_stack",
-            specs: vec![
-                spec_stacked(1, 0, 0, dim_pct(50.0, 40), dim_fixed(1), 0),
-                spec_stacked(2, 0, 1, dim_pct(50.0, 40), dim_pct(50.0, 8), 0),
-                spec_stacked(3, 0, 9, dim_pct(50.0, 40), dim_fixed(1), 0),
-                spec(4, 40, 0, dim_pct(50.0, 40), dim_pct(100.0, 10)),
-            ],
-            direction: v,
-            space: 12,
-            class: Class::A,
-            bands: vec![],
-        },
-        Fixture {
-            name: "short_stack_aborts_without_error",
-            specs: vec![
-                spec_stacked(1, 0, 0, dim_pct(100.0, 80), dim_fixed(1), 0),
-                spec_stacked(2, 0, 1, dim_pct(100.0, 80), dim_pct(100.0, 8), 0),
-                spec_stacked(3, 0, 9, dim_pct(100.0, 80), dim_fixed(1), 0),
-            ],
-            direction: v,
-            space: 2,
-            class: Class::A,
-            bands: vec![],
-        },
-        Fixture {
             name: "override_pane_updates_override_only",
             specs: {
                 let one = spec(1, 0, 0, dim_pct(50.0, 40), dim_pct(100.0, 10));
@@ -225,17 +196,6 @@ fn fixtures() -> Vec<Fixture> {
             name: "conflicting_required_constraints_fail",
             specs: vec![spec(1, 0, 0, dim_fixed(10), dim_pct(100.0, 10))],
             direction: h,
-            space: 20,
-            class: Class::A,
-            bands: vec![],
-        },
-        Fixture {
-            name: "stack_without_flexible_pane_is_ignored",
-            specs: vec![
-                spec_stacked(1, 0, 0, dim_pct(100.0, 80), dim_fixed(1), 0),
-                spec_stacked(2, 0, 1, dim_pct(100.0, 80), dim_fixed(1), 0),
-            ],
-            direction: v,
             space: 20,
             class: Class::A,
             bands: vec![],
@@ -309,21 +269,6 @@ fn fixtures() -> Vec<Fixture> {
             class: Class::Artefact,
             bands: vec![],
         },
-        Fixture {
-            name: "stacked_pane_with_override",
-            specs: {
-                let two = spec_stacked(2, 0, 1, dim_pct(100.0, 80), dim_pct(100.0, 8), 0);
-                vec![
-                    spec_stacked(1, 0, 0, dim_pct(100.0, 80), dim_fixed(1), 0),
-                    with_override(two, two.geom()),
-                    spec_stacked(3, 0, 9, dim_pct(100.0, 80), dim_fixed(1), 0),
-                ]
-            },
-            direction: SplitDirection::Vertical,
-            space: 20,
-            class: Class::Artefact,
-            bands: vec![],
-        },
     ]
 }
 
@@ -377,8 +322,6 @@ fn assert_geom_field_eq(actual: &PaneGeom, expected: &PaneGeom, ctx: &str) {
         "{}: rows.inner",
         ctx
     );
-    assert_eq!(actual.stacked, expected.stacked, "{}: stacked", ctx);
-    assert_eq!(actual.is_pinned, expected.is_pinned, "{}: is_pinned", ctx);
     assert_eq!(
         actual.logical_position, expected.logical_position,
         "{}: logical_position",
@@ -462,11 +405,6 @@ fn assert_cross_axis_untouched(run: &Run, input: &[PaneSpec], axis: Axis, name: 
 fn assert_metadata_preserved(run: &Run, input: &[PaneSpec], name: &str) {
     for snapshot in &run.panes {
         let expected = input_spec(input, snapshot.id).geom();
-        assert_eq!(
-            snapshot.current.stacked, expected.stacked,
-            "fixture `{}`: {:?} stacked",
-            name, snapshot.id
-        );
         assert_eq!(
             snapshot.current.logical_position, expected.logical_position,
             "fixture `{}`: {:?} logical_position",
@@ -580,9 +518,7 @@ fn assert_class_b_invariants(fixture: &Fixture, run: &Run) {
     let axis = fixture.axis();
     assert_result_is_benign(run, fixture.name);
     assert_constraints_preserved(run, &fixture.specs, axis, fixture.name);
-    if !fixture.has_stacked() {
-        assert_cross_axis_untouched(run, &fixture.specs, axis, fixture.name);
-    }
+    assert_cross_axis_untouched(run, &fixture.specs, axis, fixture.name);
     assert_metadata_preserved(run, &fixture.specs, fixture.name);
     assert_min_size(run, axis, fixture.name);
     assert_fixed_panes_locked(run, &fixture.specs, axis, fixture.name);
@@ -600,7 +536,7 @@ fn canonical(run: &Run) -> String {
     let mut out = outcome;
     for snapshot in &run.panes {
         out.push_str(&format!(
-            " | {:?} x={} y={} cols={:?}:{} rows={:?}:{} stacked={:?} logical={:?} override={}",
+            " | {:?} x={} y={} cols={:?}:{} rows={:?}:{} logical={:?} override={}",
             snapshot.id,
             snapshot.geom.x,
             snapshot.geom.y,
@@ -608,19 +544,17 @@ fn canonical(run: &Run) -> String {
             snapshot.geom.cols.as_usize(),
             snapshot.geom.rows.constraint,
             snapshot.geom.rows.as_usize(),
-            snapshot.geom.stacked,
             snapshot.geom.logical_position,
             match &snapshot.geom_override {
                 None => "none".to_string(),
                 Some(g) => format!(
-                    "x={} y={} cols={:?}:{} rows={:?}:{} stacked={:?} logical={:?}",
+                    "x={} y={} cols={:?}:{} rows={:?}:{} logical={:?}",
                     g.x,
                     g.y,
                     g.cols.constraint,
                     g.cols.as_usize(),
                     g.rows.constraint,
                     g.rows.as_usize(),
-                    g.stacked,
                     g.logical_position
                 ),
             }
@@ -779,27 +713,6 @@ fn pane_spanning_two_bands_adjusted_once() {
 }
 
 #[test]
-fn stack_main_pane_carries_whole_stack() {
-    let f = fixture("stack_main_pane_carries_whole_stack");
-    let run = f.run();
-    assert_ok(&run, f.name);
-    let expected = [(1u32, 0usize, 1usize), (2, 1, 10), (3, 11, 1), (4, 0, 12)];
-    for (id, y, rows) in expected {
-        let p = pane(&run, id);
-        assert_eq!(p.geom.y, y, "pane {} y", id);
-        assert_eq!(p.geom.rows.as_usize(), rows, "pane {} rows", id);
-    }
-}
-
-#[test]
-fn short_stack_aborts_without_error() {
-    let f = fixture("short_stack_aborts_without_error");
-    let run = f.run();
-    assert_ok(&run, f.name);
-    assert_no_mutation(&run, &f.specs, f.name);
-}
-
-#[test]
 fn override_pane_updates_override_only() {
     let f = fixture("override_pane_updates_override_only");
     let run = f.run();
@@ -857,14 +770,6 @@ fn conflicting_required_constraints_fail() {
 }
 
 #[test]
-fn stack_without_flexible_pane_is_ignored() {
-    let f = fixture("stack_without_flexible_pane_is_ignored");
-    let run = f.run();
-    assert_eq!(run.outcome, Outcome::PaneSizeUnchanged);
-    assert_no_mutation(&run, &f.specs, f.name);
-}
-
-#[test]
 fn under_specified_percents() {
     let f = fixture("under_specified_percents");
     assert_class_b_invariants(&f, &f.run());
@@ -898,13 +803,6 @@ fn zero_flex_space_division() {
 #[test]
 fn saturated_flex_space_division() {
     let f = fixture("saturated_flex_space_division");
-    let run = f.run();
-    println!("{} = {}", f.name, canonical(&run));
-}
-
-#[test]
-fn stacked_pane_with_override() {
-    let f = fixture("stacked_pane_with_override");
     let run = f.run();
     println!("{} = {}", f.name, canonical(&run));
 }

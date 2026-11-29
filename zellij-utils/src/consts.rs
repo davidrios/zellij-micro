@@ -7,9 +7,9 @@ use lazy_static::lazy_static;
 use std::{path::PathBuf, sync::OnceLock};
 use uuid::Uuid;
 
-pub const ZELLIJ_CONFIG_FILE_ENV: &str = "ZELLIJ_CONFIG_FILE";
-pub const ZELLIJ_CONFIG_DIR_ENV: &str = "ZELLIJ_CONFIG_DIR";
-pub const ZELLIJ_LAYOUT_DIR_ENV: &str = "ZELLIJ_LAYOUT_DIR";
+pub const ZELLIJ_CONFIG_FILE_ENV: &str = "UZELLIJ_CONFIG_FILE";
+pub const ZELLIJ_CONFIG_DIR_ENV: &str = "UZELLIJ_CONFIG_DIR";
+pub const ZELLIJ_LAYOUT_DIR_ENV: &str = "UZELLIJ_LAYOUT_DIR";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const DEFAULT_SCROLL_BUFFER_SIZE: usize = 10_000;
 pub static SCROLL_BUFFER_SIZE: OnceLock<usize> = OnceLock::new();
@@ -100,7 +100,7 @@ const fn system_default_data_dir() -> &'static str {
     if let Some(data_dir) = std::option_env!("PREFIX") {
         data_dir
     } else if cfg!(windows) {
-        "C:\\ProgramData\\Zellij"
+        "C:\\ProgramData\\Uzellij"
     } else {
         "/usr"
     }
@@ -128,8 +128,6 @@ lazy_static! {
         .cache_dir()
         .to_path_buf()
         .join(format!("{}", Uuid::new_v4()));
-    pub static ref ZELLIJ_PLUGIN_PERMISSIONS_CACHE: PathBuf =
-        ZELLIJ_CACHE_DIR.join("permissions.kdl");
     pub static ref ZELLIJ_SESSION_INFO_CACHE_DIR: PathBuf = ZELLIJ_CACHE_DIR
         .join(CLIENT_SERVER_CONTRACT_DIR.clone())
         .join("session_info");
@@ -243,44 +241,13 @@ pub fn ipc_bind_reply(
         .create_sync()
 }
 
-// Kept short: macOS limits socket paths to 104 bytes, and the temp dir already uses about half.
-pub const APP_DIR_NAME: &str = ".desk";
-pub const APP_CONTROL_SOCKET_NAME: &str = "control";
-pub const APP_ATTENTION_SOCKET_NAME: &str = "attention";
-pub const APP_LOCK_FILE_NAME: &str = "lock";
-pub const APP_PANEL_SESSION: &str = ".zj-panel";
-pub const APP_QUIT_REQUEST: &str = ".zellij-app-quit";
-
+/// Entries in the socket folder whose name starts with a dot are not sessions.
 pub fn is_app_socket_name(name: &str) -> bool {
     name.starts_with('.')
 }
 
-pub fn app_dir_in(sock_dir: &std::path::Path) -> PathBuf {
-    sock_dir.join(APP_DIR_NAME)
-}
-
-pub fn app_dir() -> PathBuf {
-    app_dir_in(&ZELLIJ_SOCK_DIR)
-}
-
-pub fn app_control_socket() -> PathBuf {
-    app_dir().join(APP_CONTROL_SOCKET_NAME)
-}
-
-pub fn app_attention_socket() -> PathBuf {
-    app_dir().join(APP_ATTENTION_SOCKET_NAME)
-}
-
-pub fn app_lock_file() -> PathBuf {
-    app_dir().join(APP_LOCK_FILE_NAME)
-}
-
 pub fn session_socket_path_in(sock_dir: &std::path::Path, session_name: &str) -> PathBuf {
-    if session_name == APP_PANEL_SESSION {
-        app_dir_in(sock_dir).join(session_name)
-    } else {
-        sock_dir.join(session_name)
-    }
+    sock_dir.join(session_name)
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -352,7 +319,6 @@ mod unix_only {
             ipc_dir.push(CLIENT_SERVER_CONTRACT_DIR.clone());
             ipc_dir
         };
-        pub static ref WEBSERVER_SOCKET_PATH: PathBuf = ZELLIJ_SOCK_DIR.join("web_server_bus");
     }
 }
 
@@ -419,85 +385,6 @@ mod not_unix {
             ipc_dir.push(CLIENT_SERVER_CONTRACT_DIR.clone());
             ipc_dir
         };
-        pub static ref WEBSERVER_SOCKET_PATH: PathBuf = ZELLIJ_SOCK_DIR.join("web_server_bus");
-    }
-}
-
-#[cfg(test)]
-mod app_dir_tests {
-    use super::*;
-    use std::path::Path;
-
-    #[test]
-    fn every_desktop_app_socket_fits_the_macos_limit_with_room_to_spare() {
-        const MACOS_SOCKET_PATH_LIMIT: usize = 104;
-        // Leaves room for a longer uid and contract version than we have today.
-        let sock_dir = Path::new(
-            "/var/folders/g_/w_mkp3kj0jnbzm398bln58rm0000gn/T/zellij-50100/contract_version_100",
-        );
-        let app = app_dir_in(sock_dir);
-        for path in [
-            session_socket_path_in(sock_dir, APP_PANEL_SESSION),
-            app.join(APP_CONTROL_SOCKET_NAME),
-            app.join(APP_ATTENTION_SOCKET_NAME),
-            app.join("windows").join("99999"),
-        ] {
-            let length = path.as_os_str().len();
-            assert!(
-                length < MACOS_SOCKET_PATH_LIMIT,
-                "{:?} is {} bytes",
-                path,
-                length
-            );
-        }
-    }
-
-    #[test]
-    fn the_desktop_app_files_and_its_panel_session_live_in_their_own_folder() {
-        let sock_dir = Path::new("/run/zellij/contract_version_1");
-        let app = sock_dir.join(APP_DIR_NAME);
-        assert_eq!(app_dir_in(sock_dir), app);
-        assert_eq!(
-            session_socket_path_in(sock_dir, APP_PANEL_SESSION),
-            app.join(APP_PANEL_SESSION)
-        );
-        assert_eq!(
-            session_socket_path_in(sock_dir, "api"),
-            sock_dir.join("api")
-        );
-        for name in [
-            APP_CONTROL_SOCKET_NAME,
-            APP_ATTENTION_SOCKET_NAME,
-            APP_LOCK_FILE_NAME,
-        ] {
-            assert!(!name.contains('/'));
-        }
-    }
-
-    #[test]
-    fn a_session_listing_that_keeps_only_sockets_never_sees_the_app_folder() {
-        let dir = tempfile::tempdir().unwrap();
-        prepare_private_dir(&app_dir_in(dir.path())).unwrap();
-        let listed: Vec<_> = std::fs::read_dir(dir.path())
-            .unwrap()
-            .flatten()
-            .filter(|entry| {
-                entry
-                    .file_type()
-                    .map(|t| is_ipc_socket(&t))
-                    .unwrap_or(false)
-            })
-            .collect();
-        assert!(listed.is_empty());
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mode = std::fs::metadata(app_dir_in(dir.path()))
-                .unwrap()
-                .permissions()
-                .mode();
-            assert_eq!(mode & 0o777, 0o700);
-        }
     }
 }
 

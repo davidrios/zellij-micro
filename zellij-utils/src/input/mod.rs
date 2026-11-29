@@ -1,25 +1,14 @@
 pub mod actions;
-pub mod attention;
 pub mod cli_assets;
 pub mod command;
 pub mod config;
-pub mod config_blocks;
-pub mod config_file_edit;
-pub mod config_settings;
-pub mod context_menu;
 pub mod keybind_presets;
 pub mod keybinds;
 pub mod layout;
 pub mod mouse;
 pub mod mousebinds;
 pub mod options;
-pub mod permission;
-pub mod plugins;
-pub mod session_suggestions;
-pub mod terminal;
 pub mod theme;
-pub mod theme_contrast;
-pub mod web_client;
 
 #[cfg(not(target_family = "wasm"))]
 pub use not_wasm::*;
@@ -27,10 +16,10 @@ pub use not_wasm::*;
 #[cfg(not(target_family = "wasm"))]
 mod not_wasm {
     use crate::{
-        data::{BareKey, InputMode, KeyModifier, KeyWithModifier, ModeInfo, PluginCapabilities},
+        data::{BareKey, InputMode, KeyModifier, KeyWithModifier, ModeInfo},
         envs,
         ipc::ClientAttributes,
-        vendored::termwiz::input::{InputEvent, InputParser, KeyCode, KeyEvent, Modifiers},
+        vendored::termwiz::input::{KeyCode, KeyEvent, Modifiers},
     };
 
     use super::keybinds::Keybinds;
@@ -41,7 +30,6 @@ mod not_wasm {
     pub fn get_mode_info(
         mode: InputMode,
         attributes: &ClientAttributes,
-        capabilities: PluginCapabilities,
         keybinds: &Keybinds,
         base_mode: Option<InputMode>,
     ) -> ModeInfo {
@@ -53,17 +41,9 @@ mod not_wasm {
             base_mode,
             keybinds,
             style: attributes.style,
-            capabilities,
             session_name,
             editor: None,
             shell: None,
-            web_clients_allowed: None,
-            web_sharing: None,
-            currently_marking_pane_group: None,
-            is_web_client: None,
-            web_server_ip: None,
-            web_server_port: None,
-            web_server_capability: None,
             pane_frame_style: None,
             session_dimmed: None,
             session_ancestry: vec![],
@@ -74,20 +54,6 @@ mod not_wasm {
             remote_client: None,
             hidden_bars: Default::default(),
         }
-    }
-
-    // used for parsing keys to plugins
-    pub fn parse_keys(input_bytes: &[u8]) -> Vec<KeyWithModifier> {
-        let mut ret = vec![];
-        let mut input_parser = InputParser::new(); // this is the termwiz InputParser
-        let maybe_more = false;
-        let parse_input_event = |input_event: InputEvent| {
-            if let InputEvent::Key(key_event) = input_event {
-                ret.push(cast_termwiz_key(key_event, input_bytes, None));
-            }
-        };
-        input_parser.parse(input_bytes, parse_input_event, maybe_more);
-        ret
     }
 
     fn key_is_bound(key: &KeyWithModifier, keybinds: &Keybinds, mode: &InputMode) -> bool {

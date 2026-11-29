@@ -367,13 +367,13 @@ fn the_pane_environment_is_added_to_and_removed_from_the_child_environment() {
         command: PathBuf::from("sh"),
         args: vec![
             "-c".to_string(),
-            "echo \"start:${ZELLIJ_PANE_ENV_TEST}:${HOME-unset}:end\"".to_string(),
+            "echo \"start:${UZELLIJ_PANE_ENV_TEST}:${HOME-unset}:end\"".to_string(),
         ],
         ..Default::default()
     };
     let mut pane_env = PaneEnv::new();
     pane_env.insert(
-        "ZELLIJ_PANE_ENV_TEST".to_owned(),
+        "UZELLIJ_PANE_ENV_TEST".to_owned(),
         Some("from the config".to_owned()),
     );
     pane_env.insert("HOME".to_owned(), None);
@@ -407,7 +407,7 @@ fn the_pane_environment_is_added_to_and_removed_from_the_child_environment() {
         String::from_utf8_lossy(&output).to_string()
     });
     assert!(output.contains(expected), "got: '{}'", output);
-    assert!(std::env::var("ZELLIJ_PANE_ENV_TEST").is_err());
+    assert!(std::env::var("UZELLIJ_PANE_ENV_TEST").is_err());
 }
 
 #[cfg(windows)]

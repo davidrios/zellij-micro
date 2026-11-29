@@ -1,8 +1,7 @@
 //! Main input logic.
 use crate::{
-    nested_reannounce::NestedReannounce, os_input_output::ClientOsApi,
-    stdin_ansi_parser::AnsiStdinInstruction, ClientId, ClientInstruction, CommandIsExecuting,
-    InputInstruction,
+    os_input_output::ClientOsApi, stdin_ansi_parser::AnsiStdinInstruction, ClientId,
+    ClientInstruction, CommandIsExecuting, InputInstruction,
 };
 use zellij_utils::{
     channels::{Receiver, SenderWithContext, OPENCALLS},
@@ -16,7 +15,6 @@ use zellij_utils::{
         options::Options,
     },
     ipc::{ClientToServerMsg, ExitReason},
-    nested_session::{self, NestedSessionMessage},
     position::Position,
     vendored::termwiz::input::{
         InputEvent, Modifiers, MouseButtons, MouseEvent as TermwizMouseEvent,
@@ -37,7 +35,6 @@ struct InputHandler {
     receive_input_instructions: Receiver<(InputInstruction, ErrorContext)>,
     mouse_old_event: MouseEvent,
     mouse_mode_active: bool,
-    nested_reannounce: NestedReannounce,
 }
 
 fn termwiz_mouse_convert(original_event: &mut MouseEvent, event: &TermwizMouseEvent) {
@@ -139,7 +136,6 @@ impl InputHandler {
         mode: InputMode, // TODO: we can probably get rid of this now that we're tracking it on the
         // server instead
         receive_input_instructions: Receiver<(InputInstruction, ErrorContext)>,
-        nested_reannounce: NestedReannounce,
     ) -> Self {
         InputHandler {
             mode,
@@ -152,7 +148,6 @@ impl InputHandler {
             receive_input_instructions,
             mouse_old_event: MouseEvent::new(),
             mouse_mode_active: false,
-            nested_reannounce,
         }
     }
 
@@ -276,12 +271,6 @@ impl InputHandler {
                         self.handle_stdin_ansi_instruction(ansi_instruction);
                     }
                 },
-                Ok((InputInstruction::DesktopNotificationResponse(raw_bytes), _error_context)) => {
-                    self.os_input
-                        .send_to_server(ClientToServerMsg::DesktopNotificationResponse {
-                            raw_bytes,
-                        });
-                },
                 Ok((
                     InputInstruction::ForwardedReplyFromHostComplete { token, reply_bytes },
                     _error_context,
@@ -291,12 +280,6 @@ impl InputHandler {
                             token,
                             reply_bytes,
                         });
-                },
-                Ok((
-                    InputInstruction::NestedSessionFrameFromHost(payload_bytes),
-                    _error_context,
-                )) => {
-                    self.handle_nested_session_frame_from_host(payload_bytes);
                 },
                 Ok((InputInstruction::HostTerminalFocusChanged(focused), _error_context)) => {
                     self.os_input
@@ -385,36 +368,6 @@ impl InputHandler {
                     .send_client_instructions
                     .send(ClientInstruction::OuterGraphemeClusterMode(value));
             },
-            AnsiStdinInstruction::ProgramStatusSupport => {
-                let _ = self
-                    .send_client_instructions
-                    .send(ClientInstruction::HostProgramStatusSupported);
-            },
-        }
-    }
-    fn handle_nested_session_frame_from_host(&mut self, payload_bytes: Vec<u8>) {
-        self.nested_reannounce.note_host_contact();
-        let decoded = nested_session::decode_payload(&payload_bytes);
-        if let Some(message) = decoded.as_ref() {
-            self.os_input.note_host_message(message);
-        }
-        match decoded {
-            Some(NestedSessionMessage::Ping) => {
-                self.send_client_instructions
-                    .send(ClientInstruction::EmitNestedSessionFrame(
-                        nested_session::encode_payload(&NestedSessionMessage::Pong),
-                    ))
-                    .unwrap();
-            },
-            Some(_) => {
-                self.os_input
-                    .send_to_server(ClientToServerMsg::NestedSessionFrameFromHost {
-                        payload_bytes,
-                    });
-            },
-            None => {
-                log::debug!("dropping undecodable nested session frame from host");
-            },
         }
     }
     fn handle_mouse_event(&mut self, mouse_event: &MouseEvent) {
@@ -477,9 +430,6 @@ impl InputHandler {
             | Action::NewPane { .. }
             | Action::Run { .. }
             | Action::NewTiledPane { .. }
-            | Action::NewFloatingPane { .. }
-            | Action::ToggleFloatingPanes
-            | Action::TogglePaneEmbedOrFloating
             | Action::NewTab { .. }
             | Action::GoToNextTab
             | Action::GoToPreviousTab
@@ -538,7 +488,6 @@ pub(crate) fn input_loop(
     send_client_instructions: SenderWithContext<ClientInstruction>,
     default_mode: InputMode,
     receive_input_instructions: Receiver<(InputInstruction, ErrorContext)>,
-    nested_reannounce: NestedReannounce,
 ) {
     let _handler = InputHandler::new(
         os_input,
@@ -548,7 +497,6 @@ pub(crate) fn input_loop(
         send_client_instructions,
         default_mode,
         receive_input_instructions,
-        nested_reannounce,
     )
     .handle_input();
 }

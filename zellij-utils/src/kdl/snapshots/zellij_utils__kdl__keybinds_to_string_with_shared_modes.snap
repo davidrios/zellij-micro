@@ -1,6 +1,6 @@
 ---
 source: zellij-utils/src/kdl/mod.rs
-assertion_line: 2757
+assertion_line: 6579
 expression: serialized.to_string()
 ---
 keybinds clear-defaults=true {
@@ -8,10 +8,9 @@ keybinds clear-defaults=true {
         bind "Ctrl n" { NewPane; SwitchToMode "locked"; }
     }
     shared_except "locked" "pane" {
-        bind "Ctrl f" { TogglePaneEmbedOrFloating; }
+        bind "Ctrl f" { ToggleFocusFullscreen; }
     }
     shared_among "locked" "pane" {
         bind "Ctrl p" { WriteChars "foo"; }
     }
 }
-

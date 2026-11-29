@@ -288,46 +288,6 @@ pub fn resolve_attach(
     })
 }
 
-pub fn resolve_watch(
-    session_name: Option<String>,
-    config_options: Options,
-) -> Result<ClientInfo, ResolutionFailure> {
-    match &session_name {
-        Some(prefix) => match match_session_name(prefix) {
-            Ok(SessionNameMatch::UniquePrefix(s)) | Ok(SessionNameMatch::Exact(s)) => {
-                Ok(ClientInfo::Watch(s, config_options))
-            },
-            Ok(SessionNameMatch::AmbiguousPrefix(sessions)) => Err(ResolutionFailure::to_stderr(
-                format!(
-                    "Ambiguous selection: multiple sessions names start with '{}':",
-                    prefix
-                ),
-                1,
-            )
-            .listing(SessionListing::Named(sessions))),
-            Ok(SessionNameMatch::None) => Err(ResolutionFailure::to_stderr(
-                format!("No session with the name '{}' found!", prefix),
-                1,
-            )),
-            Err(kind) => Err(ResolutionFailure::to_stderr(
-                session_listing_error_message(kind),
-                1,
-            )),
-        },
-        None => match get_active_session() {
-            ActiveSession::None => Err(ResolutionFailure::to_stderr(
-                "No active zellij sessions found.",
-                1,
-            )),
-            ActiveSession::One(name) => Ok(ClientInfo::Watch(name, config_options)),
-            ActiveSession::Many => Err(ResolutionFailure::to_stderr(
-                "Please specify the session name to watch.",
-                1,
-            )),
-        },
-    }
-}
-
 pub fn refuse_self_attach(client: &ClientInfo) -> Result<(), ResolutionFailure> {
     match std::env::var(envs::SESSION_NAME_ENV_KEY) {
         Ok(val) if val == *client.get_session_name() => Err(ResolutionFailure::to_stderr(
@@ -373,14 +333,5 @@ mod tests {
             resolved.client,
             ClientInfo::New(ref name, ..) if name == "zellij-terminal-no-such-session"
         ));
-    }
-
-    #[test]
-    fn a_watcher_refuses_a_name_that_is_not_live() {
-        assert!(resolve_watch(
-            Some("zellij-terminal-no-such-session".to_owned()),
-            Options::default()
-        )
-        .is_err());
     }
 }

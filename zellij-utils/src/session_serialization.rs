@@ -1,14 +1,10 @@
 use kdl::{KdlDocument, KdlEntry, KdlNode, KdlValue};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use crate::{
     data::{BorderStyleOverride, LineStyle},
-    input::layout::{
-        FloatingPaneLayout, Layout, LayoutConstraint, PercentOrFixed, Run, RunPluginOrAlias,
-        SplitDirection, SplitSize, SwapFloatingLayout, SwapTiledLayout, TiledPaneLayout,
-    },
-    input::{layout::PluginUserConfiguration, options::StackListOrientation},
+    input::layout::{Layout, Run, SplitDirection, SplitSize, TiledPaneLayout},
     pane_size::{Constraint, PaneGeom},
 };
 
@@ -18,22 +14,17 @@ pub struct GlobalLayoutManifest {
     pub default_shell: Option<PathBuf>,
     pub default_layout: Box<Layout>,
     pub tabs: Vec<(String, TabLayoutManifest)>,
-    pub session_attention_muted: bool,
 }
 
 #[derive(Default, Debug, Clone)]
 pub struct TabLayoutManifest {
     pub tiled_panes: Vec<PaneLayoutManifest>,
-    pub floating_panes: Vec<PaneLayoutManifest>,
     pub is_focused: bool,
-    pub hide_floating_panes: bool,
-    pub attention_muted: bool,
 }
 
 #[derive(Default, Debug, Clone)]
 pub struct PaneLayoutManifest {
     pub geom: PaneGeom,
-    pub stack_orientation: Option<StackListOrientation>,
     pub run: Option<Run>,
     pub cwd: Option<PathBuf>,
     pub is_borderless: bool,
@@ -43,8 +34,6 @@ pub struct PaneLayoutManifest {
     pub default_fg: Option<String>,
     pub default_bg: Option<String>,
     pub border_style: Option<BorderStyleOverride>,
-    pub attention_muted: bool,
-    pub ignore_output: bool,
 }
 
 pub fn serialize_session_layout(
@@ -55,12 +44,6 @@ pub fn serialize_session_layout(
     let mut pane_contents = BTreeMap::new();
     let mut layout_node = KdlNode::new("layout");
     let mut layout_node_children = KdlDocument::new();
-    if global_layout_manifest.session_attention_muted {
-        layout_node.entries_mut().push(KdlEntry::new_prop(
-            "session_attention_muted",
-            KdlValue::Bool(true),
-        ));
-    }
     if let Some(global_cwd) = serialize_global_cwd(&global_layout_manifest.global_cwd) {
         layout_node_children.nodes_mut().push(global_cwd);
     }
@@ -79,16 +62,6 @@ pub fn serialize_session_layout(
         &mut pane_contents,
         &mut layout_node_children,
     );
-    serialize_swap_tiled_layouts(
-        global_layout_manifest.default_layout.swap_tiled_layouts,
-        &mut pane_contents,
-        &mut layout_node_children,
-    );
-    serialize_swap_floating_layouts(
-        global_layout_manifest.default_layout.swap_floating_layouts,
-        &mut pane_contents,
-        &mut layout_node_children,
-    );
 
     layout_node.set_children(layout_node_children);
     document.nodes_mut().push(layout_node);
@@ -98,17 +71,13 @@ pub fn serialize_session_layout(
 fn serialize_tab(
     tab_name: String,
     is_focused: bool,
-    hide_floating_panes: bool,
-    attention_muted: bool,
     tiled_panes: &Vec<PaneLayoutManifest>,
-    floating_panes: &Vec<PaneLayoutManifest>,
     pane_contents: &mut BTreeMap<String, String>,
 ) -> Option<KdlNode> {
     let mut serialized_tab = KdlNode::new("tab");
     let mut serialized_tab_children = KdlDocument::new();
     match get_tiled_panes_layout_from_panegeoms(tiled_panes, None) {
         Some(tiled_panes_layout) => {
-            let floating_panes_layout = get_floating_panes_layout_from_panegeoms(floating_panes);
             let tiled_panes = tiled_panes_to_serialize(tiled_panes_layout);
             serialized_tab
                 .entries_mut()
@@ -118,24 +87,8 @@ fn serialize_tab(
                     .entries_mut()
                     .push(KdlEntry::new_prop("focus", KdlValue::Bool(true)));
             }
-            if hide_floating_panes {
-                serialized_tab.entries_mut().push(KdlEntry::new_prop(
-                    "hide_floating_panes",
-                    KdlValue::Bool(true),
-                ));
-            }
-            if attention_muted {
-                serialized_tab
-                    .entries_mut()
-                    .push(KdlEntry::new_prop("attention_muted", KdlValue::Bool(true)));
-            }
 
-            serialize_tiled_and_floating_panes(
-                &tiled_panes,
-                floating_panes_layout,
-                pane_contents,
-                &mut serialized_tab_children,
-            );
+            serialize_tiled_panes(&tiled_panes, pane_contents, &mut serialized_tab_children);
 
             serialized_tab.set_children(serialized_tab_children);
             Some(serialized_tab)
@@ -146,30 +99,7 @@ fn serialize_tab(
     }
 }
 
-fn flatten_nested_stacks(mut layout: TiledPaneLayout) -> TiledPaneLayout {
-    layout.children = layout
-        .children
-        .into_iter()
-        .map(flatten_nested_stacks)
-        .collect();
-    if layout.children_are_stacked
-        && layout.children.len() == 1
-        && layout.external_children_index.is_none()
-        && layout.children[0].children_are_stacked
-    {
-        let only_child = layout.children.remove(0);
-        layout.children = only_child.children;
-        layout.external_children_index = only_child.external_children_index;
-        layout.stack_orientation = layout.stack_orientation.or(only_child.stack_orientation);
-    }
-    if layout.children_are_stacked && layout.children.iter().any(|c| !c.children.is_empty()) {
-        layout.children_are_stacked = false;
-    }
-    layout
-}
-
 fn tiled_panes_to_serialize(root: TiledPaneLayout) -> Vec<TiledPaneLayout> {
-    let root = flatten_nested_stacks(root);
     let root_is_leaf = root.children.is_empty() && root.external_children_index.is_none();
     if root_is_leaf {
         if root == TiledPaneLayout::default() {
@@ -177,47 +107,29 @@ fn tiled_panes_to_serialize(root: TiledPaneLayout) -> Vec<TiledPaneLayout> {
         } else {
             vec![root]
         }
-    } else if &root.children_split_direction != &SplitDirection::default()
-        || root.children_are_stacked
-    {
+    } else if &root.children_split_direction != &SplitDirection::default() {
         vec![root]
     } else {
         root.children
     }
 }
 
-fn serialize_tiled_and_floating_panes(
+fn serialize_tiled_panes(
     tiled_panes: &Vec<TiledPaneLayout>,
-    floating_panes_layout: Vec<FloatingPaneLayout>,
     pane_contents: &mut BTreeMap<String, String>,
     serialized_tab_children: &mut KdlDocument,
 ) {
     for tiled_pane_layout in tiled_panes {
-        let is_in_stack = false;
-        let tiled_pane_node = serialize_tiled_pane(tiled_pane_layout, is_in_stack, pane_contents);
+        let tiled_pane_node = serialize_tiled_pane(tiled_pane_layout, pane_contents);
         serialized_tab_children.nodes_mut().push(tiled_pane_node);
-    }
-    if !floating_panes_layout.is_empty() {
-        let mut floating_panes_node = KdlNode::new("floating_panes");
-        let mut floating_panes_node_children = KdlDocument::new();
-        for floating_pane in floating_panes_layout {
-            let pane_node = serialize_floating_pane(&floating_pane, pane_contents);
-            floating_panes_node_children.nodes_mut().push(pane_node);
-        }
-        floating_panes_node.set_children(floating_panes_node_children);
-        serialized_tab_children
-            .nodes_mut()
-            .push(floating_panes_node);
     }
 }
 
 fn serialize_tiled_pane(
     layout: &TiledPaneLayout,
-    is_in_stack: bool,
     pane_contents: &mut BTreeMap<String, String>,
 ) -> KdlNode {
     let (command, args) = extract_command_and_args(&layout.run);
-    let (plugin, plugin_config) = extract_plugin_and_config(&layout.run);
     let (edit, _line_number) = extract_edit_and_line_number(&layout.run);
     let cwd = layout.run.as_ref().and_then(|r| r.get_cwd());
     let has_children = layout.external_children_index.is_some() || !layout.children.is_empty();
@@ -235,7 +147,7 @@ fn serialize_tiled_pane(
         &mut tiled_pane_node,
     );
 
-    serialize_tiled_layout_attributes(&layout, is_in_stack, &mut tiled_pane_node);
+    serialize_tiled_layout_attributes(&layout, &mut tiled_pane_node);
     if let Some(ref fg) = layout.default_fg {
         tiled_pane_node
             .entries_mut()
@@ -246,21 +158,14 @@ fn serialize_tiled_pane(
             .entries_mut()
             .push(KdlEntry::new_prop("default_bg", bg.to_owned()));
     }
-    serialize_attention_flags(
-        layout.attention_muted,
-        layout.ignore_output,
-        &mut tiled_pane_node,
-    );
     let has_child_attributes = !layout.children.is_empty()
         || layout.external_children_index.is_some()
         || !args.is_empty()
-        || plugin.is_some()
         || command.is_some();
     if has_child_attributes {
         let mut tiled_pane_node_children = KdlDocument::new();
         serialize_args(args, &mut tiled_pane_node_children);
         serialize_start_suspended(&command, &mut tiled_pane_node_children);
-        serialize_plugin(plugin, plugin_config, &mut tiled_pane_node_children);
         if layout.children.is_empty() && layout.external_children_index.is_some() {
             tiled_pane_node_children
                 .nodes_mut()
@@ -272,8 +177,7 @@ fn serialize_tiled_pane(
                     .nodes_mut()
                     .push(KdlNode::new("children"));
             } else {
-                let is_in_stack = layout.children_are_stacked;
-                let child_pane_node = serialize_tiled_pane(&pane, is_in_stack, pane_contents);
+                let child_pane_node = serialize_tiled_pane(&pane, pane_contents);
                 tiled_pane_node_children.nodes_mut().push(child_pane_node);
             }
         }
@@ -289,34 +193,6 @@ pub fn extract_command_and_args(layout_run: &Option<Run>) -> (Option<String>, Ve
             run_command.args.clone(),
         ),
         _ => (None, vec![]),
-    }
-}
-pub fn extract_plugin_and_config(
-    layout_run: &Option<Run>,
-) -> (Option<String>, Option<PluginUserConfiguration>) {
-    match &layout_run {
-        Some(Run::Plugin(run_plugin_or_alias)) => match run_plugin_or_alias {
-            RunPluginOrAlias::RunPlugin(run_plugin) => (
-                Some(run_plugin.location.display()),
-                Some(run_plugin.configuration.clone()),
-            ),
-            RunPluginOrAlias::Alias(plugin_alias) => {
-                // in this case, the aliases should already be populated by the RunPlugins they
-                // translate to - if they are not, the alias either does not exist or this is some
-                // sort of bug
-                let name = plugin_alias
-                    .run_plugin
-                    .as_ref()
-                    .map(|run_plugin| run_plugin.location.display().to_string())
-                    .unwrap_or_else(|| plugin_alias.name.clone());
-                let configuration = plugin_alias
-                    .run_plugin
-                    .as_ref()
-                    .map(|run_plugin| run_plugin.configuration.clone());
-                (Some(name), configuration)
-            },
-        },
-        _ => (None, None),
     }
 }
 pub fn extract_edit_and_line_number(layout_run: &Option<Run>) -> (Option<String>, Option<usize>) {
@@ -389,49 +265,16 @@ fn serialize_args(args: Vec<String>, pane_node_children: &mut KdlDocument) {
     }
 }
 
-fn serialize_plugin(
-    plugin: Option<String>,
-    plugin_config: Option<PluginUserConfiguration>,
-    pane_node_children: &mut KdlDocument,
-) {
-    if let Some(plugin) = plugin {
-        let mut plugin_node = KdlNode::new("plugin");
-        plugin_node
+fn serialize_tiled_layout_attributes(layout: &TiledPaneLayout, kdl_node: &mut KdlNode) {
+    match layout.split_size {
+        Some(SplitSize::Fixed(size)) => kdl_node
             .entries_mut()
-            .push(KdlEntry::new_prop("location", plugin.to_owned()));
-        if let Some(plugin_config) =
-            plugin_config.and_then(|p| if p.inner().is_empty() { None } else { Some(p) })
-        {
-            let mut plugin_node_children = KdlDocument::new();
-            for (config_key, config_value) in plugin_config.inner() {
-                let mut config_node = KdlNode::new(config_key.to_owned());
-                config_node
-                    .entries_mut()
-                    .push(KdlEntry::new(config_value.to_owned()));
-                plugin_node_children.nodes_mut().push(config_node);
-            }
-            plugin_node.set_children(plugin_node_children);
-        }
-        pane_node_children.nodes_mut().push(plugin_node);
-    }
-}
-
-fn serialize_tiled_layout_attributes(
-    layout: &TiledPaneLayout,
-    is_in_stack: bool,
-    kdl_node: &mut KdlNode,
-) {
-    if !is_in_stack {
-        match layout.split_size {
-            Some(SplitSize::Fixed(size)) => kdl_node
-                .entries_mut()
-                .push(KdlEntry::new_prop("size", KdlValue::Base10(size as i64))),
-            Some(SplitSize::Percent(size)) => kdl_node
-                .entries_mut()
-                .push(KdlEntry::new_prop("size", format!("{size}%"))),
-            None => (),
-        };
-    }
+            .push(KdlEntry::new_prop("size", KdlValue::Base10(size as i64))),
+        Some(SplitSize::Percent(size)) => kdl_node
+            .entries_mut()
+            .push(KdlEntry::new_prop("size", format!("{size}%"))),
+        None => (),
+    };
     if layout.borderless.unwrap_or(false) {
         kdl_node
             .entries_mut()
@@ -444,22 +287,6 @@ fn serialize_tiled_layout_attributes(
                 .push(KdlEntry::new_prop(property_name, value));
         }
     }
-    if layout.children_are_stacked {
-        kdl_node
-            .entries_mut()
-            .push(KdlEntry::new_prop("stacked", KdlValue::Bool(true)));
-        if let Some(direction) = layout.stack_orientation {
-            kdl_node.entries_mut().push(KdlEntry::new_prop(
-                "stack_orientation",
-                direction.to_string(),
-            ));
-        }
-    }
-    if layout.is_expanded_in_stack && is_in_stack {
-        kdl_node
-            .entries_mut()
-            .push(KdlEntry::new_prop("expanded", KdlValue::Bool(true)));
-    }
     if layout.children_split_direction != SplitDirection::default() {
         let direction = match layout.children_split_direction {
             SplitDirection::Horizontal => "horizontal",
@@ -468,92 +295,6 @@ fn serialize_tiled_layout_attributes(
         kdl_node
             .entries_mut()
             .push(KdlEntry::new_prop("split_direction", direction));
-    }
-}
-
-fn serialize_floating_layout_attributes(
-    layout: &FloatingPaneLayout,
-    pane_node_children: &mut KdlDocument,
-) {
-    match layout.height {
-        Some(PercentOrFixed::Fixed(fixed_height)) => {
-            let mut node = KdlNode::new("height");
-            node.entries_mut()
-                .push(KdlEntry::new(KdlValue::Base10(fixed_height as i64)));
-            pane_node_children.nodes_mut().push(node);
-        },
-        Some(PercentOrFixed::Percent(percent)) => {
-            let mut node = KdlNode::new("height");
-            node.entries_mut()
-                .push(KdlEntry::new(format!("{}%", percent)));
-            pane_node_children.nodes_mut().push(node);
-        },
-        None => {},
-    }
-    match layout.width {
-        Some(PercentOrFixed::Fixed(fixed_width)) => {
-            let mut node = KdlNode::new("width");
-            node.entries_mut()
-                .push(KdlEntry::new(KdlValue::Base10(fixed_width as i64)));
-            pane_node_children.nodes_mut().push(node);
-        },
-        Some(PercentOrFixed::Percent(percent)) => {
-            let mut node = KdlNode::new("width");
-            node.entries_mut()
-                .push(KdlEntry::new(format!("{}%", percent)));
-            pane_node_children.nodes_mut().push(node);
-        },
-        None => {},
-    }
-    match layout.x {
-        Some(PercentOrFixed::Fixed(fixed_x)) => {
-            let mut node = KdlNode::new("x");
-            node.entries_mut()
-                .push(KdlEntry::new(KdlValue::Base10(fixed_x as i64)));
-            pane_node_children.nodes_mut().push(node);
-        },
-        Some(PercentOrFixed::Percent(percent)) => {
-            let mut node = KdlNode::new("x");
-            node.entries_mut()
-                .push(KdlEntry::new(format!("{}%", percent)));
-            pane_node_children.nodes_mut().push(node);
-        },
-        None => {},
-    }
-    match layout.y {
-        Some(PercentOrFixed::Fixed(fixed_y)) => {
-            let mut node = KdlNode::new("y");
-            node.entries_mut()
-                .push(KdlEntry::new(KdlValue::Base10(fixed_y as i64)));
-            pane_node_children.nodes_mut().push(node);
-        },
-        Some(PercentOrFixed::Percent(percent)) => {
-            let mut node = KdlNode::new("y");
-            node.entries_mut()
-                .push(KdlEntry::new(format!("{}%", percent)));
-            pane_node_children.nodes_mut().push(node);
-        },
-        None => {},
-    }
-    match layout.pinned {
-        Some(true) => {
-            let mut node = KdlNode::new("pinned");
-            node.entries_mut().push(KdlEntry::new(KdlValue::Bool(true)));
-            pane_node_children.nodes_mut().push(node);
-        },
-        _ => {},
-    }
-    if layout.borderless.unwrap_or(false) {
-        let mut node = KdlNode::new("borderless");
-        node.entries_mut().push(KdlEntry::new(KdlValue::Bool(true)));
-        pane_node_children.nodes_mut().push(node);
-    }
-    if let Some(border_style) = layout.border_style.as_ref() {
-        for (property_name, value) in border_style_properties(border_style) {
-            let mut node = KdlNode::new(property_name);
-            node.entries_mut().push(KdlEntry::new(value));
-            pane_node_children.nodes_mut().push(node);
-        }
     }
 }
 
@@ -598,123 +339,18 @@ fn escape_dollar_signs(value: &str) -> String {
 }
 
 fn serialize_new_tab_template(
-    new_tab_template: Option<(TiledPaneLayout, Vec<FloatingPaneLayout>)>,
+    new_tab_template: Option<TiledPaneLayout>,
     pane_contents: &mut BTreeMap<String, String>,
     layout_children_node: &mut KdlDocument,
 ) {
-    if let Some((tiled_panes, floating_panes)) = new_tab_template {
+    if let Some(tiled_panes) = new_tab_template {
         let tiled_panes = tiled_panes_to_serialize(tiled_panes);
         let mut new_tab_template_node = KdlNode::new("new_tab_template");
         let mut new_tab_template_children = KdlDocument::new();
 
-        serialize_tiled_and_floating_panes(
-            &tiled_panes,
-            floating_panes,
-            pane_contents,
-            &mut new_tab_template_children,
-        );
+        serialize_tiled_panes(&tiled_panes, pane_contents, &mut new_tab_template_children);
         new_tab_template_node.set_children(new_tab_template_children);
         layout_children_node.nodes_mut().push(new_tab_template_node);
-    }
-}
-
-fn serialize_swap_tiled_layouts(
-    swap_tiled_layouts: Vec<SwapTiledLayout>,
-    pane_contents: &mut BTreeMap<String, String>,
-    layout_node_children: &mut KdlDocument,
-) {
-    for swap_tiled_layout in swap_tiled_layouts {
-        let mut swap_tiled_layout_node = KdlNode::new("swap_tiled_layout");
-        let mut swap_tiled_layout_node_children = KdlDocument::new();
-        let swap_tiled_layout_name = swap_tiled_layout.1;
-        if let Some(name) = swap_tiled_layout_name {
-            swap_tiled_layout_node
-                .entries_mut()
-                .push(KdlEntry::new_prop("name", name.to_owned()));
-        }
-
-        for (layout_constraint, tiled_panes_layout) in swap_tiled_layout.0 {
-            let tiled_panes_layout = tiled_panes_to_serialize(tiled_panes_layout);
-            let mut layout_step_node = KdlNode::new("tab");
-            let mut layout_step_node_children = KdlDocument::new();
-            if let Some(layout_constraint_entry) = serialize_layout_constraint(layout_constraint) {
-                layout_step_node.entries_mut().push(layout_constraint_entry);
-            }
-
-            serialize_tiled_and_floating_panes(
-                &tiled_panes_layout,
-                vec![],
-                pane_contents,
-                &mut layout_step_node_children,
-            );
-            layout_step_node.set_children(layout_step_node_children);
-            swap_tiled_layout_node_children
-                .nodes_mut()
-                .push(layout_step_node);
-        }
-        swap_tiled_layout_node.set_children(swap_tiled_layout_node_children);
-        layout_node_children
-            .nodes_mut()
-            .push(swap_tiled_layout_node);
-    }
-}
-
-fn serialize_layout_constraint(layout_constraint: LayoutConstraint) -> Option<KdlEntry> {
-    match layout_constraint {
-        LayoutConstraint::MaxPanes(max_panes) => Some(KdlEntry::new_prop(
-            "max_panes",
-            KdlValue::Base10(max_panes as i64),
-        )),
-        LayoutConstraint::MinPanes(min_panes) => Some(KdlEntry::new_prop(
-            "min_panes",
-            KdlValue::Base10(min_panes as i64),
-        )),
-        LayoutConstraint::ExactPanes(exact_panes) => Some(KdlEntry::new_prop(
-            "exact_panes",
-            KdlValue::Base10(exact_panes as i64),
-        )),
-        LayoutConstraint::NoConstraint => None,
-    }
-}
-
-fn serialize_swap_floating_layouts(
-    swap_floating_layouts: Vec<SwapFloatingLayout>,
-    pane_contents: &mut BTreeMap<String, String>,
-    layout_children_node: &mut KdlDocument,
-) {
-    for swap_floating_layout in swap_floating_layouts {
-        let mut swap_floating_layout_node = KdlNode::new("swap_floating_layout");
-        let mut swap_floating_layout_node_children = KdlDocument::new();
-        let swap_floating_layout_name = swap_floating_layout.1;
-        if let Some(name) = swap_floating_layout_name {
-            swap_floating_layout_node
-                .entries_mut()
-                .push(KdlEntry::new_prop("name", name.to_owned()));
-        }
-
-        for (layout_constraint, floating_panes_layout) in swap_floating_layout.0 {
-            let mut layout_step_node = KdlNode::new("floating_panes");
-            let mut layout_step_node_children = KdlDocument::new();
-            if let Some(layout_constraint_entry) = serialize_layout_constraint(layout_constraint) {
-                layout_step_node.entries_mut().push(layout_constraint_entry);
-            }
-
-            for floating_pane_layout in floating_panes_layout {
-                let floating_pane_node =
-                    serialize_floating_pane(&floating_pane_layout, pane_contents);
-                layout_step_node_children
-                    .nodes_mut()
-                    .push(floating_pane_node);
-            }
-            layout_step_node.set_children(layout_step_node_children);
-            swap_floating_layout_node_children
-                .nodes_mut()
-                .push(layout_step_node);
-        }
-        swap_floating_layout_node.set_children(swap_floating_layout_node_children);
-        layout_children_node
-            .nodes_mut()
-            .push(swap_floating_layout_node);
     }
 }
 
@@ -725,15 +361,10 @@ fn serialize_multiple_tabs(
     let mut serialized_tabs: Vec<KdlNode> = vec![];
     for (tab_name, tab_layout_manifest) in tabs {
         let tiled_panes = tab_layout_manifest.tiled_panes;
-        let floating_panes = tab_layout_manifest.floating_panes;
-        let hide_floating_panes = tab_layout_manifest.hide_floating_panes;
         let serialized = serialize_tab(
             tab_name.clone(),
             tab_layout_manifest.is_focused,
-            hide_floating_panes,
-            tab_layout_manifest.attention_muted,
             &tiled_panes,
-            &floating_panes,
             pane_contents,
         );
         if let Some(serialized) = serialized {
@@ -745,162 +376,43 @@ fn serialize_multiple_tabs(
     Ok(serialized_tabs)
 }
 
-fn serialize_floating_pane(
-    layout: &FloatingPaneLayout,
-    pane_contents: &mut BTreeMap<String, String>,
-) -> KdlNode {
-    let mut floating_pane_node = KdlNode::new("pane");
-    let mut floating_pane_node_children = KdlDocument::new();
-    let (command, args) = extract_command_and_args(&layout.run);
-    let (plugin, plugin_config) = extract_plugin_and_config(&layout.run);
-    let (edit, _line_number) = extract_edit_and_line_number(&layout.run);
-    let cwd = layout.run.as_ref().and_then(|r| r.get_cwd());
-    let has_children = false;
-    serialize_pane_title_and_attributes(
-        &command,
-        &edit,
-        &layout.name,
-        cwd,
-        layout.focus,
-        &layout.pane_initial_contents,
-        pane_contents,
-        has_children,
-        &mut floating_pane_node,
-    );
-    if let Some(ref fg) = layout.default_fg {
-        floating_pane_node
-            .entries_mut()
-            .push(KdlEntry::new_prop("default_fg", fg.to_owned()));
-    }
-    if let Some(ref bg) = layout.default_bg {
-        floating_pane_node
-            .entries_mut()
-            .push(KdlEntry::new_prop("default_bg", bg.to_owned()));
-    }
-    serialize_attention_flags(
-        layout.attention_muted,
-        layout.ignore_output,
-        &mut floating_pane_node,
-    );
-    serialize_start_suspended(&command, &mut floating_pane_node_children);
-    serialize_floating_layout_attributes(&layout, &mut floating_pane_node_children);
-    serialize_args(args, &mut floating_pane_node_children);
-    serialize_plugin(plugin, plugin_config, &mut floating_pane_node_children);
-    floating_pane_node.set_children(floating_pane_node_children);
-    floating_pane_node
-}
-
-fn stack_layout_from_manifest(
-    geoms: &Vec<PaneLayoutManifest>,
-    split_size: Option<SplitSize>,
-) -> Option<TiledPaneLayout> {
-    let mut children_stacks: HashMap<usize, Vec<PaneLayoutManifest>> = HashMap::new();
-    for p in geoms {
-        if let Some(stack_id) = p.geom.stacked {
-            children_stacks
-                .entry(stack_id)
-                .or_insert_with(Default::default)
-                .push(p.clone());
-        }
-    }
-    let mut stack_nodes = vec![];
-    for (_stack_id, mut stacked_panes) in children_stacks.into_iter() {
-        stacked_panes.sort_by_key(|p| p.geom.y);
-        stack_nodes.push(TiledPaneLayout {
-            split_size,
-            children: stacked_panes
-                .iter()
-                .map(|p| tiled_pane_layout_from_manifest(Some(p), None))
-                .collect(),
-            children_are_stacked: true,
-            stack_orientation: stacked_panes.iter().find_map(|pane| pane.stack_orientation),
-            ..Default::default()
-        })
-    }
-    if stack_nodes.len() == 1 {
-        // if there's only one stack, we return it without a wrapper
-        stack_nodes.iter().next().cloned()
-    } else {
-        // here there is more than one stack, so we wrap it in a logical container node
-        Some(TiledPaneLayout {
-            split_size,
-            children: stack_nodes,
-            ..Default::default()
-        })
-    }
-}
-
-fn serialize_attention_flags(
-    attention_muted: Option<bool>,
-    ignore_output: Option<bool>,
-    node: &mut KdlNode,
-) {
-    if attention_muted == Some(true) {
-        node.entries_mut()
-            .push(KdlEntry::new_prop("attention_muted", KdlValue::Bool(true)));
-    }
-    if ignore_output == Some(true) {
-        node.entries_mut()
-            .push(KdlEntry::new_prop("ignore_output", KdlValue::Bool(true)));
-    }
-}
-
 fn tiled_pane_layout_from_manifest(
     manifest: Option<&PaneLayoutManifest>,
     split_size: Option<SplitSize>,
 ) -> TiledPaneLayout {
-    let (
-        run,
-        borderless,
-        is_expanded_in_stack,
-        name,
-        focus,
-        pane_initial_contents,
-        default_fg,
-        default_bg,
-        border_style,
-        attention_muted,
-        ignore_output,
-    ) = manifest
-        .map(|g| {
-            let mut run = g.run.clone();
-            if let Some(cwd) = &g.cwd {
-                if let Some(run) = run.as_mut() {
-                    run.add_cwd(cwd);
-                } else {
-                    run = Some(Run::Cwd(cwd.clone()));
+    let (run, borderless, name, focus, pane_initial_contents, default_fg, default_bg, border_style) =
+        manifest
+            .map(|g| {
+                let mut run = g.run.clone();
+                if let Some(cwd) = &g.cwd {
+                    if let Some(run) = run.as_mut() {
+                        run.add_cwd(cwd);
+                    } else {
+                        run = Some(Run::Cwd(cwd.clone()));
+                    }
                 }
-            }
-            (
-                run,
-                Some(g.is_borderless),
-                g.geom.is_stacked() && g.geom.rows.inner > 1,
-                g.title.clone(),
-                Some(g.is_focused),
-                g.pane_contents.clone(),
-                g.default_fg.clone(),
-                g.default_bg.clone(),
-                g.border_style,
-                g.attention_muted.then_some(true),
-                g.ignore_output.then_some(true),
-            )
-        })
-        .unwrap_or((
-            None, None, false, None, None, None, None, None, None, None, None,
-        ));
+                (
+                    run,
+                    Some(g.is_borderless),
+                    g.title.clone(),
+                    Some(g.is_focused),
+                    g.pane_contents.clone(),
+                    g.default_fg.clone(),
+                    g.default_bg.clone(),
+                    g.border_style,
+                )
+            })
+            .unwrap_or((None, None, None, None, None, None, None, None));
     TiledPaneLayout {
         split_size,
         run,
         borderless,
-        is_expanded_in_stack,
         name,
         focus,
         pane_initial_contents,
         default_fg,
         default_bg,
         border_style,
-        attention_muted,
-        ignore_output,
         ..Default::default()
     }
 }
@@ -914,9 +426,11 @@ fn get_tiled_panes_layout_from_panegeoms(
         Some(x) => x,
         None => {
             if geoms.len() > 1 {
-                // this can only happen if all geoms belong to one or more stacks
-                // since stack splits are discounted in the get_splits method
-                return stack_layout_from_manifest(geoms, split_size);
+                // the panes could not be divided along a single split line
+                return Some(TiledPaneLayout {
+                    split_size,
+                    ..Default::default()
+                });
             } else {
                 return Some(tiled_pane_layout_from_manifest(
                     geoms.iter().next(),
@@ -965,70 +479,12 @@ fn get_tiled_panes_layout_from_panegeoms(
             },
         }
     }
-    let children_are_stacked = children_split_direction == SplitDirection::Horizontal
-        && all_geoms_are_from_the_same_stack(&new_geoms);
     Some(TiledPaneLayout {
         children_split_direction,
         split_size,
         children,
-        children_are_stacked,
-        stack_orientation: if children_are_stacked {
-            geoms.iter().find_map(|pane| pane.stack_orientation)
-        } else {
-            None
-        },
         ..Default::default()
     })
-}
-
-fn all_geoms_are_from_the_same_stack(manifests: &Vec<Vec<PaneLayoutManifest>>) -> bool {
-    let mut stack_ids = HashSet::new();
-    for manifest_group in manifests {
-        for pane_layout_manifest in manifest_group {
-            stack_ids.insert(pane_layout_manifest.geom.stacked);
-        }
-    }
-    stack_ids.len() == 1 && !stack_ids.contains(&None)
-}
-
-fn get_floating_panes_layout_from_panegeoms(
-    manifests: &Vec<PaneLayoutManifest>,
-) -> Vec<FloatingPaneLayout> {
-    manifests
-        .iter()
-        .map(|m| {
-            let mut run = m.run.clone();
-            if let Some(cwd) = &m.cwd {
-                run.as_mut().map(|r| r.add_cwd(cwd));
-            }
-            FloatingPaneLayout {
-                name: m.title.clone(),
-                height: Some(at_least_one(m.geom.rows.into())),
-                width: Some(at_least_one(m.geom.cols.into())),
-                x: Some(PercentOrFixed::Fixed(m.geom.x)),
-                y: Some(PercentOrFixed::Fixed(m.geom.y)),
-                pinned: Some(m.geom.is_pinned),
-                run,
-                focus: Some(m.is_focused),
-                already_running: false,
-                pane_initial_contents: m.pane_contents.clone(),
-                logical_position: None,
-                borderless: Some(m.is_borderless),
-                default_fg: m.default_fg.clone(),
-                default_bg: m.default_bg.clone(),
-                border_style: m.border_style,
-                attention_muted: m.attention_muted.then_some(true),
-                ignore_output: m.ignore_output.then_some(true),
-            }
-        })
-        .collect()
-}
-
-fn at_least_one(size: PercentOrFixed) -> PercentOrFixed {
-    match size {
-        PercentOrFixed::Percent(percent) => PercentOrFixed::Percent(percent.max(1)),
-        PercentOrFixed::Fixed(fixed) => PercentOrFixed::Fixed(fixed.max(1)),
-    }
 }
 
 fn get_x_lims(geoms: &Vec<PaneLayoutManifest>) -> Option<(usize, usize)> {
@@ -1128,35 +584,7 @@ fn get_row_splits(
 ) -> Vec<usize> {
     let max_cols = x_max - x_min;
     let mut splits = Vec::new();
-    let mut sorted_geoms = geoms.clone();
-    sorted_geoms.sort_by_key(|g| g.geom.y);
-
-    //  here we make sure the various panes in all the stacks aren't counted as splits, since
-    //  stacked panes must always stay togethyer - we group them into one "geom" for the purposes
-    //  of figuring out their splits
-    let mut stack_geoms: HashMap<usize, Vec<PaneLayoutManifest>> = HashMap::new();
-    let mut all_geoms = vec![];
-    for pane_layout_manifest in sorted_geoms.drain(..) {
-        if let Some(stack_id) = pane_layout_manifest.geom.stacked {
-            stack_geoms
-                .entry(stack_id)
-                .or_insert_with(Default::default)
-                .push(pane_layout_manifest)
-        } else {
-            all_geoms.push(pane_layout_manifest);
-        }
-    }
-    for (_stack_id, mut geoms_in_stack) in stack_geoms.into_iter() {
-        let mut geom_of_whole_stack = geoms_in_stack.remove(0);
-        if let Some(last_geom) = geoms_in_stack.last() {
-            geom_of_whole_stack
-                .geom
-                .rows
-                .set_inner(last_geom.geom.y + last_geom.geom.rows.as_usize())
-        }
-        all_geoms.push(geom_of_whole_stack);
-    }
-
+    let mut all_geoms = geoms.clone();
     all_geoms.sort_by_key(|g| g.geom.y);
 
     for y in all_geoms.iter().map(|g| g.geom.y) {
@@ -1283,7 +711,7 @@ mod tests {
     use expect_test::expect;
     use insta::assert_snapshot;
     use serde_json::Value;
-    use std::collections::HashMap;
+
     const PANEGEOMS_JSON: &[&[&str]] = &[
         &[
             r#"{ "x": 0, "y": 1, "rows": { "constraint": "Percent(100.0)", "inner": 43 }, "cols": { "constraint": "Percent(100.0)", "inner": 211 }, "is_stacked": false }"#,
@@ -1519,8 +947,6 @@ mod tests {
                     y: 0,
                     rows: Dimension::fixed(10),
                     cols: Dimension::fixed(10),
-                    stacked: None,
-                    is_pinned: false,
                     logical_position: None,
                 },
                 ..Default::default()
@@ -1546,67 +972,13 @@ mod tests {
     }
 
     #[test]
-    fn can_serialize_tab_with_a_single_tiled_pane_and_a_floating_pane() {
-        let tab_layout_manifest = TabLayoutManifest {
-            tiled_panes: vec![PaneLayoutManifest {
-                title: Some("my-only-tiled-pane".to_owned()),
-                geom: PaneGeom {
-                    x: 0,
-                    y: 0,
-                    rows: Dimension::fixed(10),
-                    cols: Dimension::fixed(10),
-                    stacked: None,
-                    is_pinned: false,
-                    logical_position: None,
-                },
-                ..Default::default()
-            }],
-            floating_panes: vec![PaneLayoutManifest {
-                title: Some("my-floating-pane".to_owned()),
-                geom: PaneGeom {
-                    x: 1,
-                    y: 1,
-                    rows: Dimension::fixed(5),
-                    cols: Dimension::fixed(5),
-                    stacked: None,
-                    is_pinned: false,
-                    logical_position: None,
-                },
-                ..Default::default()
-            }],
-            ..Default::default()
-        };
-        let global_layout_manifest = GlobalLayoutManifest {
-            tabs: vec![("Tab #1".to_owned(), tab_layout_manifest)],
-            ..Default::default()
-        };
-        let kdl = serialize_session_layout(global_layout_manifest).unwrap();
-        expect![[r#"
-            layout {
-                tab name="Tab #1" {
-                    pane name="my-only-tiled-pane"
-                    floating_panes {
-                        pane name="my-floating-pane" {
-                            height 5
-                            width 5
-                            x 1
-                            y 1
-                        }
-                    }
-                }
-            }
-        "#]]
-        .assert_eq(&kdl.0);
-    }
-
-    #[test]
     fn can_serialize_new_tab_template_with_a_single_pane() {
         let tiled_panes_layout = TiledPaneLayout {
             name: Some("my-only-template-pane".to_owned()),
             ..Default::default()
         };
         let mut default_layout = Layout::default();
-        default_layout.template = Some((tiled_panes_layout, vec![]));
+        default_layout.template = Some(tiled_panes_layout);
         let global_layout_manifest = GlobalLayoutManifest {
             default_layout: Box::new(default_layout),
             ..Default::default()
@@ -1616,33 +988,6 @@ mod tests {
             layout {
                 new_tab_template {
                     pane name="my-only-template-pane"
-                }
-            }
-        "#]]
-        .assert_eq(&kdl.0);
-    }
-
-    #[test]
-    fn can_serialize_swap_tiled_layout_with_a_single_pane() {
-        let tiled_panes_layout = TiledPaneLayout {
-            name: Some("my-only-swap-pane".to_owned()),
-            ..Default::default()
-        };
-        let mut swap_tiled_layout = BTreeMap::new();
-        swap_tiled_layout.insert(LayoutConstraint::NoConstraint, tiled_panes_layout);
-        let mut default_layout = Layout::default();
-        default_layout.swap_tiled_layouts = vec![(swap_tiled_layout, Some("my-swap".to_owned()))];
-        let global_layout_manifest = GlobalLayoutManifest {
-            default_layout: Box::new(default_layout),
-            ..Default::default()
-        };
-        let kdl = serialize_session_layout(global_layout_manifest).unwrap();
-        expect![[r#"
-            layout {
-                swap_tiled_layout name="my-swap" {
-                    tab {
-                        pane name="my-only-swap-pane"
-                    }
                 }
             }
         "#]]
@@ -1672,25 +1017,8 @@ mod tests {
         assert_snapshot!(kdl.0);
     }
     #[test]
-    fn can_serialize_tab_hide_floating_panes() {
-        let tab_layout_manifest = TabLayoutManifest {
-            hide_floating_panes: true,
-            ..Default::default()
-        };
-        let global_layout_manifest = GlobalLayoutManifest {
-            tabs: vec![("Tab #1".to_owned(), tab_layout_manifest)],
-            ..Default::default()
-        };
-        let kdl = serialize_session_layout(global_layout_manifest).unwrap();
-        assert_snapshot!(kdl.0);
-    }
-    #[test]
     fn can_serialize_tab_with_tiled_panes() {
         use crate::input::command::RunCommand;
-        use crate::input::layout::RunPlugin;
-        let mut plugin_configuration = BTreeMap::new();
-        plugin_configuration.insert("key 1\"\\".to_owned(), "val 1\"\\".to_owned());
-        plugin_configuration.insert("key 2\"\\".to_owned(), "val 2\"\\".to_owned());
         let tab_layout_manifest = TabLayoutManifest {
             tiled_panes: vec![
                 PaneLayoutManifest {
@@ -1699,8 +1027,6 @@ mod tests {
                         y: 0,
                         rows: Dimension::fixed(10),
                         cols: Dimension::fixed(10),
-                        stacked: None,
-                        is_pinned: false,
                         logical_position: None,
                     },
                     ..Default::default()
@@ -1712,8 +1038,6 @@ mod tests {
                         y: 10,
                         rows: Dimension::fixed(10),
                         cols: Dimension::fixed(10),
-                        stacked: None,
-                        is_pinned: false,
                         logical_position: None,
                     },
                     ..Default::default()
@@ -1729,8 +1053,6 @@ mod tests {
                         y: 20,
                         rows: Dimension::fixed(10),
                         cols: Dimension::fixed(10),
-                        stacked: None,
-                        is_pinned: false,
                         logical_position: None,
                     },
                     ..Default::default()
@@ -1745,8 +1067,6 @@ mod tests {
                         y: 30,
                         rows: Dimension::fixed(10),
                         cols: Dimension::fixed(10),
-                        stacked: None,
-                        is_pinned: false,
                         logical_position: None,
                     },
                     ..Default::default()
@@ -1766,40 +1086,6 @@ mod tests {
                         y: 40,
                         rows: Dimension::fixed(10),
                         cols: Dimension::fixed(10),
-                        stacked: None,
-                        is_pinned: false,
-                        logical_position: None,
-                    },
-                    ..Default::default()
-                },
-                PaneLayoutManifest {
-                    run: Some(Run::Plugin(RunPluginOrAlias::RunPlugin(
-                        RunPlugin::from_url("file:/tmp/\"my/cool cwd/plugin.wasm").unwrap(),
-                    ))),
-                    geom: PaneGeom {
-                        x: 0,
-                        y: 50,
-                        rows: Dimension::fixed(10),
-                        cols: Dimension::fixed(10),
-                        stacked: None,
-                        is_pinned: false,
-                        logical_position: None,
-                    },
-                    ..Default::default()
-                },
-                PaneLayoutManifest {
-                    run: Some(Run::Plugin(RunPluginOrAlias::RunPlugin(
-                        RunPlugin::from_url("file:/tmp/\"my/cool cwd/plugin.wasm")
-                            .unwrap()
-                            .with_configuration(plugin_configuration),
-                    ))),
-                    geom: PaneGeom {
-                        x: 0,
-                        y: 60,
-                        rows: Dimension::fixed(10),
-                        cols: Dimension::fixed(10),
-                        stacked: None,
-                        is_pinned: false,
                         logical_position: None,
                     },
                     ..Default::default()
@@ -1808,11 +1094,9 @@ mod tests {
                     is_borderless: true,
                     geom: PaneGeom {
                         x: 0,
-                        y: 70,
+                        y: 50,
                         rows: Dimension::fixed(10),
                         cols: Dimension::fixed(10),
-                        stacked: None,
-                        is_pinned: false,
                         logical_position: None,
                     },
                     ..Default::default()
@@ -1823,11 +1107,9 @@ mod tests {
                     pane_contents: Some("can has pane contents".to_owned()),
                     geom: PaneGeom {
                         x: 0,
-                        y: 80,
+                        y: 60,
                         rows: Dimension::fixed(10),
                         cols: Dimension::fixed(10),
-                        stacked: None,
-                        is_pinned: false,
                         logical_position: None,
                     },
                     ..Default::default()
@@ -1843,499 +1125,6 @@ mod tests {
         assert_snapshot!(kdl.0);
     }
     #[test]
-    fn can_serialize_tab_with_floating_panes() {
-        use crate::input::command::RunCommand;
-        use crate::input::layout::RunPlugin;
-        let mut plugin_configuration = BTreeMap::new();
-        plugin_configuration.insert("key 1\"\\".to_owned(), "val 1\"\\".to_owned());
-        plugin_configuration.insert("key 2\"\\".to_owned(), "val 2\"\\".to_owned());
-        let tab_layout_manifest = TabLayoutManifest {
-            floating_panes: vec![
-                PaneLayoutManifest {
-                    geom: PaneGeom {
-                        x: 0,
-                        y: 0,
-                        rows: Dimension::fixed(10),
-                        cols: Dimension::fixed(10),
-                        stacked: None,
-                        is_pinned: false,
-                        logical_position: None,
-                    },
-                    ..Default::default()
-                },
-                PaneLayoutManifest {
-                    run: Some(Run::Cwd(PathBuf::from("/tmp/\"my/cool cwd"))),
-                    geom: PaneGeom {
-                        x: 0,
-                        y: 10,
-                        rows: Dimension::fixed(10),
-                        cols: Dimension::fixed(10),
-                        stacked: None,
-                        is_pinned: false,
-                        logical_position: None,
-                    },
-                    ..Default::default()
-                },
-                PaneLayoutManifest {
-                    run: Some(Run::EditFile(
-                        PathBuf::from("/tmp/\"my/cool cwd/my-file"),
-                        None,
-                        None,
-                    )),
-                    geom: PaneGeom {
-                        x: 0,
-                        y: 20,
-                        rows: Dimension::fixed(10),
-                        cols: Dimension::fixed(10),
-                        stacked: None,
-                        is_pinned: false,
-                        logical_position: None,
-                    },
-                    ..Default::default()
-                },
-                PaneLayoutManifest {
-                    run: Some(Run::Command(RunCommand {
-                        command: PathBuf::from("/tmp/\"my/cool cwd/command.sh"),
-                        ..Default::default()
-                    })),
-                    geom: PaneGeom {
-                        x: 0,
-                        y: 30,
-                        rows: Dimension::fixed(10),
-                        cols: Dimension::fixed(10),
-                        stacked: None,
-                        is_pinned: false,
-                        logical_position: None,
-                    },
-                    ..Default::default()
-                },
-                PaneLayoutManifest {
-                    run: Some(Run::Command(RunCommand {
-                        command: PathBuf::from("/tmp/\"my/cool cwd/command.sh"),
-                        args: vec![
-                            "--arg1".to_owned(),
-                            "arg\"2".to_owned(),
-                            "arg > \\3".to_owned(),
-                        ],
-                        ..Default::default()
-                    })),
-                    geom: PaneGeom {
-                        x: 0,
-                        y: 40,
-                        rows: Dimension::fixed(10),
-                        cols: Dimension::fixed(10),
-                        stacked: None,
-                        is_pinned: false,
-                        logical_position: None,
-                    },
-                    ..Default::default()
-                },
-                PaneLayoutManifest {
-                    run: Some(Run::Plugin(RunPluginOrAlias::RunPlugin(
-                        RunPlugin::from_url("file:/tmp/\"my/cool cwd/plugin.wasm").unwrap(),
-                    ))),
-                    geom: PaneGeom {
-                        x: 0,
-                        y: 50,
-                        rows: Dimension::fixed(10),
-                        cols: Dimension::fixed(10),
-                        stacked: None,
-                        is_pinned: false,
-                        logical_position: None,
-                    },
-                    ..Default::default()
-                },
-                PaneLayoutManifest {
-                    run: Some(Run::Plugin(RunPluginOrAlias::RunPlugin(
-                        RunPlugin::from_url("file:/tmp/\"my/cool cwd/plugin.wasm")
-                            .unwrap()
-                            .with_configuration(plugin_configuration),
-                    ))),
-                    geom: PaneGeom {
-                        x: 0,
-                        y: 60,
-                        rows: Dimension::fixed(10),
-                        cols: Dimension::fixed(10),
-                        stacked: None,
-                        is_pinned: false,
-                        logical_position: None,
-                    },
-                    ..Default::default()
-                },
-                PaneLayoutManifest {
-                    // note that in this case, `is_borderless` should be ignored because this is a
-                    // floating pane
-                    is_borderless: true,
-                    geom: PaneGeom {
-                        x: 0,
-                        y: 70,
-                        rows: Dimension::fixed(10),
-                        cols: Dimension::fixed(10),
-                        stacked: None,
-                        is_pinned: false,
-                        logical_position: None,
-                    },
-                    ..Default::default()
-                },
-                PaneLayoutManifest {
-                    title: Some("my cool \\ \"pane_title\"".to_owned()),
-                    is_focused: true,
-                    pane_contents: Some("can has pane contents".to_owned()),
-                    geom: PaneGeom {
-                        x: 0,
-                        y: 80,
-                        rows: Dimension::fixed(10),
-                        cols: Dimension::fixed(10),
-                        stacked: None,
-                        is_pinned: false,
-                        logical_position: None,
-                    },
-                    ..Default::default()
-                },
-            ],
-            ..Default::default()
-        };
-        let global_layout_manifest = GlobalLayoutManifest {
-            tabs: vec![(
-                "Tab with \"floating panes\"".to_owned(),
-                tab_layout_manifest,
-            )],
-            ..Default::default()
-        };
-        let kdl = serialize_session_layout(global_layout_manifest).unwrap();
-        assert_snapshot!(kdl.0);
-    }
-    #[test]
-    fn can_serialize_tab_with_stacked_panes() {
-        let tab_layout_manifest = TabLayoutManifest {
-            tiled_panes: vec![
-                PaneLayoutManifest {
-                    geom: PaneGeom {
-                        x: 0,
-                        y: 0,
-                        rows: Dimension::fixed(1),
-                        cols: Dimension::fixed(10),
-                        stacked: Some(0),
-                        is_pinned: false,
-                        logical_position: None,
-                    },
-                    ..Default::default()
-                },
-                PaneLayoutManifest {
-                    geom: PaneGeom {
-                        x: 0,
-                        y: 1,
-                        rows: Dimension::fixed(10),
-                        cols: Dimension::fixed(10),
-                        stacked: Some(0),
-                        is_pinned: false,
-                        logical_position: None,
-                    },
-                    ..Default::default()
-                },
-                PaneLayoutManifest {
-                    geom: PaneGeom {
-                        x: 0,
-                        y: 11,
-                        rows: Dimension::fixed(1),
-                        cols: Dimension::fixed(10),
-                        stacked: Some(0),
-                        is_pinned: false,
-                        logical_position: None,
-                    },
-                    ..Default::default()
-                },
-            ],
-            ..Default::default()
-        };
-        let global_layout_manifest = GlobalLayoutManifest {
-            tabs: vec![("Tab with \"stacked panes\"".to_owned(), tab_layout_manifest)],
-            ..Default::default()
-        };
-        let kdl = serialize_session_layout(global_layout_manifest).unwrap();
-        assert_snapshot!(kdl.0);
-    }
-    #[test]
-    fn can_serialize_tab_with_multiple_stacked_panes_in_the_same_node() {
-        let tab_layout_manifest = TabLayoutManifest {
-            tiled_panes: vec![
-                PaneLayoutManifest {
-                    geom: PaneGeom {
-                        x: 0,
-                        y: 0,
-                        rows: Dimension::fixed(1),
-                        cols: Dimension::fixed(10),
-                        stacked: Some(0),
-                        is_pinned: false,
-                        logical_position: None,
-                    },
-                    ..Default::default()
-                },
-                PaneLayoutManifest {
-                    geom: PaneGeom {
-                        x: 0,
-                        y: 1,
-                        rows: Dimension::fixed(10),
-                        cols: Dimension::fixed(10),
-                        stacked: Some(0),
-                        is_pinned: false,
-                        logical_position: None,
-                    },
-                    ..Default::default()
-                },
-                PaneLayoutManifest {
-                    geom: PaneGeom {
-                        x: 0,
-                        y: 11,
-                        rows: Dimension::fixed(1),
-                        cols: Dimension::fixed(10),
-                        stacked: Some(0),
-                        is_pinned: false,
-                        logical_position: None,
-                    },
-                    ..Default::default()
-                },
-                PaneLayoutManifest {
-                    geom: PaneGeom {
-                        x: 0,
-                        y: 12,
-                        rows: Dimension::fixed(10),
-                        cols: Dimension::fixed(10),
-                        stacked: None,
-                        is_pinned: false,
-                        logical_position: None,
-                    },
-                    ..Default::default()
-                },
-                PaneLayoutManifest {
-                    geom: PaneGeom {
-                        x: 0,
-                        y: 22,
-                        rows: Dimension::fixed(1),
-                        cols: Dimension::fixed(10),
-                        stacked: Some(1),
-                        is_pinned: false,
-                        logical_position: None,
-                    },
-                    ..Default::default()
-                },
-                PaneLayoutManifest {
-                    geom: PaneGeom {
-                        x: 0,
-                        y: 23,
-                        rows: Dimension::fixed(10),
-                        cols: Dimension::fixed(10),
-                        stacked: Some(1),
-                        is_pinned: false,
-                        logical_position: None,
-                    },
-                    ..Default::default()
-                },
-                PaneLayoutManifest {
-                    geom: PaneGeom {
-                        x: 0,
-                        y: 33,
-                        rows: Dimension::fixed(1),
-                        cols: Dimension::fixed(10),
-                        stacked: Some(1),
-                        is_pinned: false,
-                        logical_position: None,
-                    },
-                    ..Default::default()
-                },
-            ],
-            ..Default::default()
-        };
-        let global_layout_manifest = GlobalLayoutManifest {
-            tabs: vec![("Tab with \"stacked panes\"".to_owned(), tab_layout_manifest)],
-            ..Default::default()
-        };
-        let kdl = serialize_session_layout(global_layout_manifest).unwrap();
-        assert_snapshot!(kdl.0);
-    }
-    #[test]
-    fn can_serialize_tab_with_multiple_stacks_next_to_eachother() {
-        let tab_layout_manifest = TabLayoutManifest {
-            tiled_panes: vec![
-                PaneLayoutManifest {
-                    geom: PaneGeom {
-                        x: 0,
-                        y: 0,
-                        rows: Dimension::fixed(1),
-                        cols: Dimension::fixed(10),
-                        stacked: Some(0),
-                        is_pinned: false,
-                        logical_position: None,
-                    },
-                    ..Default::default()
-                },
-                PaneLayoutManifest {
-                    geom: PaneGeom {
-                        x: 0,
-                        y: 1,
-                        rows: Dimension::fixed(10),
-                        cols: Dimension::fixed(10),
-                        stacked: Some(0),
-                        is_pinned: false,
-                        logical_position: None,
-                    },
-                    ..Default::default()
-                },
-                PaneLayoutManifest {
-                    geom: PaneGeom {
-                        x: 0,
-                        y: 11,
-                        rows: Dimension::fixed(1),
-                        cols: Dimension::fixed(10),
-                        stacked: Some(0),
-                        is_pinned: false,
-                        logical_position: None,
-                    },
-                    ..Default::default()
-                },
-                PaneLayoutManifest {
-                    geom: PaneGeom {
-                        x: 0,
-                        y: 12,
-                        rows: Dimension::fixed(10),
-                        cols: Dimension::fixed(10),
-                        stacked: None,
-                        is_pinned: false,
-                        logical_position: None,
-                    },
-                    ..Default::default()
-                },
-                PaneLayoutManifest {
-                    geom: PaneGeom {
-                        x: 0,
-                        y: 22,
-                        rows: Dimension::fixed(1),
-                        cols: Dimension::fixed(10),
-                        stacked: Some(1),
-                        is_pinned: false,
-                        logical_position: None,
-                    },
-                    ..Default::default()
-                },
-                PaneLayoutManifest {
-                    geom: PaneGeom {
-                        x: 0,
-                        y: 23,
-                        rows: Dimension::fixed(10),
-                        cols: Dimension::fixed(10),
-                        stacked: Some(1),
-                        is_pinned: false,
-                        logical_position: None,
-                    },
-                    ..Default::default()
-                },
-                PaneLayoutManifest {
-                    geom: PaneGeom {
-                        x: 0,
-                        y: 33,
-                        rows: Dimension::fixed(1),
-                        cols: Dimension::fixed(10),
-                        stacked: Some(1),
-                        is_pinned: false,
-                        logical_position: None,
-                    },
-                    ..Default::default()
-                },
-                PaneLayoutManifest {
-                    geom: PaneGeom {
-                        x: 10,
-                        y: 0,
-                        rows: Dimension::fixed(1),
-                        cols: Dimension::fixed(10),
-                        stacked: Some(2),
-                        is_pinned: false,
-                        logical_position: None,
-                    },
-                    ..Default::default()
-                },
-                PaneLayoutManifest {
-                    geom: PaneGeom {
-                        x: 10,
-                        y: 1,
-                        rows: Dimension::fixed(10),
-                        cols: Dimension::fixed(10),
-                        stacked: Some(2),
-                        is_pinned: false,
-                        logical_position: None,
-                    },
-                    ..Default::default()
-                },
-                PaneLayoutManifest {
-                    geom: PaneGeom {
-                        x: 10,
-                        y: 11,
-                        rows: Dimension::fixed(1),
-                        cols: Dimension::fixed(10),
-                        stacked: Some(2),
-                        is_pinned: false,
-                        logical_position: None,
-                    },
-                    ..Default::default()
-                },
-                PaneLayoutManifest {
-                    geom: PaneGeom {
-                        x: 10,
-                        y: 12,
-                        rows: Dimension::fixed(10),
-                        cols: Dimension::fixed(10),
-                        stacked: None,
-                        is_pinned: false,
-                        logical_position: None,
-                    },
-                    ..Default::default()
-                },
-                PaneLayoutManifest {
-                    geom: PaneGeom {
-                        x: 10,
-                        y: 22,
-                        rows: Dimension::fixed(1),
-                        cols: Dimension::fixed(10),
-                        stacked: Some(3),
-                        is_pinned: false,
-                        logical_position: None,
-                    },
-                    ..Default::default()
-                },
-                PaneLayoutManifest {
-                    geom: PaneGeom {
-                        x: 10,
-                        y: 23,
-                        rows: Dimension::fixed(10),
-                        cols: Dimension::fixed(10),
-                        stacked: Some(3),
-                        is_pinned: false,
-                        logical_position: None,
-                    },
-                    ..Default::default()
-                },
-                PaneLayoutManifest {
-                    geom: PaneGeom {
-                        x: 10,
-                        y: 33,
-                        rows: Dimension::fixed(1),
-                        cols: Dimension::fixed(10),
-                        stacked: Some(3),
-                        is_pinned: false,
-                        logical_position: None,
-                    },
-                    ..Default::default()
-                },
-            ],
-            ..Default::default()
-        };
-        let global_layout_manifest = GlobalLayoutManifest {
-            tabs: vec![("Tab with \"stacked panes\"".to_owned(), tab_layout_manifest)],
-            ..Default::default()
-        };
-        let kdl = serialize_session_layout(global_layout_manifest).unwrap();
-        assert_snapshot!(kdl.0);
-    }
-    #[test]
     fn can_serialize_multiple_tabs() {
         let tab_1_layout_manifest = TabLayoutManifest {
             tiled_panes: vec![PaneLayoutManifest {
@@ -2344,8 +1133,6 @@ mod tests {
                     y: 0,
                     rows: Dimension::percent(100.0),
                     cols: Dimension::percent(100.0),
-                    stacked: None,
-                    is_pinned: false,
                     logical_position: None,
                 },
                 ..Default::default()
@@ -2360,8 +1147,6 @@ mod tests {
                         y: 0,
                         rows: Dimension::fixed(10),
                         cols: Dimension::fixed(10),
-                        stacked: None,
-                        is_pinned: false,
                         logical_position: None,
                     },
                     ..Default::default()
@@ -2372,8 +1157,6 @@ mod tests {
                         y: 0,
                         rows: Dimension::fixed(10),
                         cols: Dimension::fixed(10),
-                        stacked: None,
-                        is_pinned: false,
                         logical_position: None,
                     },
                     ..Default::default()
@@ -2397,92 +1180,8 @@ mod tests {
             children: vec![TiledPaneLayout::default(), TiledPaneLayout::default()],
             ..Default::default()
         };
-
-        let floating_panes_layout = vec![
-            FloatingPaneLayout::default(),
-            FloatingPaneLayout::default(),
-            FloatingPaneLayout::default(),
-        ];
         let mut default_layout = Layout::default();
-        default_layout.template = Some((tiled_panes_layout, floating_panes_layout));
-        let default_layout = Box::new(default_layout);
-        let global_layout_manifest = GlobalLayoutManifest {
-            default_layout,
-            ..Default::default()
-        };
-        let kdl = serialize_session_layout(global_layout_manifest).unwrap();
-        assert_snapshot!(kdl.0);
-    }
-    #[test]
-    fn can_serialize_swap_tiled_panes() {
-        let tiled_panes_layout = TiledPaneLayout {
-            children: vec![TiledPaneLayout::default(), TiledPaneLayout::default()],
-            ..Default::default()
-        };
-        let mut default_layout = Layout::default();
-        let mut swap_tiled_layout_1 = BTreeMap::new();
-        let mut swap_tiled_layout_2 = BTreeMap::new();
-        swap_tiled_layout_1.insert(LayoutConstraint::MaxPanes(1), tiled_panes_layout.clone());
-        swap_tiled_layout_1.insert(LayoutConstraint::MinPanes(1), tiled_panes_layout.clone());
-        swap_tiled_layout_1.insert(LayoutConstraint::ExactPanes(1), tiled_panes_layout.clone());
-        swap_tiled_layout_1.insert(LayoutConstraint::NoConstraint, tiled_panes_layout.clone());
-        swap_tiled_layout_2.insert(LayoutConstraint::MaxPanes(2), tiled_panes_layout.clone());
-        swap_tiled_layout_2.insert(LayoutConstraint::MinPanes(2), tiled_panes_layout.clone());
-        swap_tiled_layout_2.insert(LayoutConstraint::ExactPanes(2), tiled_panes_layout.clone());
-        swap_tiled_layout_2.insert(LayoutConstraint::NoConstraint, tiled_panes_layout.clone());
-
-        let swap_tiled_layouts = vec![
-            (swap_tiled_layout_1, None),
-            (swap_tiled_layout_2, Some("swap_tiled_layout_2".to_owned())),
-        ];
-        default_layout.swap_tiled_layouts = swap_tiled_layouts;
-        let default_layout = Box::new(default_layout);
-        let global_layout_manifest = GlobalLayoutManifest {
-            default_layout,
-            ..Default::default()
-        };
-        let kdl = serialize_session_layout(global_layout_manifest).unwrap();
-        assert_snapshot!(kdl.0);
-    }
-    #[test]
-    fn can_serialize_swap_floating_panes() {
-        let floating_panes_layout = vec![
-            FloatingPaneLayout::default(),
-            FloatingPaneLayout::default(),
-            FloatingPaneLayout::default(),
-        ];
-        let mut default_layout = Layout::default();
-        let mut swap_floating_layout_1 = BTreeMap::new();
-        let mut swap_floating_layout_2 = BTreeMap::new();
-        swap_floating_layout_1.insert(LayoutConstraint::MaxPanes(1), floating_panes_layout.clone());
-        swap_floating_layout_1.insert(LayoutConstraint::MinPanes(1), floating_panes_layout.clone());
-        swap_floating_layout_1.insert(
-            LayoutConstraint::ExactPanes(1),
-            floating_panes_layout.clone(),
-        );
-        swap_floating_layout_1.insert(
-            LayoutConstraint::NoConstraint,
-            floating_panes_layout.clone(),
-        );
-        swap_floating_layout_2.insert(LayoutConstraint::MaxPanes(2), floating_panes_layout.clone());
-        swap_floating_layout_2.insert(LayoutConstraint::MinPanes(2), floating_panes_layout.clone());
-        swap_floating_layout_2.insert(
-            LayoutConstraint::ExactPanes(2),
-            floating_panes_layout.clone(),
-        );
-        swap_floating_layout_2.insert(
-            LayoutConstraint::NoConstraint,
-            floating_panes_layout.clone(),
-        );
-
-        let swap_floating_layouts = vec![
-            (swap_floating_layout_1, None),
-            (
-                swap_floating_layout_2,
-                Some("swap_floating_layout_2".to_owned()),
-            ),
-        ];
-        default_layout.swap_floating_layouts = swap_floating_layouts;
+        default_layout.template = Some(tiled_panes_layout);
         let default_layout = Box::new(default_layout);
         let global_layout_manifest = GlobalLayoutManifest {
             default_layout,
@@ -2499,14 +1198,13 @@ mod tests {
         //
         //  r#"{ "x": 0, "y": 1, "rows": { "constraint": "Percent(100.0)", "inner": 43 }, "cols": { "constraint": "Percent(100.0)", "inner": 211 }, "is_stacked": false }"#,
         //
-        let data: HashMap<String, Value> = serde_json::from_str(data_str).unwrap();
+        let data: std::collections::HashMap<String, Value> =
+            serde_json::from_str(data_str).unwrap();
         PaneGeom {
             x: data["x"].to_string().parse().unwrap(),
             y: data["y"].to_string().parse().unwrap(),
             rows: get_dim(&data["rows"]),
             cols: get_dim(&data["cols"]),
-            stacked: None,
-            is_pinned: false,
             logical_position: None,
         }
     }
@@ -2521,28 +1219,17 @@ mod tests {
             rounded_corners: Some(false),
             ..Default::default()
         };
-        let floating_border_style = BorderStyleOverride {
-            left: Some(LineStyle::Dashed),
-            ..Default::default()
-        };
         let geom = PaneGeom {
             x: 0,
             y: 0,
             rows: Dimension::fixed(10),
             cols: Dimension::fixed(10),
-            stacked: None,
-            is_pinned: false,
             logical_position: None,
         };
         let tab_layout_manifest = TabLayoutManifest {
             tiled_panes: vec![PaneLayoutManifest {
                 geom,
                 border_style: Some(border_style),
-                ..Default::default()
-            }],
-            floating_panes: vec![PaneLayoutManifest {
-                geom,
-                border_style: Some(floating_border_style),
                 ..Default::default()
             }],
             ..Default::default()
@@ -2552,15 +1239,9 @@ mod tests {
             ..Default::default()
         };
         let (kdl, _) = serialize_session_layout(global_layout_manifest).unwrap();
-        let layout = Layout::from_kdl(&kdl, Some("layout".to_owned()), None, None).unwrap();
-        let (tiled, floating) = layout
-            .tabs()
-            .into_iter()
-            .next()
-            .map(|(_, t, f)| (t, f))
-            .unwrap();
+        let layout = Layout::from_kdl(&kdl, Some("layout".to_owned()), None).unwrap();
+        let tiled = layout.tabs().into_iter().next().map(|(_, t)| t).unwrap();
         assert_eq!(tiled.children[0].border_style, Some(border_style));
-        assert_eq!(floating[0].border_style, Some(floating_border_style));
     }
 
     fn round_trip_geom(x: usize, y: usize, rows: Dimension, cols: Dimension) -> PaneGeom {
@@ -2569,8 +1250,6 @@ mod tests {
             y,
             rows,
             cols,
-            stacked: None,
-            is_pinned: false,
             logical_position: None,
         }
     }
@@ -2579,131 +1258,9 @@ mod tests {
         global_layout_manifest: GlobalLayoutManifest,
     ) -> (String, crate::input::layout::Layout) {
         let (kdl, _) = serialize_session_layout(global_layout_manifest).unwrap();
-        let layout =
-            crate::input::layout::Layout::from_kdl(&kdl, Some("layout".to_owned()), None, None)
-                .unwrap_or_else(|e| panic!("failed to parse serialized layout: {:?}\n{}", e, kdl));
+        let layout = crate::input::layout::Layout::from_kdl(&kdl, Some("layout".to_owned()), None)
+            .unwrap_or_else(|e| panic!("failed to parse serialized layout: {:?}\n{}", e, kdl));
         (kdl, layout)
-    }
-
-    #[test]
-    fn lone_pane_with_stale_stack_id_round_trips() {
-        let mut lone_geom = round_trip_geom(0, 0, Dimension::fixed(10), Dimension::fixed(10));
-        lone_geom.stacked = Some(3);
-        let mut left_geom = round_trip_geom(0, 0, Dimension::fixed(10), Dimension::fixed(10));
-        left_geom.stacked = Some(4);
-        let right_geom = round_trip_geom(10, 0, Dimension::fixed(10), Dimension::fixed(10));
-        let global_layout_manifest = GlobalLayoutManifest {
-            tabs: vec![
-                (
-                    "single".to_owned(),
-                    TabLayoutManifest {
-                        tiled_panes: vec![PaneLayoutManifest {
-                            geom: lone_geom,
-                            ..Default::default()
-                        }],
-                        ..Default::default()
-                    },
-                ),
-                (
-                    "split".to_owned(),
-                    TabLayoutManifest {
-                        tiled_panes: vec![
-                            PaneLayoutManifest {
-                                geom: left_geom,
-                                ..Default::default()
-                            },
-                            PaneLayoutManifest {
-                                geom: right_geom,
-                                ..Default::default()
-                            },
-                        ],
-                        ..Default::default()
-                    },
-                ),
-            ],
-            ..Default::default()
-        };
-        let (kdl, _layout) = serialize_and_parse(global_layout_manifest);
-        assert!(!kdl.contains("expanded"), "{}", kdl);
-    }
-
-    #[test]
-    fn stacked_panes_keep_expanded_flag_in_round_trip() {
-        let mut top = round_trip_geom(0, 0, Dimension::fixed(1), Dimension::fixed(10));
-        top.stacked = Some(0);
-        let mut middle = round_trip_geom(0, 1, Dimension::fixed(10), Dimension::fixed(10));
-        middle.stacked = Some(0);
-        let global_layout_manifest = GlobalLayoutManifest {
-            tabs: vec![(
-                "stack".to_owned(),
-                TabLayoutManifest {
-                    tiled_panes: vec![
-                        PaneLayoutManifest {
-                            geom: top,
-                            ..Default::default()
-                        },
-                        PaneLayoutManifest {
-                            geom: middle,
-                            ..Default::default()
-                        },
-                    ],
-                    ..Default::default()
-                },
-            )],
-            ..Default::default()
-        };
-        let (kdl, _layout) = serialize_and_parse(global_layout_manifest);
-        assert!(kdl.contains("stacked=true"), "{}", kdl);
-        assert!(kdl.contains("expanded=true"), "{}", kdl);
-    }
-
-    #[test]
-    fn stack_orientations_survive_a_round_trip() {
-        for direction in [
-            StackListOrientation::Horizontal,
-            StackListOrientation::Vertical,
-        ] {
-            let panes = [
-                round_trip_geom(0, 0, Dimension::fixed(1), Dimension::fixed(10)),
-                round_trip_geom(0, 1, Dimension::fixed(10), Dimension::fixed(10)),
-            ]
-            .into_iter()
-            .map(|mut geom| {
-                geom.stacked = Some(0);
-                PaneLayoutManifest {
-                    geom,
-                    stack_orientation: Some(direction),
-                    ..Default::default()
-                }
-            })
-            .collect();
-            let manifest = GlobalLayoutManifest {
-                tabs: vec![(
-                    "stack".to_owned(),
-                    TabLayoutManifest {
-                        tiled_panes: panes,
-                        ..Default::default()
-                    },
-                )],
-                ..Default::default()
-            };
-            let (kdl, layout) = serialize_and_parse(manifest);
-            assert!(
-                kdl.contains(&format!("stack_orientation=\"{}\"", direction)),
-                "{}",
-                kdl
-            );
-            let mut directions = HashMap::new();
-            let mut space =
-                round_trip_geom(0, 0, Dimension::percent(100.0), Dimension::percent(100.0));
-            space.rows.set_inner(20);
-            space.cols.set_inner(20);
-            layout.tabs[0]
-                .1
-                .position_panes_in_space(&space, None, false, true, &mut directions)
-                .unwrap();
-            assert_eq!(directions.get(&0), Some(&direction));
-        }
     }
 
     #[test]
@@ -2732,12 +1289,7 @@ mod tests {
             ..Default::default()
         };
         let (_kdl, layout) = serialize_and_parse(global_layout_manifest);
-        let (tiled, _floating) = layout
-            .tabs()
-            .into_iter()
-            .next()
-            .map(|(_, t, f)| (t, f))
-            .unwrap();
+        let tiled = layout.tabs().into_iter().next().map(|(_, t)| t).unwrap();
         let pane = &tiled.children[0];
         match &pane.run {
             Some(Run::Command(run_command)) => {
@@ -2749,97 +1301,11 @@ mod tests {
     }
 
     #[test]
-    fn stacked_pane_template_round_trips_without_nested_stacks() {
-        let default_layout = crate::input::layout::Layout::from_kdl(
-            r#"
-            layout {
-                pane_template name="stack" stacked=true stack_orientation="horizontal" {
-                    children
-                }
-                stack {
-                    pane
-                    pane
-                }
-                swap_tiled_layout name="stacked" {
-                    tab {
-                        stack {
-                            pane
-                            pane
-                        }
-                    }
-                }
-            }
-            "#,
-            Some("layout".to_owned()),
-            None,
-            None,
-        )
-        .unwrap();
-        let global_layout_manifest = GlobalLayoutManifest {
-            default_layout: Box::new(default_layout),
-            ..Default::default()
-        };
-        let (kdl, layout) = serialize_and_parse(global_layout_manifest);
-        assert!(!kdl.contains("expanded"), "{}", kdl);
-        let (template_tiled, _) = layout.template.unwrap();
-        let stack = &template_tiled.children[0];
-        assert!(stack.children_are_stacked, "{}", kdl);
-        assert_eq!(
-            stack.stack_orientation,
-            Some(StackListOrientation::Horizontal)
-        );
-        assert_eq!(
-            kdl.matches("stack_orientation=\"horizontal\"").count(),
-            2,
-            "{}",
-            kdl
-        );
-        assert_eq!(stack.children.len(), 2, "{}", kdl);
-        assert!(stack.children.iter().all(|c| c.children.is_empty()));
-    }
-
-    #[test]
-    fn session_and_tab_attention_mute_survive_a_round_trip() {
-        let tab = |attention_muted: bool| TabLayoutManifest {
-            tiled_panes: vec![PaneLayoutManifest {
-                geom: round_trip_geom(0, 0, Dimension::fixed(10), Dimension::fixed(10)),
-                ..Default::default()
-            }],
-            attention_muted,
-            ..Default::default()
-        };
-        let global_layout_manifest = GlobalLayoutManifest {
-            tabs: vec![
-                ("muted".to_owned(), tab(true)),
-                ("unmuted".to_owned(), tab(false)),
-            ],
-            session_attention_muted: true,
-            ..Default::default()
-        };
-        let (kdl, layout) = serialize_and_parse(global_layout_manifest);
-        assert!(kdl.contains("session_attention_muted=true"), "{}", kdl);
-        assert!(layout.session_attention_muted, "{}", kdl);
-        assert_eq!(layout.tabs.len(), 2, "{}", kdl);
-        assert_eq!(layout.tabs[0].1.attention_muted, Some(true), "{}", kdl);
-        assert_eq!(layout.tabs[1].1.attention_muted, None, "{}", kdl);
-
-        let global_layout_manifest = GlobalLayoutManifest {
-            tabs: vec![("unmuted".to_owned(), tab(false))],
-            ..Default::default()
-        };
-        let (kdl, layout) = serialize_and_parse(global_layout_manifest);
-        assert!(!kdl.contains("session_attention_muted"), "{}", kdl);
-        assert!(!layout.session_attention_muted, "{}", kdl);
-    }
-
-    #[test]
     fn tiny_splits_are_never_serialized_as_zero_percent() {
         let mut tiny_rows = Dimension::percent(0.4);
         tiny_rows.set_inner(1);
         let mut big_rows = Dimension::percent(99.6);
         big_rows.set_inner(99);
-        let mut tiny_floating_rows = Dimension::percent(0.4);
-        tiny_floating_rows.set_inner(1);
         let global_layout_manifest = GlobalLayoutManifest {
             tabs: vec![(
                 "tab".to_owned(),
@@ -2854,10 +1320,6 @@ mod tests {
                             ..Default::default()
                         },
                     ],
-                    floating_panes: vec![PaneLayoutManifest {
-                        geom: round_trip_geom(2, 2, tiny_floating_rows, Dimension::fixed(10)),
-                        ..Default::default()
-                    }],
                     ..Default::default()
                 },
             )],

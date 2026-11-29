@@ -1,32 +1,24 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Instant;
-use zellij_utils::data::{
-    ContextMenuKind, Direction, InputMode, KeyModifier, MouseButton, Resize, ResizeStrategy,
-};
-use zellij_utils::data::{FloatingPaneCoordinates, PaletteColor};
+
+use zellij_utils::data::{Direction, InputMode, KeyModifier, MouseButton, Resize, ResizeStrategy};
 use zellij_utils::errors::prelude::*;
 use zellij_utils::input::actions::Action;
-use zellij_utils::input::layout::RunPluginOrAlias;
+
 use zellij_utils::input::mouse::{MouseEvent, MouseEventType};
 use zellij_utils::input::mousebinds::{
     mouse_button_of_event, mouse_modifiers_of_event, MouseBehaviour, MouseBinding,
     MouseBindingKind, Mousebinds, PromptDirection, ResizeScrollDirection,
 };
-use zellij_utils::pane_size::{PaneGeom, Viewport};
+use zellij_utils::pane_size::PaneGeom;
 use zellij_utils::position::Position;
 
-use crate::background_jobs::BackgroundJob;
-use crate::output::CharacterChunk;
-use crate::panes::terminal_character::{AnsiCode, RcCharacterStyles, TerminalCharacter};
 use crate::panes::PaneId;
-use crate::plugins::PluginInstruction;
-use crate::screen::{GuestModalOutcome, ScreenInstruction};
+
 use crate::ClientId;
 
-use super::{Pane, Tab, MIN_TERMINAL_HEIGHT, MIN_TERMINAL_WIDTH};
-
-pub(crate) const CLASSIC_WHEEL_LINES: usize = 3;
+use super::{Pane, Tab};
 
 pub(crate) fn wheel_steps(event: &MouseEvent, bound_lines: usize) -> (usize, usize) {
     match event.wheel_lines {
@@ -35,159 +27,19 @@ pub(crate) fn wheel_steps(event: &MouseEvent, bound_lines: usize) -> (usize, usi
     }
 }
 
-pub(super) fn clear_hover_for_client(tab: &mut Tab, client_id: ClientId) -> bool {
-    clear_hover_for_client_keeping_plugin(tab, client_id, None)
-}
-
-fn clear_hover_for_client_keeping_plugin(
-    tab: &mut Tab,
-    client_id: ClientId,
-    plugin_to_keep: Option<PaneId>,
-) -> bool {
-    let mut cleared = false;
-    if let Some(prev_pid) = tab.mouse_hover_pane_id.remove(&client_id) {
-        if let Some(pane) = tab.get_pane_with_id_mut(prev_pid) {
-            pane.set_hover_position(None);
-        }
-        cleared = true;
-    }
-    let keeps_plugin_hover = plugin_to_keep.is_some()
-        && tab.plugin_hover_pane_id.get(&client_id).copied() == plugin_to_keep;
-    if keeps_plugin_hover {
-        return cleared;
-    }
-    if let Some(prev_plugin_pid) = tab.plugin_hover_pane_id.remove(&client_id) {
-        if let Some(pane) = tab.get_pane_with_id(prev_plugin_pid) {
-            let _ = pane.mouse_event(
-                &MouseEvent::new_buttonless_motion(Position::new(0, u16::MAX)),
-                client_id,
-            );
-        }
-        cleared = true;
-    }
-    cleared
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ContextMenuRequest {
-    pub kind: ContextMenuKind,
-    pub pane_id: PaneId,
-    pub is_floating: bool,
-    pub position: Position,
-    pub on_stack_titles: bool,
-}
-
 #[derive(Debug, Default, Clone)]
 pub struct MouseEffect {
     pub state_changed: bool,
     pub leave_clipboard_message: bool,
-    pub group_toggle: Option<PaneId>,
-    pub group_add: Option<PaneId>,
-    pub ungroup: bool,
-    pub open_context_menu: Option<ContextMenuRequest>,
     pub run_actions: Option<Vec<Action>>,
     pub pane_resized: bool,
 }
 
 const CLICK_TIME_THRESHOLD_MS: u128 = 400;
 
-pub const PANE_DRAWING_Z_INDEX: usize = usize::MAX;
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct PaneDrawing {
-    pub start: Position,
-    pub end: Position,
-    pub plugin: Option<Box<RunPluginOrAlias>>,
-}
-
-impl PaneDrawing {
-    pub fn area(&self, viewport: &Viewport) -> Option<Viewport> {
-        if viewport.cols == 0 || viewport.rows == 0 {
-            return None;
-        }
-        let clamp_column = |column: usize| column.clamp(viewport.x, viewport.x + viewport.cols - 1);
-        let clamp_line =
-            |line: isize| (line.max(0) as usize).clamp(viewport.y, viewport.y + viewport.rows - 1);
-        let (start_x, end_x) = (
-            clamp_column(self.start.column()),
-            clamp_column(self.end.column()),
-        );
-        let (start_y, end_y) = (clamp_line(self.start.line()), clamp_line(self.end.line()));
-        Some(Viewport {
-            x: start_x.min(end_x),
-            y: start_y.min(end_y),
-            cols: start_x.abs_diff(end_x) + 1,
-            rows: start_y.abs_diff(end_y) + 1,
-        })
-    }
-    pub fn pane_area(&self, viewport: &Viewport) -> Option<Viewport> {
-        self.area(viewport)
-            .filter(|area| area.cols >= MIN_TERMINAL_WIDTH && area.rows >= MIN_TERMINAL_HEIGHT)
-    }
-    pub fn action(self, area: &Viewport, tab_id: usize) -> Action {
-        let coordinates = FloatingPaneCoordinates::default()
-            .with_x_fixed(area.x)
-            .with_y_fixed(area.y)
-            .with_width_fixed(area.cols)
-            .with_height_fixed(area.rows);
-        match self.plugin {
-            Some(plugin) => Action::NewFloatingPluginPane {
-                plugin: *plugin,
-                pane_name: None,
-                skip_cache: false,
-                cwd: None,
-                coordinates: Some(coordinates),
-                no_focus: false,
-                tab_id: Some(tab_id),
-            },
-            None => Action::NewFloatingPane {
-                command: None,
-                pane_name: None,
-                coordinates: Some(coordinates),
-                near_current_pane: false,
-                no_focus: false,
-                tab_id: None,
-            },
-        }
-    }
-}
-
-pub fn pane_drawing_outline(area: &Viewport, color: PaletteColor) -> Vec<CharacterChunk> {
-    if area.cols < 2 || area.rows < 2 {
-        return vec![];
-    }
-    let mut styles = RcCharacterStyles::reset();
-    styles.update(|styles| {
-        styles.bold = Some(AnsiCode::On);
-        styles.foreground = Some(AnsiCode::from(color));
-    });
-    let character = |c: char| TerminalCharacter::new_singlewidth_styled(c, styles.clone());
-    let horizontal_line = |left: char, right: char| {
-        let mut line = Vec::with_capacity(area.cols);
-        line.push(character(left));
-        line.extend((0..area.cols - 2).map(|_| character('─')));
-        line.push(character(right));
-        line
-    };
-    let mut chunks = vec![
-        CharacterChunk::new(horizontal_line('┌', '┐'), area.x, area.y),
-        CharacterChunk::new(horizontal_line('└', '┘'), area.x, area.y + area.rows - 1),
-    ];
-    for line in area.y + 1..area.y + area.rows - 1 {
-        chunks.push(CharacterChunk::new(vec![character('│')], area.x, line));
-        chunks.push(CharacterChunk::new(
-            vec![character('│')],
-            area.x + area.cols - 1,
-            line,
-        ));
-    }
-    chunks
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MousePressOwner {
     App(PaneId),
-    Group,
     Swallow,
 }
 
@@ -227,44 +79,13 @@ impl MouseEffect {
             ..Default::default()
         }
     }
-    pub fn group_toggle(pane_id: PaneId) -> Self {
-        MouseEffect {
-            state_changed: true,
-            group_toggle: Some(pane_id),
-            ..Default::default()
-        }
-    }
-    pub fn group_add(pane_id: PaneId) -> Self {
-        MouseEffect {
-            state_changed: true,
-            group_add: Some(pane_id),
-            ..Default::default()
-        }
-    }
-    pub fn ungroup() -> Self {
-        MouseEffect {
-            state_changed: true,
-            ungroup: true,
-            ..Default::default()
-        }
-    }
-    pub fn open_context_menu(request: ContextMenuRequest) -> Self {
-        MouseEffect {
-            open_context_menu: Some(request),
-            ..Default::default()
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
 enum MouseAction {
-    GroupToggle(PaneId),
-    GroupAdd(PaneId),
-    Ungroup,
     StartResize {
         pane_id: PaneId,
         edge: PaneEdge,
-        is_floating: bool,
         position: Position,
     },
     ContinueResize {
@@ -282,9 +103,6 @@ enum MouseAction {
         position: Position,
         event: MouseEvent,
     },
-    ShowFloatingPanesAndFocus {
-        pane_id: PaneId,
-    },
     StartSelection {
         pane_id: PaneId,
         position: Position,
@@ -294,15 +112,6 @@ enum MouseAction {
         position: Position,
     },
     EndSelection {
-        position: Position,
-    },
-    StartMovingFloatingPane {
-        position: Position,
-    },
-    ContinueMovingFloatingPane {
-        position: Position,
-    },
-    StopMovingFloatingPane {
         position: Position,
     },
     ScrollUp {
@@ -352,21 +161,6 @@ enum MouseAction {
         pane_id: PaneId,
         app_first: bool,
     },
-    UpdateHover {
-        pane_id: Option<PaneId>,
-        position: Option<Position>,
-    },
-    StartDrawingPane {
-        pane_id: PaneId,
-        position: Position,
-        plugin: Option<Box<RunPluginOrAlias>>,
-    },
-    ContinueDrawingPane {
-        position: Position,
-    },
-    StopDrawingPane {
-        position: Position,
-    },
     FocusOnHover {
         pane_id: PaneId,
         position: Position,
@@ -374,20 +168,6 @@ enum MouseAction {
     SendToTerminal {
         pane_id: PaneId,
         event: MouseEvent,
-    },
-    FrameIntercepted {
-        pane_id: PaneId,
-    },
-    OpenContextMenu {
-        kind: ContextMenuKind,
-        pane_id: PaneId,
-        is_floating: bool,
-        position: Position,
-        on_stack_titles: bool,
-    },
-    ForwardRightClickToPlugin {
-        pane_id: PaneId,
-        position: Position,
     },
     NoAction,
 }
@@ -410,17 +190,13 @@ pub struct PaneResizeState {
     pub edge: PaneEdge,
     pub start_position: Position,
     pub start_geom: PaneGeom,
-    pub is_floating: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct ClickedPaneDetails {
     pane_id: PaneId,
     on_frame: bool,
-    on_stack_titles: bool,
-    frame_intercepted: bool,
     edge: Option<PaneEdge>,
-    is_floating: bool,
     terminal_wants_mouse: bool,
     is_unselectable_plugin: bool,
 }
@@ -429,20 +205,14 @@ struct ClickedPaneDetails {
 struct MouseEventContext {
     pane_id_at_position: Option<PaneId>,
     active_pane_id: Option<PaneId>,
-    floating_visible: bool,
     pane_being_resized: bool,
     selecting_with_mouse: bool,
     pane_being_moved: bool,
-    drawing_pane: bool,
     clicked_pane: Option<ClickedPaneDetails>,
-    advanced_mouse_actions: bool,
-    pinned_selectable: Option<PaneId>,
-    pinned_unselectable: Option<PaneId>,
     focus_follows_mouse: bool,
     mouse_click_through: bool,
     mouse_scroll_resize: bool,
     passthrough_pane_id: Option<PaneId>,
-    context_menu_enabled: bool,
     mousebinds: Arc<Mousebinds>,
     input_mode: InputMode,
     click_count: u8,
@@ -590,21 +360,8 @@ impl MouseHandler {
         mousebinds: Arc<Mousebinds>,
     ) -> Result<MouseEffect> {
         let gesture_was_held = tab.tab_wide_mouse_gesture_is_held();
-        let guest_modal_hover_changed = Self::update_guest_modal_hover(tab, event, client_id)?;
-        let effect = match Self::intercept_guest_modal_mouse_event(tab, event, client_id)? {
-            Some(effect) => effect,
-            None => {
-                let mut effect = Self::handle_mouse_event_outside_guest_modal(
-                    tab,
-                    event,
-                    client_id,
-                    passthrough_pane_id,
-                    mousebinds,
-                )?;
-                effect.state_changed |= guest_modal_hover_changed;
-                effect
-            },
-        };
+        let effect =
+            Self::handle_mouse_event_inner(tab, event, client_id, passthrough_pane_id, mousebinds)?;
         match (gesture_was_held, tab.tab_wide_mouse_gesture_is_held()) {
             (false, true) => tab.mouse_gesture_owner = Some(client_id),
             (_, false) => tab.mouse_gesture_owner = None,
@@ -613,14 +370,13 @@ impl MouseHandler {
         Ok(effect)
     }
 
-    fn handle_mouse_event_outside_guest_modal(
+    fn handle_mouse_event_inner(
         tab: &mut Tab,
         event: &MouseEvent,
         client_id: ClientId,
         passthrough_pane_id: Option<PaneId>,
         mousebinds: Arc<Mousebinds>,
     ) -> Result<MouseEffect> {
-        Self::forget_unfinished_pane_drawing(tab, event, client_id);
         let click_count = Self::count_click(tab, event, client_id);
         let mut context =
             Self::gather_mouse_event_context(tab, event, client_id, passthrough_pane_id)?;
@@ -630,23 +386,7 @@ impl MouseHandler {
         context.press_owner = tab.mouse_press_owner.get(&client_id).copied();
         let action = Self::determine_mouse_action(event, &context)?;
         Self::record_press_owner(tab, event, &action, client_id);
-        let double_clicked_plugin = Self::double_clicked_plugin(event, &action, &context);
-        let effect = Self::execute_mouse_action(tab, action, event, client_id)?;
-        if let Some(pane_id) = double_clicked_plugin {
-            if let Some(pane) = tab.get_pane_with_id_mut(pane_id) {
-                let relative_position = pane.relative_position(&event.position);
-                pane.mouse_double_click(&relative_position, client_id);
-            }
-        }
-        Ok(effect)
-    }
-
-    fn forget_unfinished_pane_drawing(tab: &mut Tab, event: &MouseEvent, client_id: ClientId) {
-        let is_button_press = event.event_type == MouseEventType::Press
-            && (event.left || event.right || event.middle);
-        if is_button_press && tab.pane_drawings.remove(&client_id).is_some() {
-            tab.set_force_render();
-        }
+        Self::execute_mouse_action(tab, action, event, client_id)
     }
 
     fn count_click(tab: &mut Tab, event: &MouseEvent, client_id: ClientId) -> u8 {
@@ -696,21 +436,13 @@ impl MouseHandler {
                 | MouseAction::FocusPaneAndClickThrough { pane_id, .. } => {
                     Some(MousePressOwner::App(*pane_id))
                 },
-                MouseAction::GroupToggle(_) => Some(MousePressOwner::Group),
                 MouseAction::StartSelection { .. }
                 | MouseAction::StartResize { .. }
-                | MouseAction::StartMovingFloatingPane { .. }
                 | MouseAction::FocusPane { .. }
-                | MouseAction::ShowFloatingPanesAndFocus { .. }
                 | MouseAction::ContinueResize { .. }
                 | MouseAction::StopResize { .. }
                 | MouseAction::UpdateSelection { .. }
-                | MouseAction::EndSelection { .. }
-                | MouseAction::ContinueMovingFloatingPane { .. }
-                | MouseAction::StopMovingFloatingPane { .. }
-                | MouseAction::StartDrawingPane { .. }
-                | MouseAction::ContinueDrawingPane { .. }
-                | MouseAction::StopDrawingPane { .. } => None,
+                | MouseAction::EndSelection { .. } => None,
                 _ => Some(MousePressOwner::Swallow),
             };
             match owner {
@@ -726,124 +458,6 @@ impl MouseHandler {
         }
     }
 
-    fn double_clicked_plugin(
-        event: &MouseEvent,
-        action: &MouseAction,
-        ctx: &MouseEventContext,
-    ) -> Option<PaneId> {
-        if ctx.click_count != 2
-            || event.event_type != MouseEventType::Press
-            || !event.left
-            || mouse_button_of_event(event) != Some(MouseButton::Left)
-        {
-            return None;
-        }
-        let pane_id = ctx.pane_id_at_position?;
-        if !matches!(pane_id, PaneId::Plugin(_)) {
-            return None;
-        }
-        match action {
-            MouseAction::StartSelection { pane_id: id, .. } if *id == pane_id => Some(pane_id),
-            MouseAction::FocusPane { pane_id: id, .. }
-            | MouseAction::FocusPaneAndClickThrough { pane_id: id, .. }
-                if *id == pane_id =>
-            {
-                Some(pane_id)
-            },
-            _ => None,
-        }
-    }
-
-    fn intercept_guest_modal_mouse_event(
-        tab: &mut Tab,
-        event: &MouseEvent,
-        client_id: ClientId,
-    ) -> Result<Option<MouseEffect>> {
-        let pane_id = match Self::guest_modal_pane_at(tab, event, client_id)? {
-            Some(pane_id) => pane_id,
-            None => return Ok(None),
-        };
-        let is_left_press = event.event_type == MouseEventType::Press && event.left;
-        let is_left_release = event.event_type == MouseEventType::Release && event.left;
-        if is_left_press {
-            if tab.get_active_pane_id(client_id) != Some(pane_id) {
-                tab.mouse_press_owner
-                    .insert(client_id, MousePressOwner::Swallow);
-                return Self::execute_focus_pane(tab, event.position, true, client_id).map(Some);
-            }
-            tab.mouse_press_owner.remove(&client_id);
-        }
-        let press_started_elsewhere =
-            is_left_release && tab.mouse_press_owner.remove(&client_id).is_some();
-        let hit_option = if is_left_release && !press_started_elsewhere {
-            Self::guest_modal_option_at(tab, pane_id, event, client_id)
-        } else {
-            None
-        };
-        if let Some(option) = hit_option {
-            let outcome = match option {
-                0 => GuestModalOutcome::Zoom,
-                _ => GuestModalOutcome::Descend,
-            };
-            let _ = tab
-                .senders
-                .send_to_screen(ScreenInstruction::GuestModalChoice {
-                    client_id,
-                    pane_id,
-                    outcome,
-                });
-        }
-        Ok(Some(MouseEffect::state_changed()))
-    }
-
-    fn guest_modal_pane_at(
-        tab: &mut Tab,
-        event: &MouseEvent,
-        client_id: ClientId,
-    ) -> Result<Option<PaneId>> {
-        let pane_id = Self::get_pane_at(tab, &event.position, false)?.map(|pane| pane.pid());
-        Ok(pane_id.filter(|pane_id| tab.pane_has_guest_modal_for_client(*pane_id, client_id)))
-    }
-
-    fn update_guest_modal_hover(
-        tab: &mut Tab,
-        event: &MouseEvent,
-        client_id: ClientId,
-    ) -> Result<bool> {
-        if event.event_type != MouseEventType::Motion {
-            return Ok(false);
-        }
-        let hovered = Self::guest_modal_pane_at(tab, event, client_id)?.and_then(|pane_id| {
-            Self::guest_modal_option_at(tab, pane_id, event, client_id)
-                .map(|option| (pane_id, option))
-        });
-        Ok(tab.set_guest_modal_hover_for_client(client_id, hovered))
-    }
-
-    fn guest_modal_option_at(
-        tab: &Tab,
-        pane_id: PaneId,
-        event: &MouseEvent,
-        client_id: ClientId,
-    ) -> Option<usize> {
-        let pane = tab.get_pane_with_id(pane_id)?;
-        if pane.position_is_on_frame(&event.position) {
-            return None;
-        }
-        let relative_position = pane.relative_position(&event.position);
-        let row = usize::try_from(relative_position.line()).ok()?;
-        crate::panes::nested_session_modal::guest_modal_option_at_content_position(
-            pane.get_content_rows(),
-            pane.get_content_columns(),
-            row,
-            relative_position.column(),
-            &tab.style,
-            &pane.guest_session_name().unwrap_or_default(),
-            pane.guest_modal_selection(client_id).unwrap_or(0),
-            &pane.guest_modal_shortcuts(),
-        )
-    }
-
     fn gather_mouse_event_context(
         tab: &mut Tab,
         event: &MouseEvent,
@@ -857,52 +471,22 @@ impl MouseHandler {
             .with_context(err_context)?
             .map(|p| p.pid());
         let active_pane_id = tab.get_active_pane_id(client_id);
-        let floating_visible = tab.floating_panes.panes_are_visible();
 
         let clicked_pane = pane_id_at_position.and_then(|id| {
-            Self::gather_clicked_pane_details(
-                tab,
-                id,
-                &event.position,
-                active_pane_id,
-                event,
-                client_id,
-            )
+            Self::gather_clicked_pane_details(tab, id, &event.position, active_pane_id, event)
         });
-
-        let (pinned_selectable, pinned_unselectable) = if !floating_visible {
-            let selectable = tab
-                .floating_panes
-                .get_pinned_pane_id_at(&event.position, true)
-                .ok()
-                .flatten();
-            let unselectable = tab
-                .floating_panes
-                .get_pinned_pane_id_at(&event.position, false)
-                .ok()
-                .flatten();
-            (selectable, unselectable)
-        } else {
-            (None, None)
-        };
 
         Ok(MouseEventContext {
             pane_id_at_position,
             active_pane_id,
-            floating_visible,
             pane_being_resized: tab.pane_being_resized_with_mouse.is_some(),
             selecting_with_mouse: tab.selecting_with_mouse_in_pane.is_some(),
-            pane_being_moved: tab.floating_panes.pane_is_being_moved_with_mouse(),
-            drawing_pane: tab.pane_drawings.contains_key(&client_id),
+            pane_being_moved: false,
             clicked_pane,
-            advanced_mouse_actions: tab.advanced_mouse_actions,
-            pinned_selectable,
-            pinned_unselectable,
             focus_follows_mouse: tab.focus_follows_mouse,
             mouse_click_through: tab.mouse_click_through,
             mouse_scroll_resize: tab.mouse_scroll_resize,
             passthrough_pane_id,
-            context_menu_enabled: tab.context_menu_enabled,
             mousebinds: Arc::new(Mousebinds::default()),
             input_mode: InputMode::default(),
             click_count: 1,
@@ -916,18 +500,10 @@ impl MouseHandler {
         position: &Position,
         active_pane_id: Option<PaneId>,
         event: &MouseEvent,
-        client_id: ClientId,
     ) -> Option<ClickedPaneDetails> {
-        let is_floating = tab.floating_panes.panes_contain(&pane_id);
-        let is_hidden_stack_list_member = tab.pane_is_hidden_stack_list_member(&pane_id);
-        let on_stack_titles = tab.position_is_on_stack_list_titles(pane_id, position);
         let pane = Self::get_pane_at(tab, position, false).ok()??;
 
-        let on_frame = !is_hidden_stack_list_member && pane.position_is_on_frame(position);
-        let frame_intercepted = on_frame
-            && event.event_type == MouseEventType::Press
-            && pane.position_is_on_pin_button(position, client_id);
-        let is_unselectable_plugin = matches!(pane.pid(), PaneId::Plugin(_)) && !pane.selectable();
+        let on_frame = pane.position_is_on_frame(position);
         let edge = if on_frame {
             pane.get_edge_at_position(position)
         } else {
@@ -945,12 +521,9 @@ impl MouseHandler {
         Some(ClickedPaneDetails {
             pane_id,
             on_frame,
-            on_stack_titles,
-            frame_intercepted,
             edge,
-            is_floating,
             terminal_wants_mouse,
-            is_unselectable_plugin,
+            is_unselectable_plugin: false,
         })
     }
 
@@ -1055,20 +628,10 @@ impl MouseHandler {
         position: Position,
         _client_id: ClientId,
     ) -> Result<()> {
-        let is_floating = tab.floating_panes.panes_contain(&pane_id);
-        let (pane_id, edge) = if is_floating {
-            (pane_id, edge)
-        } else {
-            Self::resolve_tiled_junction(tab, pane_id, edge, &position)
-        };
+        let (pane_id, edge) = { Self::resolve_tiled_junction(tab, pane_id, edge, &position) };
         let err_context = || format!("failed to start pane resize for pane {pane_id:?}");
 
-        let start_geom = if is_floating {
-            tab.floating_panes
-                .get_pane(pane_id)
-                .map(|p| p.position_and_size())
-                .with_context(err_context)?
-        } else {
+        let start_geom = {
             tab.tiled_panes
                 .get_pane(pane_id)
                 .map(|p| p.position_and_size())
@@ -1080,7 +643,6 @@ impl MouseHandler {
             edge,
             start_position: position,
             start_geom,
-            is_floating,
         });
 
         Ok(())
@@ -1094,11 +656,7 @@ impl MouseHandler {
         let err_context = || "failed to continue pane resize with mouse";
 
         if let Some(resize_state) = &tab.pane_being_resized_with_mouse {
-            let pane_still_exists = if resize_state.is_floating {
-                tab.floating_panes.panes_contain(&resize_state.pane_id)
-            } else {
-                tab.tiled_panes.panes_contain(&resize_state.pane_id)
-            };
+            let pane_still_exists = { tab.tiled_panes.panes_contain(&resize_state.pane_id) };
             if !pane_still_exists {
                 log::error!(
                     "Pane {:?} being resized with the mouse no longer exists",
@@ -1109,7 +667,7 @@ impl MouseHandler {
             }
         }
 
-        let (pane_id, edge, is_floating, delta_x, delta_y) =
+        let (pane_id, edge, delta_x, delta_y) =
             if let Some(resize_state) = &tab.pane_being_resized_with_mouse {
                 let delta_x = current_position.column() as isize
                     - resize_state.start_position.column() as isize;
@@ -1119,27 +677,14 @@ impl MouseHandler {
                     return Ok(false);
                 }
 
-                (
-                    resize_state.pane_id,
-                    resize_state.edge,
-                    resize_state.is_floating,
-                    delta_x,
-                    delta_y,
-                )
+                (resize_state.pane_id, resize_state.edge, delta_x, delta_y)
             } else {
                 return Ok(true);
             };
 
         let strategies = edge_and_delta_to_strategies(edge, delta_x, delta_y);
 
-        let resize_result = if is_floating {
-            Self::resize_floating_pane_with_strategies(
-                tab,
-                pane_id,
-                &strategies,
-                (delta_x.unsigned_abs(), delta_y.unsigned_abs()),
-            )
-        } else {
+        let resize_result = {
             Self::resize_tiled_pane_with_strategies(
                 tab,
                 pane_id,
@@ -1193,23 +738,6 @@ impl MouseHandler {
         Ok(never_resized)
     }
 
-    fn resize_floating_pane_with_strategies(
-        tab: &mut Tab,
-        pane_id: PaneId,
-        strategies: &[ResizeStrategy],
-        change_by: (usize, usize),
-    ) -> Result<()> {
-        let err_context = || format!("failed to resize floating pane {pane_id:?}");
-
-        tab.floating_panes
-            .resize_pane_with_strategies(pane_id, strategies, change_by)
-            .with_context(err_context)?;
-
-        tab.swap_layouts.set_is_floating_damaged();
-
-        Ok(())
-    }
-
     fn resize_tiled_pane_with_strategies(
         tab: &mut Tab,
         pane_id: PaneId,
@@ -1239,12 +767,10 @@ impl MouseHandler {
             .resize_pane_with_strategies(pane_id, strategies, change_by_percent)
             .with_context(err_context)?;
 
-        tab.swap_layouts.set_is_tiled_damaged();
-
         Ok(())
     }
 
-    fn resize_tiled_pane_with_stacked_resize(
+    fn resize_tiled_pane_with_mouse(
         tab: &mut Tab,
         pane_id: PaneId,
         strategy: &ResizeStrategy,
@@ -1252,10 +778,8 @@ impl MouseHandler {
         let err_context = || format!("failed to resize tiled pane {pane_id:?}");
 
         tab.tiled_panes
-            .stacked_resize_pane_with_id(pane_id, strategy, Some((5.0, 5.0)))
+            .resize_pane_with_id(*strategy, pane_id, Some((5.0, 5.0)))
             .with_context(err_context)?;
-
-        tab.swap_layouts.set_is_tiled_damaged();
 
         Ok(())
     }
@@ -1269,47 +793,12 @@ impl MouseHandler {
         let err_context =
             || format!("failed to execute mouse action {action:?} for client {client_id}");
 
-        let preserves_help_text = matches!(&action, MouseAction::UpdateHover { .. })
-            || matches!(
-                &action,
-                MouseAction::SendToTerminal { event, .. }
-                    if event.event_type == MouseEventType::Motion
-            );
-        if !preserves_help_text {
-            tab.mouse_help_text_visible.remove(&client_id);
-        }
-
         match action {
-            MouseAction::GroupToggle(pane_id) => {
-                if let Some(pane) = tab.get_pane_with_id_mut(pane_id) {
-                    let relative_position = pane.relative_position(&event.position);
-                    if let Some((hit_plugin_id, pattern, matched_string, context)) =
-                        pane.plugin_highlight_at(&relative_position)
-                    {
-                        let _ = tab
-                            .senders
-                            .send_to_plugin(PluginInstruction::HighlightClicked {
-                                plugin_id: hit_plugin_id,
-                                client_id,
-                                pane_id,
-                                pattern,
-                                matched_string,
-                                context,
-                            });
-                        return Ok(MouseEffect::state_changed());
-                    }
-                }
-                Ok(MouseEffect::group_toggle(pane_id))
-            },
-            MouseAction::GroupAdd(pane_id) => Ok(MouseEffect::group_add(pane_id)),
-            MouseAction::Ungroup => Ok(MouseEffect::ungroup()),
             MouseAction::StartResize {
                 pane_id,
                 edge,
-                is_floating: _,
                 position,
             } => {
-                clear_hover_for_client(tab, client_id);
                 Self::start_pane_resize_with_mouse(tab, pane_id, edge, position, client_id)
                     .with_context(err_context)?;
                 Ok(MouseEffect::state_changed())
@@ -1329,17 +818,12 @@ impl MouseHandler {
             MouseAction::FocusPane {
                 pane_id: _,
                 position,
-            } => Self::execute_focus_pane(tab, position, event.left, client_id),
+            } => Self::execute_focus_pane(tab, position, client_id),
             MouseAction::FocusPaneAndClickThrough {
                 pane_id: _,
                 position,
                 event: click_event,
             } => Self::execute_focus_pane_and_click_through(tab, position, click_event, client_id),
-            MouseAction::ShowFloatingPanesAndFocus { pane_id } => {
-                tab.show_floating_panes();
-                tab.floating_panes.focus_pane(pane_id, client_id);
-                Ok(MouseEffect::state_changed())
-            },
             MouseAction::StartSelection {
                 pane_id,
                 position,
@@ -1359,7 +843,7 @@ impl MouseHandler {
                 if pane.get_selected_text(client_id).is_some() {
                     leave_clipboard_message = true;
                 }
-                if pane.supports_mouse_selection() || matches!(pane_id, PaneId::Plugin(_)) {
+                if pane.supports_mouse_selection() {
                     tab.selecting_with_mouse_in_pane = Some(pane_id);
                 }
                 if leave_clipboard_message {
@@ -1381,15 +865,6 @@ impl MouseHandler {
             },
             MouseAction::EndSelection { position } => {
                 Self::execute_end_selection(tab, position, client_id)
-            },
-            MouseAction::StartMovingFloatingPane { position } => {
-                Self::execute_start_moving_floating_pane(tab, position)
-            },
-            MouseAction::ContinueMovingFloatingPane { position } => {
-                Self::execute_move_floating_pane(tab, position)
-            },
-            MouseAction::StopMovingFloatingPane { position } => {
-                Self::execute_stop_moving_floating_pane(tab, position, client_id)
             },
             MouseAction::ScrollUp {
                 pane_id: _,
@@ -1424,7 +899,6 @@ impl MouseHandler {
                     .with_context(err_context)
             },
             MouseAction::ToggleFullscreen { pane_id } => {
-                clear_hover_for_client(tab, client_id);
                 tab.toggle_pane_fullscreen(pane_id);
                 tab.set_force_render();
                 Ok(MouseEffect::state_changed())
@@ -1444,115 +918,13 @@ impl MouseHandler {
             MouseAction::ScrollToNextPrompt { pane_id, app_first } => {
                 Self::handle_prompt_jump(tab, pane_id, false, app_first, event, client_id)
             },
-            MouseAction::UpdateHover { pane_id, position } => {
-                Self::execute_update_hover(tab, pane_id, position, client_id)
-            },
             MouseAction::FocusOnHover { pane_id, position } => {
                 Self::execute_focus_on_hover(tab, pane_id, position, client_id)
             },
             MouseAction::SendToTerminal { pane_id, event } => {
                 Self::execute_send_to_terminal(tab, pane_id, event, client_id)
             },
-            MouseAction::FrameIntercepted { pane_id } => {
-                if let Some(pane) = tab.get_pane_with_id_mut(pane_id) {
-                    pane.intercept_mouse_event_on_frame(event, client_id);
-                }
-                tab.set_force_render();
-                Ok(MouseEffect::state_changed())
-            },
-            MouseAction::OpenContextMenu {
-                kind,
-                pane_id,
-                is_floating,
-                position,
-                on_stack_titles,
-            } => Ok(MouseEffect::open_context_menu(ContextMenuRequest {
-                kind,
-                pane_id,
-                is_floating,
-                position,
-                on_stack_titles,
-            })),
-            MouseAction::ForwardRightClickToPlugin { pane_id, position } => {
-                if let Some(pane) = tab.get_pane_with_id_mut(pane_id) {
-                    let relative_position = pane.relative_position(&position);
-                    pane.handle_right_click(&relative_position, client_id);
-                }
-                Ok(MouseEffect::default())
-            },
-            MouseAction::StartDrawingPane {
-                pane_id,
-                position,
-                plugin,
-            } => Self::execute_start_drawing_pane(tab, pane_id, position, plugin, client_id),
-            MouseAction::ContinueDrawingPane { position } => {
-                if let Some(drawing) = tab.pane_drawings.get_mut(&client_id) {
-                    if drawing.end != position {
-                        drawing.end = position;
-                        tab.set_force_render();
-                    }
-                }
-                Ok(MouseEffect::default())
-            },
-            MouseAction::StopDrawingPane { position } => {
-                Self::execute_stop_drawing_pane(tab, position, client_id)
-            },
             MouseAction::NoAction => Ok(MouseEffect::default()),
-        }
-    }
-
-    fn execute_start_drawing_pane(
-        tab: &mut Tab,
-        pane_id: PaneId,
-        position: Position,
-        plugin: Option<Box<RunPluginOrAlias>>,
-        client_id: ClientId,
-    ) -> Result<MouseEffect> {
-        let is_selectable = tab
-            .get_pane_with_id(pane_id)
-            .map(|pane| pane.selectable())
-            .unwrap_or(false);
-        let is_active = tab.get_active_pane_id(client_id) == Some(pane_id);
-        let would_hide_floating_panes =
-            tab.floating_panes.panes_are_visible() && !tab.floating_panes.panes_contain(&pane_id);
-        clear_hover_for_client(tab, client_id);
-        let mut state_changed = false;
-        if is_selectable && !is_active && !would_hide_floating_panes {
-            Self::focus_pane_at(tab, &position, client_id)?;
-            state_changed = true;
-        }
-        tab.pane_drawings.insert(
-            client_id,
-            PaneDrawing {
-                start: position,
-                end: position,
-                plugin,
-            },
-        );
-        Ok(MouseEffect {
-            state_changed,
-            ..Default::default()
-        })
-    }
-
-    fn execute_stop_drawing_pane(
-        tab: &mut Tab,
-        position: Position,
-        client_id: ClientId,
-    ) -> Result<MouseEffect> {
-        let Some(mut drawing) = tab.pane_drawings.remove(&client_id) else {
-            return Ok(MouseEffect::default());
-        };
-        tab.set_force_render();
-        drawing.end = position;
-        let viewport = *tab.viewport.borrow();
-        match drawing.pane_area(&viewport) {
-            Some(area) => Ok(MouseEffect {
-                state_changed: true,
-                run_actions: Some(vec![drawing.action(&area, tab.id)]),
-                ..Default::default()
-            }),
-            None => Ok(MouseEffect::state_changed()),
         }
     }
 
@@ -1570,7 +942,6 @@ impl MouseHandler {
         let is_active = tab.get_active_pane_id(client_id) == Some(pane_id);
         let mut state_changed = false;
         if is_selectable && !is_active {
-            clear_hover_for_client(tab, client_id);
             Self::focus_pane_at(tab, &event.position, client_id)?;
             state_changed = true;
         }
@@ -1592,16 +963,6 @@ impl MouseHandler {
         let Some(pane) = tab.get_pane_with_id_mut(pane_id) else {
             return Ok(MouseEffect::default());
         };
-        if matches!(pane_id, PaneId::Plugin(_)) {
-            match button {
-                MouseButton::ScrollUp => pane.scroll_up(3, client_id),
-                MouseButton::ScrollDown => pane.scroll_down(3, client_id),
-                MouseButton::ScrollLeft => pane.scroll_left(4, client_id),
-                MouseButton::ScrollRight => pane.scroll_right(4, client_id),
-                _ => {},
-            }
-            return Ok(MouseEffect::default());
-        }
         let relative_position = pane.relative_position(&point);
         let report = match button {
             MouseButton::ScrollUp => pane.mouse_scroll_up(&relative_position),
@@ -1657,14 +1018,9 @@ impl MouseHandler {
     fn execute_focus_pane(
         tab: &mut Tab,
         position: Position,
-        left_button: bool,
         client_id: ClientId,
     ) -> Result<MouseEffect> {
         let err_context = || "failed to focus pane";
-        let clicked_unselectable_plugin = Self::unselectable_pane_at_position(tab, &position)
-            .map(|pane| pane.pid())
-            .filter(|pane_id| matches!(pane_id, PaneId::Plugin(_)));
-        clear_hover_for_client_keeping_plugin(tab, client_id, clicked_unselectable_plugin);
         let active_pane_id_before = tab
             .get_active_pane_id(client_id)
             .ok_or_else(|| anyhow!("Failed to find active pane"))?;
@@ -1675,39 +1031,10 @@ impl MouseHandler {
 
         let osc133_command_selection = tab.osc133_command_selection;
         let word_separators = tab.word_separators.clone();
-        let mut dragging_in_plugin = None;
         if let Some(pane_at_position) = Self::unselectable_pane_at_position(tab, &position) {
             let relative_position = pane_at_position.relative_position(&position);
             pane_at_position.set_selection_options(osc133_command_selection, &word_separators);
             pane_at_position.start_selection(&relative_position, client_id);
-            let pane_id = pane_at_position.pid();
-            if left_button
-                && matches!(pane_id, PaneId::Plugin(_))
-                && !pane_at_position.supports_mouse_selection()
-            {
-                dragging_in_plugin = Some(pane_id);
-            }
-        }
-        if dragging_in_plugin.is_some() {
-            tab.selecting_with_mouse_in_pane = dragging_in_plugin;
-        }
-
-        if tab.floating_panes.panes_are_visible() {
-            let search_selectable = false;
-            let moved_pane_with_mouse = tab
-                .floating_panes
-                .move_pane_with_mouse(position, search_selectable);
-            if moved_pane_with_mouse && dragging_in_plugin.is_some() {
-                tab.selecting_with_mouse_in_pane = None;
-            }
-            let active_pane_id_after = tab
-                .get_active_pane_id(client_id)
-                .ok_or_else(|| anyhow!("Failed to find active pane"))?;
-            if moved_pane_with_mouse || active_pane_id_before != active_pane_id_after {
-                return Ok(MouseEffect::state_changed());
-            } else {
-                return Ok(MouseEffect::default());
-            }
         }
 
         let active_pane_id_after = tab
@@ -1728,7 +1055,6 @@ impl MouseHandler {
     ) -> Result<MouseEffect> {
         let err_context = || "failed to focus pane and click through";
 
-        clear_hover_for_client(tab, client_id);
         Self::focus_pane_at(tab, &position, client_id).with_context(err_context)?;
 
         let osc133_command_selection = tab.osc133_command_selection;
@@ -1737,13 +1063,6 @@ impl MouseHandler {
             let relative_position = pane_at_position.relative_position(&position);
             pane_at_position.set_selection_options(osc133_command_selection, &word_separators);
             pane_at_position.start_selection(&relative_position, client_id);
-            let pane_id = pane_at_position.pid();
-            if click_event.left
-                && matches!(pane_id, PaneId::Plugin(_))
-                && !pane_at_position.supports_mouse_selection()
-            {
-                tab.selecting_with_mouse_in_pane = Some(pane_id);
-            }
             return Ok(MouseEffect::state_changed());
         }
 
@@ -1774,7 +1093,7 @@ impl MouseHandler {
                 let relative_position = pane.relative_position(&position);
                 pane.set_selection_options(osc133_command_selection, &word_separators);
                 pane.start_selection(&relative_position, client_id);
-                if pane.supports_mouse_selection() || matches!(active_pane_id, PaneId::Plugin(_)) {
+                if pane.supports_mouse_selection() {
                     tab.selecting_with_mouse_in_pane = Some(active_pane_id);
                 }
             }
@@ -1828,59 +1147,6 @@ impl MouseHandler {
         }
     }
 
-    fn execute_start_moving_floating_pane(
-        tab: &mut Tab,
-        position: Position,
-    ) -> Result<MouseEffect> {
-        let search_selectable = false;
-        if tab
-            .floating_panes
-            .move_pane_with_mouse_from_anywhere(position, search_selectable)
-        {
-            tab.swap_layouts.set_is_floating_damaged();
-            tab.set_force_render();
-            Ok(MouseEffect::state_changed())
-        } else {
-            Ok(MouseEffect::default())
-        }
-    }
-
-    fn execute_move_floating_pane(tab: &mut Tab, position: Position) -> Result<MouseEffect> {
-        let search_selectable = false;
-        if tab
-            .floating_panes
-            .move_pane_with_mouse(position, search_selectable)
-        {
-            tab.swap_layouts.set_is_floating_damaged();
-            tab.set_force_render();
-            Ok(MouseEffect::state_changed())
-        } else {
-            Ok(MouseEffect::default())
-        }
-    }
-
-    fn execute_stop_moving_floating_pane(
-        tab: &mut Tab,
-        position: Position,
-        client_id: ClientId,
-    ) -> Result<MouseEffect> {
-        let err_context = || "failed to stop moving floating pane";
-        let never_moved = tab.floating_panes.stop_moving_pane_with_mouse(position);
-        if never_moved {
-            let active_pane_id = tab
-                .get_active_pane_id(client_id)
-                .ok_or_else(|| anyhow!("Failed to find active pane"))?;
-            let pane_id_at_position = Self::get_pane_at(tab, &position, false)
-                .with_context(err_context)?
-                .ok_or_else(|| anyhow!("Failed to find pane at position"))?
-                .pid();
-            if active_pane_id != pane_id_at_position {
-                Self::focus_pane_at(tab, &position, client_id).with_context(err_context)?;
-            }
-        }
-        Ok(MouseEffect::default())
-    }
-
     fn execute_focus_on_hover(
         tab: &mut Tab,
         pane_id: PaneId,
@@ -1894,126 +1160,17 @@ impl MouseHandler {
             .map(|p| p.selectable())
             .unwrap_or(false);
         if !is_selectable {
-            return Self::execute_update_hover(tab, Some(pane_id), Some(position), client_id);
-        }
-
-        let floating_visible = tab.floating_panes.panes_are_visible();
-        let is_floating = tab.floating_panes.get_pane(pane_id).is_some();
-        if floating_visible && !is_floating {
-            return Self::execute_update_hover(tab, Some(pane_id), Some(position), client_id);
-        }
-
-        let is_stacked_one_liner = tab
-            .get_pane_with_id(pane_id)
-            .map(|p| {
-                let geom = p.current_geom();
-                geom.is_stacked() && geom.rows.is_fixed()
-            })
-            .unwrap_or(false);
-        if is_stacked_one_liner {
-            return Self::execute_update_hover(tab, Some(pane_id), Some(position), client_id);
-        }
-
-        if tab.pane_is_hidden_stack_list_member(&pane_id) {
-            return Self::execute_update_hover(tab, Some(pane_id), Some(position), client_id);
+            return Ok(MouseEffect::default());
         }
 
         let active_pane_id = tab.get_active_pane_id(client_id);
         if active_pane_id == Some(pane_id) {
-            return Self::execute_update_hover(tab, Some(pane_id), Some(position), client_id);
+            return Ok(MouseEffect::default());
         }
 
         Self::focus_pane_at(tab, &position, client_id).with_context(err_context)?;
 
-        clear_hover_for_client(tab, client_id);
-
         Ok(MouseEffect::state_changed())
-    }
-
-    fn execute_update_hover(
-        tab: &mut Tab,
-        pane_id: Option<PaneId>,
-        position: Option<Position>,
-        client_id: ClientId,
-    ) -> Result<MouseEffect> {
-        let mut should_render = false;
-        let previous_hover_pane_id = tab.mouse_hover_pane_id.get(&client_id).copied();
-
-        if tab.mouse_hover_effects {
-            let previous_plugin_hover_pane_id = tab.plugin_hover_pane_id.get(&client_id).copied();
-            let current_plugin_hover_pane_id = match pane_id {
-                Some(pid) if matches!(pid, PaneId::Plugin(_)) => Some(pid),
-                _ => None,
-            };
-            if let (Some(pid), Some(position)) = (current_plugin_hover_pane_id, position) {
-                if let Some(pane) = tab.get_pane_with_id(pid) {
-                    let relative_position = pane.relative_position(&position);
-                    let _ = pane.mouse_event(
-                        &MouseEvent::new_buttonless_motion(relative_position),
-                        client_id,
-                    );
-                }
-            }
-            if previous_plugin_hover_pane_id != current_plugin_hover_pane_id {
-                if let Some(previous_pid) = previous_plugin_hover_pane_id {
-                    if let Some(pane) = tab.get_pane_with_id(previous_pid) {
-                        let _ = pane.mouse_event(
-                            &MouseEvent::new_buttonless_motion(Position::new(0, u16::MAX)),
-                            client_id,
-                        );
-                    }
-                }
-                match current_plugin_hover_pane_id {
-                    Some(pid) => {
-                        tab.plugin_hover_pane_id.insert(client_id, pid);
-                    },
-                    None => {
-                        tab.plugin_hover_pane_id.remove(&client_id);
-                    },
-                }
-            }
-        }
-        match pane_id {
-            Some(pid) => {
-                if let Some(pane) = tab.get_pane_with_id(pid) {
-                    let pane_is_selectable = pane.selectable();
-                    if tab.advanced_mouse_actions && tab.mouse_hover_effects && pane_is_selectable {
-                        tab.mouse_hover_pane_id.insert(client_id, pid);
-                    } else if tab.advanced_mouse_actions || !tab.mouse_hover_effects {
-                        tab.mouse_hover_pane_id.remove(&client_id);
-                    }
-                    tab.mouse_last_pane_id.insert(client_id, pid);
-                    should_render = true;
-                }
-            },
-            None => {
-                tab.mouse_last_pane_id.remove(&client_id);
-                let removed = tab.mouse_hover_pane_id.remove(&client_id);
-                if removed.is_some() {
-                    should_render = true;
-                }
-            },
-        }
-
-        if let Some(prev_pane_id) = previous_hover_pane_id {
-            if Some(prev_pane_id) != pane_id {
-                if let Some(pane) = tab.get_pane_with_id_mut(prev_pane_id) {
-                    pane.set_hover_position(None);
-                }
-            }
-        }
-
-        if tab.mouse_help_text_visible.remove(&client_id).is_some() {
-            should_render = true;
-        }
-
-        let mut mouse_effect = if should_render {
-            MouseEffect::state_changed()
-        } else {
-            MouseEffect::default()
-        };
-        mouse_effect.leave_clipboard_message = true;
-        Ok(mouse_effect)
     }
 
     fn execute_send_to_terminal(
@@ -2023,7 +1180,6 @@ impl MouseHandler {
         client_id: ClientId,
     ) -> Result<MouseEffect> {
         let err_context = || format!("failed to send to terminal for pane {pane_id:?}");
-        let mut should_render = false;
         let active_pane_id = tab
             .get_active_pane_id(client_id)
             .ok_or_else(|| anyhow!("Failed to find active pane"))?;
@@ -2040,63 +1196,11 @@ impl MouseHandler {
                         .with_context(err_context)?;
                 }
             }
-            if clear_hover_for_client(tab, client_id) {
-                should_render = true;
-            }
-            if event.event_type == MouseEventType::Motion {
-                if let Some(pane) = tab.get_pane_with_id_mut(pane_id) {
-                    if !pane.terminal_emulator_wants_mouse() {
-                        let relative = pane.relative_position(&event.position);
-                        if pane.set_hover_position(Some(relative)) {
-                            should_render = true;
-                        }
-                    }
-                }
-            }
-
-            if event.event_type == MouseEventType::Motion && tab.mouse_hover_effects {
-                tab.last_mouse_activity_time
-                    .insert(client_id, Instant::now());
-                let entered_pane = tab.mouse_last_pane_id.get(&client_id) != Some(&pane_id);
-                tab.mouse_last_pane_id.insert(client_id, pane_id);
-                if entered_pane && tab.mouse_hover_tips {
-                    let was_visible = tab
-                        .mouse_help_text_visible
-                        .get(&client_id)
-                        .copied()
-                        .unwrap_or(false);
-                    tab.mouse_help_text_visible.insert(client_id, true);
-                    if !was_visible {
-                        should_render = true;
-                    }
-
-                    tab.senders
-                        .send_to_background_jobs(BackgroundJob::ClearHelpText { client_id })
-                        .with_context(err_context)?;
-                }
-            }
         }
-        let mouse_effect = if should_render {
-            MouseEffect::state_changed()
-        } else {
-            MouseEffect::default()
-        };
-        Ok(mouse_effect)
+        Ok(MouseEffect::default())
     }
 
     fn determine_mouse_action(event: &MouseEvent, ctx: &MouseEventContext) -> Result<MouseAction> {
-        if ctx.drawing_pane {
-            return Ok(match event.event_type {
-                MouseEventType::Motion => MouseAction::ContinueDrawingPane {
-                    position: event.position,
-                },
-                MouseEventType::Release => MouseAction::StopDrawingPane {
-                    position: event.position,
-                },
-                _ => MouseAction::NoAction,
-            });
-        }
-
         if ctx.pane_being_resized {
             return Ok(match event.event_type {
                 MouseEventType::Motion => MouseAction::ContinueResize {
@@ -2123,12 +1227,6 @@ impl MouseHandler {
 
         if ctx.pane_being_moved {
             return Ok(match event.event_type {
-                MouseEventType::Motion if event.left => MouseAction::ContinueMovingFloatingPane {
-                    position: event.position,
-                },
-                MouseEventType::Release if event.left => MouseAction::StopMovingFloatingPane {
-                    position: event.position,
-                },
                 _ => MouseAction::NoAction,
             });
         }
@@ -2156,16 +1254,6 @@ impl MouseHandler {
         let Some(button) = button else {
             return Ok(MouseAction::NoAction);
         };
-
-        if button == MouseButton::Left && !event.alt {
-            if let Some(details) = ctx.clicked_pane.as_ref() {
-                if details.on_frame && details.frame_intercepted {
-                    return Ok(MouseAction::FrameIntercepted {
-                        pane_id: details.pane_id,
-                    });
-                }
-            }
-        }
 
         let on_frame = ctx
             .clicked_pane
@@ -2232,21 +1320,10 @@ impl MouseHandler {
                 pane_id,
                 event: *event,
             },
-            Some(MousePressOwner::Group) => {
-                match (event.left, event.event_type, ctx.pane_id_at_position) {
-                    (true, MouseEventType::Motion, Some(pane_id)) => MouseAction::GroupAdd(pane_id),
-                    _ => MouseAction::NoAction,
-                }
-            },
             Some(MousePressOwner::Swallow) => MouseAction::NoAction,
             None => {
                 if event.alt {
-                    return match (event.left, event.event_type, ctx.pane_id_at_position) {
-                        (true, MouseEventType::Motion, Some(pane_id)) => {
-                            MouseAction::GroupAdd(pane_id)
-                        },
-                        _ => MouseAction::NoAction,
-                    };
+                    return MouseAction::NoAction;
                 }
                 let Some(details) = &ctx.clicked_pane else {
                     return MouseAction::NoAction;
@@ -2266,10 +1343,7 @@ impl MouseHandler {
 
     fn hover_action(event: &MouseEvent, ctx: &MouseEventContext) -> MouseAction {
         let Some(pane_id) = ctx.pane_id_at_position else {
-            return MouseAction::UpdateHover {
-                pane_id: None,
-                position: None,
-            };
+            return MouseAction::NoAction;
         };
         let is_active_pane = Some(pane_id) == ctx.active_pane_id;
         if is_active_pane {
@@ -2284,10 +1358,7 @@ impl MouseHandler {
                 position: event.position,
             };
         }
-        MouseAction::UpdateHover {
-            pane_id: Some(pane_id),
-            position: Some(event.position),
-        }
+        MouseAction::NoAction
     }
 
     fn behaviour_action(
@@ -2334,27 +1405,15 @@ impl MouseHandler {
                 if button != MouseButton::Left {
                     return MouseAction::NoAction;
                 }
-                let is_pinned_pane = ctx.pinned_selectable == Some(details.pane_id);
                 if details.on_frame {
-                    if ctx.floating_visible || is_pinned_pane {
-                        return MouseAction::StartMovingFloatingPane {
-                            position: event.position,
-                        };
-                    }
                     if let Some(edge) = details.edge {
                         return MouseAction::StartResize {
                             pane_id: details.pane_id,
                             edge,
-                            is_floating: false,
                             position: event.position,
                         };
                     }
                     return MouseAction::NoAction;
-                }
-                if details.is_floating && (ctx.floating_visible || is_pinned_pane) {
-                    return MouseAction::StartMovingFloatingPane {
-                        position: event.position,
-                    };
                 }
                 MouseAction::NoAction
             },
@@ -2364,7 +1423,6 @@ impl MouseHandler {
                         Some(edge) => MouseAction::StartResize {
                             pane_id: details.pane_id,
                             edge,
-                            is_floating: details.is_floating,
                             position: event.position,
                         },
                         None => MouseAction::NoAction,
@@ -2378,12 +1436,6 @@ impl MouseHandler {
                 },
                 _ => MouseAction::NoAction,
             },
-            MouseBehaviour::GroupToggle => match ctx.pane_id_at_position {
-                Some(pane_id) => MouseAction::GroupToggle(pane_id),
-                None => MouseAction::NoAction,
-            },
-            MouseBehaviour::Ungroup => MouseAction::Ungroup,
-            MouseBehaviour::ContextMenu => Self::determine_right_button_action(event, ctx),
             MouseBehaviour::Scroll(amount) => match (button, ctx.pane_id_at_position) {
                 (MouseButton::ScrollUp, Some(pane_id)) => {
                     let (lines, reports) = wheel_steps(event, amount);
@@ -2433,9 +1485,6 @@ impl MouseHandler {
                 _ => MouseAction::NoAction,
             },
             MouseBehaviour::ScrollToPrompt(direction) => {
-                if !ctx.advanced_mouse_actions {
-                    return MouseAction::NoAction;
-                }
                 match (direction, ctx.pane_id_at_position) {
                     (PromptDirection::Previous, Some(pane_id)) => {
                         MouseAction::ScrollToPreviousPrompt { pane_id, app_first }
@@ -2460,27 +1509,8 @@ impl MouseHandler {
                     _ => MouseAction::NoAction,
                 }
             },
-            MouseBehaviour::DrawFloatingPane(plugin) => match details {
-                Some(details) if button == MouseButton::Left && !details.is_unselectable_plugin => {
-                    MouseAction::StartDrawingPane {
-                        pane_id: details.pane_id,
-                        position: event.position,
-                        plugin,
-                    }
-                },
-                _ => Self::pass_to_app_action(button, event, ctx),
-            },
             MouseBehaviour::PassToApp => Self::pass_to_app_action(button, event, ctx),
             MouseBehaviour::Ignore => MouseAction::NoAction,
-        }
-    }
-
-    fn clicked_pinned_unselectable_plugin(ctx: &MouseEventContext) -> bool {
-        match (&ctx.clicked_pane, ctx.pinned_unselectable) {
-            (Some(details), Some(pinned_id)) => {
-                details.is_unselectable_plugin && details.pane_id == pinned_id && !details.on_frame
-            },
-            _ => false,
         }
     }
 
@@ -2488,14 +1518,6 @@ impl MouseHandler {
         let Some(details) = &ctx.clicked_pane else {
             return MouseAction::NoAction;
         };
-        if !ctx.floating_visible {
-            if let Some(pinned_id) = ctx.pinned_selectable {
-                return MouseAction::ShowFloatingPanesAndFocus { pane_id: pinned_id };
-            }
-            if ctx.pinned_unselectable.is_some() && !Self::clicked_pinned_unselectable_plugin(ctx) {
-                return MouseAction::NoAction;
-            }
-        }
         if Some(details.pane_id) == ctx.active_pane_id && !details.is_unselectable_plugin {
             return MouseAction::NoAction;
         }
@@ -2511,24 +1533,11 @@ impl MouseHandler {
         };
 
         let is_active_pane = Some(details.pane_id) == ctx.active_pane_id;
-        let is_pinned_pane = ctx
-            .pinned_selectable
-            .map(|id| id == details.pane_id)
-            .unwrap_or(false);
-
         if details.on_frame {
-            let should_start_moving = ctx.floating_visible || is_pinned_pane;
-            if should_start_moving {
-                return MouseAction::StartMovingFloatingPane {
-                    position: event.position,
-                };
-            }
-
             if let Some(edge) = details.edge {
                 return MouseAction::StartResize {
                     pane_id: details.pane_id,
                     edge,
-                    is_floating: false,
                     position: event.position,
                 };
             }
@@ -2540,21 +1549,6 @@ impl MouseHandler {
                 position: event.position,
                 modifiers: click_modifiers(event),
             };
-        }
-
-        if !ctx.floating_visible {
-            if let Some(pinned_id) = ctx.pinned_selectable {
-                return MouseAction::ShowFloatingPanesAndFocus { pane_id: pinned_id };
-            }
-            if Self::clicked_pinned_unselectable_plugin(ctx) {
-                return MouseAction::FocusPane {
-                    pane_id: details.pane_id,
-                    position: event.position,
-                };
-            }
-            if ctx.pinned_unselectable.is_some() {
-                return MouseAction::NoAction;
-            }
         }
 
         if ctx.mouse_click_through && !ctx.focus_follows_mouse {
@@ -2580,8 +1574,7 @@ impl MouseHandler {
             let Some(pane_id) = ctx.pane_id_at_position else {
                 return MouseAction::NoAction;
             };
-            let is_plugin = matches!(pane_id, PaneId::Plugin(_));
-            if is_plugin || Some(pane_id) == ctx.active_pane_id {
+            if Some(pane_id) == ctx.active_pane_id {
                 return MouseAction::PassWheelToApp { pane_id, button };
             }
             return MouseAction::NoAction;
@@ -2595,71 +1588,15 @@ impl MouseHandler {
                     pane_id: details.pane_id,
                     position: event.position,
                 },
-                MouseButton::Right => MouseAction::ForwardRightClickToPlugin {
-                    pane_id: details.pane_id,
-                    position: event.position,
-                },
                 _ => MouseAction::NoAction,
             };
         }
         if Some(details.pane_id) != ctx.active_pane_id {
             return MouseAction::NoAction;
         }
-        if matches!(details.pane_id, PaneId::Plugin(_)) {
-            return match button {
-                MouseButton::Left if !details.on_frame => MouseAction::StartSelection {
-                    pane_id: details.pane_id,
-                    position: event.position,
-                    modifiers: click_modifiers(event),
-                },
-                MouseButton::Right if !details.on_frame => MouseAction::ForwardRightClickToPlugin {
-                    pane_id: details.pane_id,
-                    position: event.position,
-                },
-                _ => MouseAction::NoAction,
-            };
-        }
         MouseAction::SendToTerminal {
             pane_id: details.pane_id,
             event: *event,
-        }
-    }
-
-    fn determine_right_button_action(event: &MouseEvent, ctx: &MouseEventContext) -> MouseAction {
-        if !ctx.context_menu_enabled {
-            return match ctx.pane_id_at_position {
-                Some(pane_id) if Some(pane_id) == ctx.active_pane_id => {
-                    MouseAction::SendToTerminal {
-                        pane_id,
-                        event: *event,
-                    }
-                },
-                _ => MouseAction::NoAction,
-            };
-        }
-        let Some(details) = ctx.clicked_pane.as_ref() else {
-            return MouseAction::NoAction;
-        };
-        if event.event_type != MouseEventType::Press {
-            return MouseAction::NoAction;
-        }
-        if details.is_unselectable_plugin {
-            return MouseAction::ForwardRightClickToPlugin {
-                pane_id: details.pane_id,
-                position: event.position,
-            };
-        }
-        let kind = if details.on_frame {
-            ContextMenuKind::PaneFrame
-        } else {
-            ContextMenuKind::Pane
-        };
-        MouseAction::OpenContextMenu {
-            kind,
-            pane_id: details.pane_id,
-            is_floating: details.is_floating,
-            position: event.position,
-            on_stack_titles: details.on_stack_titles,
         }
     }
 
@@ -2677,39 +1614,9 @@ impl MouseHandler {
         let err_context =
             || format!("failed to focus pane at position {point:?} for client {client_id}");
 
-        if tab.floating_panes.panes_are_visible() {
-            if let Some(clicked_pane) = tab
-                .floating_panes
-                .get_pane_id_at(point, true)
-                .with_context(err_context)?
-            {
-                tab.floating_panes.focus_pane(clicked_pane, client_id);
-                tab.set_pane_active_at(clicked_pane);
-                return Ok(());
-            }
-        }
-        if tab.floating_panes.has_pinned_panes() {
-            let search_selectable = false;
-            if let Some(pane_id) = tab
-                .floating_panes
-                .get_pinned_pane_id_at(point, search_selectable)
-                .with_context(err_context)?
-            {
-                tab.floating_panes.focus_pane(pane_id, client_id);
-                tab.set_pane_active_at(pane_id);
-                tab.show_floating_panes();
-                return Ok(());
-            }
-        }
         if let Some(clicked_pane) = tab.get_pane_id_at(point, true).with_context(err_context)? {
-            if !tab.focus_hidden_stack_list_member(clicked_pane, client_id) {
-                tab.tiled_panes.focus_pane(clicked_pane, client_id);
-            }
+            tab.tiled_panes.focus_pane(clicked_pane, client_id);
             tab.set_pane_active_at(clicked_pane);
-            if tab.floating_panes.panes_are_visible() {
-                tab.hide_floating_panes();
-                tab.set_force_render();
-            }
         }
         Ok(())
     }
@@ -2806,7 +1713,8 @@ impl MouseHandler {
             } else {
                 pane.scroll_down(lines, client_id);
                 if !pane.is_scrolled() {
-                    if let PaneId::Terminal(pid) = pane.pid() {
+                    {
+                        let PaneId::Terminal(pid) = pane.pid();
                         tab.process_pending_vte_events(pid)
                             .with_context(err_context)?;
                     }
@@ -2877,7 +1785,8 @@ impl MouseHandler {
             } else {
                 pane.scroll_left(cols, client_id);
                 if !pane.is_scrolled() {
-                    if let PaneId::Terminal(pid) = pane.pid() {
+                    {
+                        let PaneId::Terminal(pid) = pane.pid();
                         tab.process_pending_vte_events(pid)
                             .with_context(err_context)?;
                     }
@@ -2913,7 +1822,8 @@ impl MouseHandler {
             } else {
                 pane.scroll_right(cols, client_id);
                 if !pane.is_scrolled() {
-                    if let PaneId::Terminal(pid) = pane.pid() {
+                    {
+                        let PaneId::Terminal(pid) = pane.pid();
                         tab.process_pending_vte_events(pid)
                             .with_context(err_context)?;
                     }
@@ -2929,29 +1839,19 @@ impl MouseHandler {
     ) -> Result<MouseEffect> {
         let err_context = || format!("failed to handle resize scroll up for pane {pane_id:?}");
 
-        let is_floating = tab.floating_panes.panes_contain(&pane_id);
-
         let strategy = ResizeStrategy {
             resize: Resize::Increase,
             direction: None,
             invert_on_boundaries: false,
         };
 
-        if is_floating {
-            Self::resize_floating_pane_with_strategies(tab, pane_id, &[strategy], (5, 2))
-                .with_context(err_context)?;
-            tab.swap_layouts.set_is_floating_damaged();
-        } else {
-            let active_pane_id = tab
-                .get_active_pane_id(client_id)
-                .ok_or_else(|| anyhow!("Failed to find active pane"))?;
+        let active_pane_id = tab
+            .get_active_pane_id(client_id)
+            .ok_or_else(|| anyhow!("Failed to find active pane"))?;
 
-            tab.dissolve_stack_lists_for_classic_mutation();
-            Self::resize_tiled_pane_with_stacked_resize(tab, active_pane_id, &strategy)
-                .with_context(err_context)?;
-            tab.tiled_panes.reapply_pane_frames();
-            tab.swap_layouts.set_is_tiled_damaged();
-        }
+        Self::resize_tiled_pane_with_mouse(tab, active_pane_id, &strategy)
+            .with_context(err_context)?;
+        tab.tiled_panes.reapply_pane_frames();
 
         tab.set_force_render();
         Ok(MouseEffect::pane_resized())
@@ -2964,29 +1864,19 @@ impl MouseHandler {
     ) -> Result<MouseEffect> {
         let err_context = || format!("failed to handle resize scroll down for pane {pane_id:?}");
 
-        let is_floating = tab.floating_panes.panes_contain(&pane_id);
-
         let strategy = ResizeStrategy {
             resize: Resize::Decrease,
             direction: None,
             invert_on_boundaries: false,
         };
 
-        if is_floating {
-            Self::resize_floating_pane_with_strategies(tab, pane_id, &[strategy], (5, 2))
-                .with_context(err_context)?;
-            tab.swap_layouts.set_is_floating_damaged();
-        } else {
-            let active_pane_id = tab
-                .get_active_pane_id(client_id)
-                .ok_or_else(|| anyhow!("Failed to find active pane"))?;
+        let active_pane_id = tab
+            .get_active_pane_id(client_id)
+            .ok_or_else(|| anyhow!("Failed to find active pane"))?;
 
-            tab.dissolve_stack_lists_for_classic_mutation();
-            Self::resize_tiled_pane_with_stacked_resize(tab, active_pane_id, &strategy)
-                .with_context(err_context)?;
-            tab.tiled_panes.reapply_pane_frames();
-            tab.swap_layouts.set_is_tiled_damaged();
-        }
+        Self::resize_tiled_pane_with_mouse(tab, active_pane_id, &strategy)
+            .with_context(err_context)?;
+        tab.tiled_panes.reapply_pane_frames();
 
         tab.set_force_render();
         Ok(MouseEffect::pane_resized())
@@ -2999,23 +1889,6 @@ impl MouseHandler {
     ) -> Result<Option<&'a mut Box<dyn Pane>>> {
         let err_context = || format!("failed to get pane at position {point:?}");
 
-        if tab.floating_panes.panes_are_visible() {
-            if let Some(pane_id) = tab
-                .floating_panes
-                .get_pane_id_at(point, search_selectable)
-                .with_context(err_context)?
-            {
-                return Ok(tab.floating_panes.get_pane_mut(pane_id));
-            }
-        } else if tab.floating_panes.has_pinned_panes() {
-            if let Some(pane_id) = tab
-                .floating_panes
-                .get_pinned_pane_id_at(point, search_selectable)
-                .with_context(err_context)?
-            {
-                return Ok(tab.floating_panes.get_pane_mut(pane_id));
-            }
-        }
         if let Some(pane_id) = tab
             .get_pane_id_at(point, search_selectable)
             .with_context(err_context)?
@@ -3045,21 +1918,15 @@ mod tests {
         MouseEventContext {
             pane_id_at_position: Some(PaneId::Terminal(1)),
             active_pane_id: Some(PaneId::Terminal(1)),
-            floating_visible: false,
             pane_being_resized: false,
             selecting_with_mouse: false,
             pane_being_moved: false,
-            drawing_pane: false,
             clicked_pane: None,
-            advanced_mouse_actions: true,
-            pinned_selectable: None,
-            pinned_unselectable: None,
             focus_follows_mouse: false,
             mouse_click_through: false,
             mouse_scroll_resize,
             passthrough_pane_id: None,
-            context_menu_enabled: true,
-            mousebinds: zellij_utils::input::config_settings::default_config()
+            mousebinds: zellij_utils::input::config::default_config()
                 .mousebinds
                 .clone(),
             input_mode: InputMode::Normal,
@@ -3149,6 +2016,8 @@ mod tests {
         );
     }
 
+    use crate::mouse_event_ext::MouseEventExt;
+
     #[test]
     fn scroll_columns_on_the_vertical_wheel_scrolls_sideways() {
         let mut context = context_with(clicked(PaneId::Terminal(1)));
@@ -3206,26 +2075,6 @@ mod tests {
     }
 
     #[test]
-    fn move_pane_dragged_from_inside_a_visible_floating_pane_starts_moving_it() {
-        let mut details = clicked(PaneId::Terminal(2));
-        details.is_floating = true;
-        let mut context = context_with(details);
-        context.floating_visible = true;
-        context.mousebinds = custom_mousebinds(
-            "mousebinds {\n    shared {\n        bind \"Alt Left\" { MovePane; }\n    }\n}\n",
-        );
-        let position = Position::new(3, 4);
-        assert_eq!(
-            MouseHandler::determine_mouse_action(
-                &MouseEvent::new_left_press_with_alt_event(position),
-                &context
-            )
-            .unwrap(),
-            MouseAction::StartMovingFloatingPane { position }
-        );
-    }
-
-    #[test]
     fn move_pane_inside_a_tiled_pane_does_nothing() {
         let mut context = context_with(clicked(PaneId::Terminal(1)));
         context.mousebinds = custom_mousebinds(
@@ -3262,10 +2111,7 @@ mod tests {
         ClickedPaneDetails {
             pane_id,
             on_frame: false,
-            on_stack_titles: false,
-            frame_intercepted: false,
             edge: None,
-            is_floating: false,
             terminal_wants_mouse: false,
             is_unselectable_plugin: false,
         }
@@ -3276,27 +2122,6 @@ mod tests {
         context.pane_id_at_position = Some(details.pane_id);
         context.clicked_pane = Some(details);
         context
-    }
-
-    fn open_menu(kind: ContextMenuKind, pane_id: PaneId, position: Position) -> MouseAction {
-        MouseAction::OpenContextMenu {
-            kind,
-            pane_id,
-            is_floating: false,
-            position,
-            on_stack_titles: false,
-        }
-    }
-
-    #[test]
-    fn right_press_on_focused_pane_without_mouse_reporting_opens_menu() {
-        let position = Position::new(3, 4);
-        let context = context_with(clicked(PaneId::Terminal(1)));
-        let event = MouseEvent::new_right_press_event(position);
-        assert_eq!(
-            MouseHandler::determine_mouse_action(&event, &context).unwrap(),
-            open_menu(ContextMenuKind::Pane, PaneId::Terminal(1), position)
-        );
     }
 
     #[test]
@@ -3336,68 +2161,6 @@ mod tests {
     }
 
     #[test]
-    fn right_press_on_unfocused_pane_opens_menu_without_focusing_it() {
-        let position = Position::new(3, 4);
-        let context = context_with(clicked(PaneId::Terminal(2)));
-        let event = MouseEvent::new_right_press_event(position);
-        assert_eq!(
-            MouseHandler::determine_mouse_action(&event, &context).unwrap(),
-            open_menu(ContextMenuKind::Pane, PaneId::Terminal(2), position)
-        );
-    }
-
-    #[test]
-    fn right_press_on_frame_of_mouse_program_opens_frame_menu() {
-        let position = Position::new(0, 4);
-        let mut details = clicked(PaneId::Terminal(1));
-        details.terminal_wants_mouse = true;
-        details.on_frame = true;
-        let context = context_with(details);
-        let event = MouseEvent::new_right_press_event(position);
-        assert_eq!(
-            MouseHandler::determine_mouse_action(&event, &context).unwrap(),
-            open_menu(ContextMenuKind::PaneFrame, PaneId::Terminal(1), position)
-        );
-    }
-
-    #[test]
-    fn right_press_on_pin_button_opens_frame_menu_instead_of_toggling_pin() {
-        let position = Position::new(0, 4);
-        let mut details = clicked(PaneId::Terminal(1));
-        details.on_frame = true;
-        details.frame_intercepted = true;
-        details.is_floating = true;
-        let context = context_with(details);
-        let event = MouseEvent::new_right_press_event(position);
-        assert_eq!(
-            MouseHandler::determine_mouse_action(&event, &context).unwrap(),
-            MouseAction::OpenContextMenu {
-                kind: ContextMenuKind::PaneFrame,
-                pane_id: PaneId::Terminal(1),
-                is_floating: true,
-                position,
-                on_stack_titles: false,
-            }
-        );
-    }
-
-    #[test]
-    fn right_press_on_bar_is_forwarded_to_the_bar_plugin() {
-        let position = Position::new(0, 10);
-        let mut details = clicked(PaneId::Plugin(7));
-        details.is_unselectable_plugin = true;
-        let context = context_with(details);
-        let event = MouseEvent::new_right_press_event(position);
-        assert_eq!(
-            MouseHandler::determine_mouse_action(&event, &context).unwrap(),
-            MouseAction::ForwardRightClickToPlugin {
-                pane_id: PaneId::Plugin(7),
-                position,
-            }
-        );
-    }
-
-    #[test]
     fn right_press_outside_any_pane_does_nothing() {
         let mut context = mouse_event_context(true);
         context.pane_id_at_position = None;
@@ -3405,20 +2168,6 @@ mod tests {
         assert_eq!(
             MouseHandler::determine_mouse_action(&event, &context).unwrap(),
             MouseAction::NoAction
-        );
-    }
-
-    #[test]
-    fn alt_right_press_still_ungroups() {
-        let position = Position::new(3, 4);
-        let context = context_with(clicked(PaneId::Terminal(1)));
-        assert_eq!(
-            MouseHandler::determine_mouse_action(
-                &MouseEvent::new_right_press_with_alt_event(position),
-                &context
-            )
-            .unwrap(),
-            MouseAction::Ungroup
         );
     }
 
@@ -3436,16 +2185,10 @@ mod tests {
         );
     }
 
-    fn menu_off(details: ClickedPaneDetails) -> MouseEventContext {
-        let mut context = context_with(details);
-        context.context_menu_enabled = false;
-        context
-    }
-
     #[test]
-    fn with_the_menu_off_a_right_press_on_the_focused_pane_goes_to_the_pane() {
+    fn a_right_press_on_the_focused_pane_goes_to_the_pane() {
         let position = Position::new(3, 4);
-        let context = menu_off(clicked(PaneId::Terminal(1)));
+        let context = context_with(clicked(PaneId::Terminal(1)));
         let event = MouseEvent::new_right_press_event(position);
         assert_eq!(
             MouseHandler::determine_mouse_action(&event, &context).unwrap(),
@@ -3457,11 +2200,11 @@ mod tests {
     }
 
     #[test]
-    fn with_the_menu_off_a_right_press_on_the_focused_pane_frame_goes_to_the_pane() {
+    fn a_right_press_on_the_focused_pane_frame_goes_to_the_pane() {
         let position = Position::new(0, 4);
         let mut details = clicked(PaneId::Terminal(1));
         details.on_frame = true;
-        let context = menu_off(details);
+        let context = context_with(details);
         let event = MouseEvent::new_right_press_event(position);
         assert_eq!(
             MouseHandler::determine_mouse_action(&event, &context).unwrap(),
@@ -3473,9 +2216,9 @@ mod tests {
     }
 
     #[test]
-    fn with_the_menu_off_a_right_press_on_an_unfocused_pane_is_dropped() {
+    fn a_right_press_on_an_unfocused_pane_is_dropped() {
         let position = Position::new(3, 4);
-        let context = menu_off(clicked(PaneId::Terminal(2)));
+        let context = context_with(clicked(PaneId::Terminal(2)));
         let event = MouseEvent::new_right_press_event(position);
         assert_eq!(
             MouseHandler::determine_mouse_action(&event, &context).unwrap(),
@@ -3484,101 +2227,14 @@ mod tests {
     }
 
     #[test]
-    fn with_the_menu_off_a_right_press_on_a_bar_is_not_forwarded_to_the_bar() {
-        let position = Position::new(0, 4);
-        let mut details = clicked(PaneId::Plugin(7));
-        details.is_unselectable_plugin = true;
-        let context = menu_off(details);
-        let event = MouseEvent::new_right_press_event(position);
-        assert_eq!(
-            MouseHandler::determine_mouse_action(&event, &context).unwrap(),
-            MouseAction::NoAction
-        );
-    }
-
-    #[test]
-    fn with_the_menu_off_alt_right_press_still_ungroups_and_alt_middle_does_nothing() {
+    fn an_alt_middle_press_does_nothing() {
         let position = Position::new(3, 4);
-        let context = menu_off(clicked(PaneId::Terminal(1)));
-        assert_eq!(
-            MouseHandler::determine_mouse_action(
-                &MouseEvent::new_right_press_with_alt_event(position),
-                &context
-            )
-            .unwrap(),
-            MouseAction::Ungroup
-        );
+        let context = context_with(clicked(PaneId::Terminal(1)));
         let mut alt_middle = MouseEvent::new_middle_press_event(position);
         alt_middle.alt = true;
         assert_eq!(
             MouseHandler::determine_mouse_action(&alt_middle, &context).unwrap(),
             MouseAction::NoAction
-        );
-    }
-
-    #[test]
-    fn with_the_menu_on_alt_right_press_never_opens_the_menu() {
-        let position = Position::new(3, 4);
-        let context = context_with(clicked(PaneId::Terminal(2)));
-        assert_eq!(
-            MouseHandler::determine_mouse_action(
-                &MouseEvent::new_right_press_with_alt_event(position),
-                &context
-            )
-            .unwrap(),
-            MouseAction::Ungroup
-        );
-    }
-
-    #[test]
-    fn left_press_on_pin_button_still_toggles_pin() {
-        let position = Position::new(0, 4);
-        let mut details = clicked(PaneId::Terminal(1));
-        details.on_frame = true;
-        details.frame_intercepted = true;
-        let context = context_with(details);
-        let event = MouseEvent::new_left_press_event(position);
-        assert_eq!(
-            MouseHandler::determine_mouse_action(&event, &context).unwrap(),
-            MouseAction::FrameIntercepted {
-                pane_id: PaneId::Terminal(1),
-            }
-        );
-    }
-
-    #[test]
-    fn ctrl_click_on_a_focused_program_that_wants_the_mouse_starts_drawing_a_pane() {
-        let position = Position::new(3, 4);
-        let mut details = clicked(PaneId::Terminal(1));
-        details.terminal_wants_mouse = true;
-        let context = context_with(details);
-        let event = MouseEvent::new_left_press_with_ctrl_event(position);
-        assert_eq!(
-            MouseHandler::determine_mouse_action(&event, &context).unwrap(),
-            MouseAction::StartDrawingPane {
-                pane_id: PaneId::Terminal(1),
-                position,
-                plugin: None,
-            }
-        );
-    }
-
-    #[test]
-    fn ctrl_click_goes_to_a_focused_program_that_wants_the_mouse_when_the_app_comes_first() {
-        let position = Position::new(3, 4);
-        let mut details = clicked(PaneId::Terminal(1));
-        details.terminal_wants_mouse = true;
-        let mut context = context_with(details);
-        context.mousebinds = custom_mousebinds(
-            "mousebinds {\n    shared {\n        bind \"Ctrl Left\" on=\"content\" app_first=true { DrawFloatingPane; }\n    }\n}\n",
-        );
-        let event = MouseEvent::new_left_press_with_ctrl_event(position);
-        assert_eq!(
-            MouseHandler::determine_mouse_action(&event, &context).unwrap(),
-            MouseAction::SendToTerminal {
-                pane_id: PaneId::Terminal(1),
-                event,
-            }
         );
     }
 
@@ -3595,151 +2251,9 @@ mod tests {
             MouseAction::StartResize {
                 pane_id: PaneId::Terminal(1),
                 edge: PaneEdge::Top,
-                is_floating: false,
                 position,
             }
         );
-    }
-
-    #[test]
-    fn a_bound_plugin_is_carried_into_the_drawing() {
-        let position = Position::new(3, 4);
-        let mut context = context_with(clicked(PaneId::Terminal(2)));
-        context.mousebinds = custom_mousebinds(
-            "mousebinds {\n    shared {\n        bind \"Ctrl Alt Left\" { DrawFloatingPane \"filepicker\"; }\n    }\n}\n",
-        );
-        let mut event = MouseEvent::new_left_press_with_ctrl_event(position);
-        event.alt = true;
-        let MouseBehaviour::DrawFloatingPane(plugin) =
-            MouseBehaviour::from_name_and_arguments("DrawFloatingPane", &["filepicker".to_owned()])
-                .unwrap()
-        else {
-            unreachable!()
-        };
-        assert_eq!(
-            MouseHandler::determine_mouse_action(&event, &context).unwrap(),
-            MouseAction::StartDrawingPane {
-                pane_id: PaneId::Terminal(2),
-                position,
-                plugin,
-            }
-        );
-    }
-
-    #[test]
-    fn ctrl_click_on_an_unselectable_plugin_is_not_drawn_on() {
-        let position = Position::new(3, 4);
-        let mut details = clicked(PaneId::Plugin(1));
-        details.is_unselectable_plugin = true;
-        let context = context_with(details);
-        let event = MouseEvent::new_left_press_with_ctrl_event(position);
-        assert!(!matches!(
-            MouseHandler::determine_mouse_action(&event, &context).unwrap(),
-            MouseAction::StartDrawingPane { .. }
-        ));
-    }
-
-    #[test]
-    fn a_drawing_in_progress_takes_every_motion_and_the_release() {
-        let mut context = context_with(clicked(PaneId::Terminal(1)));
-        context.drawing_pane = true;
-        context.selecting_with_mouse = true;
-        let position = Position::new(8, 30);
-        assert_eq!(
-            MouseHandler::determine_mouse_action(
-                &MouseEvent::new_left_motion_event(position),
-                &context
-            )
-            .unwrap(),
-            MouseAction::ContinueDrawingPane { position }
-        );
-        assert_eq!(
-            MouseHandler::determine_mouse_action(
-                &MouseEvent::new_left_release_event(position),
-                &context
-            )
-            .unwrap(),
-            MouseAction::StopDrawingPane { position }
-        );
-        assert_eq!(
-            MouseHandler::determine_mouse_action(
-                &MouseEvent::new_scroll_up_event(position),
-                &context
-            )
-            .unwrap(),
-            MouseAction::NoAction
-        );
-    }
-
-    #[test]
-    fn a_drawing_covers_the_dragged_rectangle_in_any_direction() {
-        let viewport = Viewport {
-            x: 0,
-            y: 1,
-            cols: 80,
-            rows: 20,
-        };
-        let drawing = PaneDrawing {
-            start: Position::new(12, 40),
-            end: Position::new(4, 10),
-            plugin: None,
-        };
-        assert_eq!(
-            drawing.pane_area(&viewport),
-            Some(Viewport {
-                x: 10,
-                y: 4,
-                cols: 31,
-                rows: 9,
-            })
-        );
-        let past_the_edges = PaneDrawing {
-            start: Position::new(-3, 70),
-            end: Position::new(40, 200),
-            plugin: None,
-        };
-        assert_eq!(
-            past_the_edges.pane_area(&viewport),
-            Some(Viewport {
-                x: 70,
-                y: 1,
-                cols: 10,
-                rows: 20,
-            })
-        );
-        let too_small = PaneDrawing {
-            start: Position::new(4, 10),
-            end: Position::new(7, 30),
-            plugin: None,
-        };
-        assert_eq!(too_small.pane_area(&viewport), None);
-        assert!(too_small.area(&viewport).is_some());
-    }
-
-    #[test]
-    fn modified_clicks_on_a_focused_plugin_carry_their_modifiers() {
-        let position = Position::new(3, 4);
-        let mut context = context_with(clicked(PaneId::Plugin(1)));
-        context.active_pane_id = Some(PaneId::Plugin(1));
-        context.mousebinds = custom_mousebinds(
-            "mousebinds {\n    shared {\n        unbind \"Ctrl Left\" on=\"content\"\n    }\n}\n",
-        );
-        let ctrl_click = MouseEvent::new_left_press_with_ctrl_event(position);
-        let mut shift_click = MouseEvent::new_left_press_event(position);
-        shift_click.shift = true;
-        for (event, modifier) in [
-            (ctrl_click, zellij_utils::data::KeyModifier::Ctrl),
-            (shift_click, zellij_utils::data::KeyModifier::Shift),
-        ] {
-            assert_eq!(
-                MouseHandler::determine_mouse_action(&event, &context).unwrap(),
-                MouseAction::StartSelection {
-                    pane_id: PaneId::Plugin(1),
-                    position,
-                    modifiers: std::iter::once(modifier).collect(),
-                }
-            );
-        }
     }
 
     fn with_lines(mut event: MouseEvent, lines: u16) -> MouseEvent {

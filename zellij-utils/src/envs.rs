@@ -8,15 +8,12 @@ use std::{
 
 use std::fmt;
 
-pub const ZELLIJ_ENV_KEY: &str = "ZELLIJ";
-pub fn get_zellij() -> Result<String> {
-    Ok(var(ZELLIJ_ENV_KEY)?)
-}
+pub const ZELLIJ_ENV_KEY: &str = "UZELLIJ";
 pub fn set_zellij(v: String) {
     set_var(ZELLIJ_ENV_KEY, v);
 }
 
-pub const SESSION_NAME_ENV_KEY: &str = "ZELLIJ_SESSION_NAME";
+pub const SESSION_NAME_ENV_KEY: &str = "UZELLIJ_SESSION_NAME";
 
 pub fn get_session_name() -> Result<String> {
     Ok(var(SESSION_NAME_ENV_KEY)?)
@@ -26,7 +23,7 @@ pub fn set_session_name(v: String) {
     set_var(SESSION_NAME_ENV_KEY, v);
 }
 
-pub const SESSION_ID_ENV_KEY: &str = "ZELLIJ_SESSION_ID";
+pub const SESSION_ID_ENV_KEY: &str = "UZELLIJ_SESSION_ID";
 
 pub fn get_session_id() -> Option<String> {
     var(SESSION_ID_ENV_KEY).ok().filter(|id| !id.is_empty())
@@ -40,9 +37,9 @@ pub fn set_session_id(id: &str) {
     }
 }
 
-pub const SOCKET_DIR_ENV_KEY: &str = "ZELLIJ_SOCKET_DIR";
+pub const SOCKET_DIR_ENV_KEY: &str = "UZELLIJ_SOCKET_DIR";
 
-pub const ENV_BEFORE_CONFIG_KEY: &str = "ZELLIJ_ENV_BEFORE_CONFIG";
+pub const ENV_BEFORE_CONFIG_KEY: &str = "UZELLIJ_ENV_BEFORE_CONFIG";
 
 pub fn take_env_values_before_config() -> HashMap<String, Option<String>> {
     let values = var(ENV_BEFORE_CONFIG_KEY)
@@ -113,8 +110,8 @@ mod env_before_config_tests {
 
     #[test]
     fn values_before_the_config_set_its_variables_are_handed_over_once() {
-        let had_a_value = "ZELLIJ_ENV_BEFORE_CONFIG_TEST_HAD_A_VALUE";
-        let had_none = "ZELLIJ_ENV_BEFORE_CONFIG_TEST_HAD_NONE";
+        let had_a_value = "UZELLIJ_ENV_BEFORE_CONFIG_TEST_HAD_A_VALUE";
+        let had_none = "UZELLIJ_ENV_BEFORE_CONFIG_TEST_HAD_NONE";
         set_var(had_a_value, "from the shell");
         std::env::remove_var(had_none);
         let mut data = HashMap::new();

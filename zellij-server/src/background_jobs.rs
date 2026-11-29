@@ -1,24 +1,11 @@
-#[allow(unused_imports)] // some imports used only with web_server_capability feature
+#[allow(unused_imports)]
 use zellij_utils::consts::{
     session_info_cache_file_name, session_info_folder_for_session, session_layout_cache_file_name,
     VERSION, ZELLIJ_SESSION_INFO_CACHE_DIR, ZELLIJ_SOCK_DIR,
 };
 #[allow(unused_imports)]
-use zellij_utils::data::{Event, HttpVerb, LayoutInfo, SessionInfo, WebServerStatus};
+use zellij_utils::data::{LayoutInfo, SessionInfo};
 use zellij_utils::errors::{prelude::*, BackgroundJobContext, ContextType};
-use zellij_utils::input::layout::RunPlugin;
-#[allow(unused_imports)]
-use zellij_utils::shared::parse_base_url;
-
-#[cfg(feature = "web_server_capability")]
-use zellij_utils::web_server_commands::{
-    discover_webserver_sockets, query_webserver_with_response, InstructionForWebServer,
-    WebServerResponse,
-};
-
-use isahc::prelude::*;
-use isahc::AsyncReadResponseExt;
-use isahc::{config::RedirectPolicy, HttpClient, Request};
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
@@ -33,58 +20,24 @@ use std::time::{Duration, Instant};
 
 use crate::os_input_output::PaneEnv;
 use crate::panes::PaneId;
-use crate::plugins::{PluginId, PluginInstruction};
 use crate::pty::PtyInstruction;
 use crate::screen::ScreenInstruction;
 use crate::thread_bus::Bus;
-use crate::{ClientId, ServerInstruction};
+use crate::ServerInstruction;
 
 #[derive(Debug, Clone, Eq, PartialEq, Hash)]
 pub enum BackgroundJob {
     DisplayPaneError(Vec<PaneId>, String),
-    AnimatePluginLoading(u32),                            // u32 - plugin_id
-    StopPluginLoadingAnimation(u32),                      // u32 - plugin_id
-    ReportSessionInfo(String, SessionInfo),               // String - session name
-    ReportPluginList(BTreeMap<PluginId, RunPlugin>),      // String - session name
+    ReportSessionInfo(String, SessionInfo), // String - session name
     ReportLayoutInfo((String, BTreeMap<String, String>)), // BTreeMap<file_name, pane_contents>
-    RunCommand(
-        PluginId,
-        ClientId,
-        String,
-        Vec<String>,
-        BTreeMap<String, String>,
-        PathBuf,
-        BTreeMap<String, String>,
-    ), // command, args, env_variables, cwd, context
     RunInBackground {
         command: PathBuf,
         args: Vec<String>,
         cwd: Option<PathBuf>,
         env: PaneEnv,
     },
-    WebRequest(
-        PluginId,
-        ClientId,
-        String, // url
-        HttpVerb,
-        BTreeMap<String, String>, // headers
-        Vec<u8>,                  // body
-        BTreeMap<String, String>, // context
-    ),
-    HighlightPanesWithMessage(Vec<PaneId>, String),
     RenderToClients,
     RenderToClientsNow,
-    QueryZellijWebServerStatus,
-    ClearHelpText {
-        client_id: ClientId,
-    },
-    RevealPopupAfter {
-        plugin_id: u32,
-        delay_ms: u64,
-    },
-    MirrorTickAfter {
-        delay_ms: u64,
-    },
     ClearCommandOutputFlash {
         pane_id: PaneId,
     },
@@ -92,26 +45,7 @@ pub enum BackgroundJob {
     StopFlashPaneBell(Vec<PaneId>),
     FlashTabBell(usize),     // usize = tab_id
     StopFlashTabBell(usize), // usize = tab_id
-    StartNestedGuestPing(PaneId),
-    StopNestedGuestPing(PaneId),
     TrimAllocator,
-    SessionSuggestions(crate::session_suggestions::SessionSuggestionsJob),
-    SessionPreview {
-        plugin_id: PluginId,
-        client_id: ClientId,
-        session_name: String,
-        tab_index: Option<usize>,
-        pane_id: Option<(u32, bool)>,
-        anchor: Option<zellij_utils::data::PreviewAnchor>,
-    },
-    PeerAttention(crate::attention::peers::PeerAttentionJob),
-    SavedSessionPreview {
-        plugin_id: PluginId,
-        client_id: ClientId,
-        session_name: String,
-    },
-    AttentionIdleCheck(PaneId, u64),
-    ReportHostProgramStatus(Option<zellij_utils::attention::HostProgramStatus>),
     Exit,
 }
 
@@ -119,28 +53,12 @@ impl From<&BackgroundJob> for BackgroundJobContext {
     fn from(background_job: &BackgroundJob) -> Self {
         match *background_job {
             BackgroundJob::DisplayPaneError(..) => BackgroundJobContext::DisplayPaneError,
-            BackgroundJob::AnimatePluginLoading(..) => BackgroundJobContext::AnimatePluginLoading,
-            BackgroundJob::StopPluginLoadingAnimation(..) => {
-                BackgroundJobContext::StopPluginLoadingAnimation
-            },
             BackgroundJob::ReportSessionInfo(..) => BackgroundJobContext::ReportSessionInfo,
             BackgroundJob::ReportLayoutInfo(..) => BackgroundJobContext::ReportLayoutInfo,
-            BackgroundJob::RunCommand(..) => BackgroundJobContext::RunCommand,
             BackgroundJob::RunInBackground { .. } => BackgroundJobContext::RunInBackground,
-            BackgroundJob::WebRequest(..) => BackgroundJobContext::WebRequest,
-            BackgroundJob::ReportPluginList(..) => BackgroundJobContext::ReportPluginList,
             BackgroundJob::RenderToClients | BackgroundJob::RenderToClientsNow => {
                 BackgroundJobContext::RenderToClients
             },
-            BackgroundJob::HighlightPanesWithMessage(..) => {
-                BackgroundJobContext::HighlightPanesWithMessage
-            },
-            BackgroundJob::QueryZellijWebServerStatus => {
-                BackgroundJobContext::QueryZellijWebServerStatus
-            },
-            BackgroundJob::ClearHelpText { .. } => BackgroundJobContext::ClearHelpText,
-            BackgroundJob::RevealPopupAfter { .. } => BackgroundJobContext::RevealPopup,
-            BackgroundJob::MirrorTickAfter { .. } => BackgroundJobContext::MirrorTick,
             BackgroundJob::ClearCommandOutputFlash { .. } => {
                 BackgroundJobContext::ClearCommandOutputFlash
             },
@@ -148,17 +66,7 @@ impl From<&BackgroundJob> for BackgroundJobContext {
             BackgroundJob::StopFlashPaneBell(..) => BackgroundJobContext::StopFlashPaneBell,
             BackgroundJob::FlashTabBell(..) => BackgroundJobContext::FlashTabBell,
             BackgroundJob::StopFlashTabBell(..) => BackgroundJobContext::StopFlashTabBell,
-            BackgroundJob::StartNestedGuestPing(..) => BackgroundJobContext::StartNestedGuestPing,
-            BackgroundJob::StopNestedGuestPing(..) => BackgroundJobContext::StopNestedGuestPing,
             BackgroundJob::TrimAllocator => BackgroundJobContext::TrimAllocator,
-            BackgroundJob::SessionSuggestions(..) => BackgroundJobContext::SessionSuggestions,
-            BackgroundJob::SessionPreview { .. } => BackgroundJobContext::SessionPreview,
-            BackgroundJob::SavedSessionPreview { .. } => BackgroundJobContext::SavedSessionPreview,
-            BackgroundJob::PeerAttention(..) => BackgroundJobContext::PeerAttention,
-            BackgroundJob::AttentionIdleCheck(..) => BackgroundJobContext::AttentionIdleCheck,
-            BackgroundJob::ReportHostProgramStatus(..) => {
-                BackgroundJobContext::ReportHostProgramStatus
-            },
             BackgroundJob::Exit => BackgroundJobContext::Exit,
         }
     }
@@ -178,19 +86,13 @@ fn trim_allocator() {
 #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
 fn trim_allocator() {}
 static FLASH_DURATION_MS: u64 = 400; // Doherty threshold
-static PLUGIN_ANIMATION_OFFSET_DURATION_MD: u64 = 500;
 static SESSION_METADATA_WRITE_INTERVAL_MS: u64 = 1000;
 static UPDATE_AND_REPORT_CWDS_INTERVAL_MS: u64 = 1000;
 static DEFAULT_SERIALIZATION_INTERVAL: u64 = 60000;
-const SESSION_SUGGESTIONS_EXIT_WAIT: Duration = Duration::from_secs(3);
 pub const RENDER_QUIET_PERIOD: Duration = Duration::from_millis(4);
 pub const RENDER_MAX_DELAY: Duration = Duration::from_millis(10);
 
 static IMMEDIATE_RENDER_REQUESTS: AtomicUsize = AtomicUsize::new(0);
-
-pub fn immediate_render_requests() -> usize {
-    IMMEDIATE_RENDER_REQUESTS.load(Ordering::Relaxed)
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct PendingRender {
@@ -311,83 +213,29 @@ fn spawn_render_scheduler(senders: crate::thread_bus::ThreadSenders) -> SharedRe
     schedule
 }
 
-static HELP_TEXT_DEBOUNCE_DURATION: u64 = 5000;
 static COMMAND_OUTPUT_FLASH_DURATION_MS: u64 = 400;
-static HOST_PROGRAM_STATUS_INTERVAL_MS: u64 = 500;
 
-#[derive(Clone)]
-pub struct SessionScanState {
-    pub current_session_name: Arc<Mutex<String>>,
-    pub current_session_info: Arc<Mutex<SessionInfo>>,
-    pub current_session_plugin_list: Arc<Mutex<BTreeMap<PluginId, RunPlugin>>>,
-}
-
-static SESSION_SCAN_STATE: std::sync::OnceLock<SessionScanState> = std::sync::OnceLock::new();
-
-pub fn session_scan_state() -> Option<&'static SessionScanState> {
-    SESSION_SCAN_STATE.get()
-}
-
-#[allow(unused_variables)] // web_server_base_url used only with web_server_capability feature
 pub(crate) fn background_jobs_main(
     bus: Bus<BackgroundJob>,
     serialization_interval: Option<u64>,
     disable_session_metadata: bool,
-    web_server_base_url: String,
     session_id: String,
-    live_sessions: crate::attention::peers::LiveSessions,
 ) -> Result<()> {
     let err_context = || "failed to write to pty".to_string();
     let mut running_jobs: HashMap<BackgroundJob, Instant> = HashMap::new();
-    let mut loading_plugins: HashMap<u32, Arc<AtomicBool>> = HashMap::new(); // u32 - plugin_id
     let current_session_name = Arc::new(Mutex::new(String::default()));
     let current_session_info = Arc::new(Mutex::new(SessionInfo::default()));
-    let current_session_plugin_list: Arc<Mutex<BTreeMap<PluginId, RunPlugin>>> =
-        Arc::new(Mutex::new(BTreeMap::new()));
     let current_session_layout = Arc::new(Mutex::new((String::new(), BTreeMap::new())));
 
-    let _ = SESSION_SCAN_STATE.set(SessionScanState {
-        current_session_name: current_session_name.clone(),
-        current_session_info: current_session_info.clone(),
-        current_session_plugin_list: current_session_plugin_list.clone(),
-    });
-    let last_serialization_time = Arc::new(Mutex::new(Instant::now()));
     let serialization_interval = serialization_interval.map(|s| s * 1000); // convert to
                                                                            // milliseconds
     let render_schedule = spawn_render_scheduler(bus.senders.clone());
-    let (session_suggestions, mut session_suggestions_thread) =
-        crate::session_suggestions::spawn_session_suggestions_service(
-            bus.senders.clone(),
-            live_sessions.clone(),
-        );
-    let peer_attention = crate::attention::peers::spawn_peer_attention_service(
-        bus.senders.clone(),
-        current_session_name.clone(),
-        live_sessions,
-        session_suggestions.clone(),
-    );
-    let pending_help_text_clear: Arc<Mutex<HashMap<ClientId, Instant>>> =
-        Arc::new(Mutex::new(HashMap::new()));
     let pending_command_output_flash_clear: Arc<Mutex<HashMap<PaneId, Instant>>> =
         Arc::new(Mutex::new(HashMap::new()));
     let mut flashing_pane_bells: HashMap<PaneId, Arc<AtomicBool>> = HashMap::new();
     let mut flashing_tab_bells: HashMap<usize, Arc<AtomicBool>> = HashMap::new();
-    let mut nested_guest_pings: HashMap<PaneId, Arc<AtomicBool>> = HashMap::new();
     let pending_allocator_trim: Arc<Mutex<Option<Instant>>> = Arc::new(Mutex::new(None));
-    let pending_attention_idle_checks: Arc<Mutex<HashMap<PaneId, Instant>>> =
-        Arc::new(Mutex::new(HashMap::new()));
-    let host_program_status: Arc<
-        Mutex<(
-            Option<Instant>,
-            Option<Option<zellij_utils::attention::HostProgramStatus>>,
-        )>,
-    > = Arc::new(Mutex::new((None, None)));
 
-    let http_client = HttpClient::builder()
-        // TODO: timeout?
-        .redirect_policy(RedirectPolicy::Follow)
-        .build()
-        .ok();
     // We needn't do anything with the runtime, but it should exist at this point.
     let runtime = crate::global_async_runtime::get_tokio_runtime();
 
@@ -487,99 +335,12 @@ pub(crate) fn background_jobs_main(
                     }
                 });
             },
-            BackgroundJob::AnimatePluginLoading(pid) => {
-                let loading_plugin = Arc::new(AtomicBool::new(true));
-                if job_already_running(job, &mut running_jobs) {
-                    continue;
-                }
-                runtime.spawn({
-                    let senders = bus.senders.clone();
-                    let loading_plugin = loading_plugin.clone();
-                    async move {
-                        while loading_plugin.load(Ordering::SeqCst) {
-                            let _ = senders.send_to_screen(
-                                ScreenInstruction::ProgressPluginLoadingOffset(pid),
-                            );
-                            tokio::time::sleep(std::time::Duration::from_millis(
-                                PLUGIN_ANIMATION_OFFSET_DURATION_MD,
-                            ))
-                            .await;
-                        }
-                    }
-                });
-                loading_plugins.insert(pid, loading_plugin);
-            },
-            BackgroundJob::StopPluginLoadingAnimation(pid) => {
-                if let Some(loading_plugin) = loading_plugins.remove(&pid) {
-                    loading_plugin.store(false, Ordering::SeqCst);
-                }
-            },
             BackgroundJob::ReportSessionInfo(session_name, session_info) => {
                 *current_session_name.lock().unwrap() = session_name;
                 *current_session_info.lock().unwrap() = session_info;
             },
-            BackgroundJob::ReportPluginList(plugin_list) => {
-                *current_session_plugin_list.lock().unwrap() = plugin_list;
-            },
             BackgroundJob::ReportLayoutInfo(session_layout) => {
                 *current_session_layout.lock().unwrap() = session_layout;
-
-                // Update session save time for plugin query
-                let timestamp_millis = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap_or_default()
-                    .as_millis() as u64;
-                let _ = bus
-                    .senders
-                    .send_to_plugin(PluginInstruction::UpdateSessionSaveTime(timestamp_millis));
-            },
-            BackgroundJob::RunCommand(
-                plugin_id,
-                client_id,
-                command,
-                args,
-                env_variables,
-                cwd,
-                context,
-            ) => {
-                runtime.spawn({
-                    let senders = bus.senders.clone();
-                    async move {
-                        let output = run_background_command(BackgroundCommand {
-                            program: command,
-                            args,
-                            env: env_variables,
-                            cwd: Some(cwd),
-                            input: None,
-                            timeout: None,
-                            raw_arg: None,
-                        })
-                        .await;
-                        match output {
-                            Ok(output) => {
-                                let stdout = output.stdout;
-                                let stderr = output.stderr;
-                                let exit_code = output.exit_code;
-                                let _ = senders.send_to_plugin(PluginInstruction::Update(vec![(
-                                    Some(plugin_id),
-                                    Some(client_id),
-                                    Event::RunCommandResult(exit_code, stdout, stderr, context),
-                                )]));
-                            },
-                            Err(e) => {
-                                log::error!("Failed to run command: {}", e);
-                                let stdout = vec![];
-                                let stderr = format!("{}", e).as_bytes().to_vec();
-                                let exit_code = Some(2);
-                                let _ = senders.send_to_plugin(PluginInstruction::Update(vec![(
-                                    Some(plugin_id),
-                                    Some(client_id),
-                                    Event::RunCommandResult(exit_code, stdout, stderr, context),
-                                )]));
-                            },
-                        }
-                    }
-                });
             },
             BackgroundJob::RunInBackground {
                 command,
@@ -588,106 +349,6 @@ pub(crate) fn background_jobs_main(
                 env,
             } => {
                 runtime.spawn(run_in_background(command, args, cwd, env));
-            },
-            BackgroundJob::WebRequest(plugin_id, client_id, url, verb, headers, body, context) => {
-                runtime.spawn({
-                    let senders = bus.senders.clone();
-                    let http_client = http_client.clone();
-                    async move {
-                        async fn web_request(
-                            url: String,
-                            verb: HttpVerb,
-                            headers: BTreeMap<String, String>,
-                            body: Vec<u8>,
-                            http_client: HttpClient,
-                        ) -> Result<
-                            (u16, BTreeMap<String, String>, Vec<u8>), // status_code, headers, body
-                            isahc::Error,
-                        > {
-                            let mut request = match verb {
-                                HttpVerb::Get => Request::get(url),
-                                HttpVerb::Post => Request::post(url),
-                                HttpVerb::Put => Request::put(url),
-                                HttpVerb::Delete => Request::delete(url),
-                            };
-                            for (header, value) in headers {
-                                request = request.header(header.as_str(), value);
-                            }
-                            let mut res = if !body.is_empty() {
-                                let req = request.body(body)?;
-                                http_client.send_async(req).await?
-                            } else {
-                                let req = request.body(())?;
-                                http_client.send_async(req).await?
-                            };
-
-                            let status_code = res.status();
-                            let headers: BTreeMap<String, String> = res
-                                .headers()
-                                .iter()
-                                .filter_map(|(name, value)| match value.to_str() {
-                                    Ok(value) => Some((name.to_string(), value.to_string())),
-                                    Err(e) => {
-                                        log::error!(
-                                            "Failed to convert header {:?} to string: {:?}",
-                                            name,
-                                            e
-                                        );
-                                        None
-                                    },
-                                })
-                                .collect();
-                            let body = res.bytes().await?;
-                            Ok((status_code.as_u16(), headers, body))
-                        }
-                        let Some(http_client) = http_client else {
-                            log::error!("Cannot perform http request, likely due to a misconfigured http client");
-                            return;
-                        };
-
-                        match web_request(url, verb, headers, body, http_client).await {
-                            Ok((status, headers, body)) => {
-                                let _ = senders.send_to_plugin(PluginInstruction::Update(vec![(
-                                    Some(plugin_id),
-                                    Some(client_id),
-                                    Event::WebRequestResult(status, headers, body, context),
-                                )]));
-                            },
-                            Err(e) => {
-                                log::error!("Failed to send web request: {}", e);
-                                let error_body = e.to_string().as_bytes().to_vec();
-                                let _ = senders.send_to_plugin(PluginInstruction::Update(vec![(
-                                    Some(plugin_id),
-                                    Some(client_id),
-                                    Event::WebRequestResult(
-                                        400,
-                                        BTreeMap::new(),
-                                        error_body,
-                                        context,
-                                    ),
-                                )]));
-                            },
-                        }
-                    }
-                });
-            },
-            BackgroundJob::QueryZellijWebServerStatus => {
-                #[cfg(feature = "web_server_capability")]
-                {
-                    let status = query_webserver_via_ipc(&web_server_base_url)
-                        .unwrap_or(WebServerStatus::Offline);
-                    runtime.spawn({
-                        let senders = bus.senders.clone();
-                        let _web_server_base_url = web_server_base_url.clone();
-                        async move {
-                            let _ = senders.send_to_plugin(PluginInstruction::Update(vec![(
-                                None,
-                                None,
-                                Event::WebServerStatus(status),
-                            )]));
-                        }
-                    });
-                }
             },
             BackgroundJob::RenderToClients => {
                 let (lock, wake) = &*render_schedule;
@@ -700,194 +361,6 @@ pub(crate) fn background_jobs_main(
                 let (lock, wake) = &*render_schedule;
                 lock.lock().unwrap().request_now(Instant::now());
                 wake.notify_one();
-            },
-            BackgroundJob::HighlightPanesWithMessage(pane_ids, text) => {
-                if job_already_running(job, &mut running_jobs) {
-                    continue;
-                }
-                runtime.spawn({
-                    let senders = bus.senders.clone();
-                    async move {
-                        let _ = senders.send_to_screen(
-                            ScreenInstruction::AddHighlightPaneFrameColorOverride(
-                                pane_ids.clone(),
-                                Some(text),
-                            ),
-                        );
-                        tokio::time::sleep(std::time::Duration::from_millis(FLASH_DURATION_MS))
-                            .await;
-                        let _ = senders.send_to_screen(
-                            ScreenInstruction::ClearPaneFrameColorOverride(pane_ids),
-                        );
-                    }
-                });
-            },
-            BackgroundJob::RevealPopupAfter {
-                plugin_id,
-                delay_ms,
-            } => {
-                runtime.spawn({
-                    let senders = bus.senders.clone();
-                    async move {
-                        tokio::time::sleep(Duration::from_millis(delay_ms)).await;
-                        let _ = senders.send_to_screen(ScreenInstruction::RevealPopup(plugin_id));
-                    }
-                });
-            },
-            BackgroundJob::MirrorTickAfter { delay_ms } => {
-                runtime.spawn({
-                    let senders = bus.senders.clone();
-                    async move {
-                        tokio::time::sleep(Duration::from_millis(delay_ms)).await;
-                        let _ = senders.send_to_screen(ScreenInstruction::MirrorTick);
-                    }
-                });
-            },
-            BackgroundJob::ClearHelpText { client_id } => {
-                let should_spawn = {
-                    let mut pending = pending_help_text_clear.lock().unwrap();
-                    let current_time = Instant::now();
-                    let should_spawn = !pending.contains_key(&client_id);
-                    pending.insert(client_id, current_time);
-                    should_spawn
-                };
-
-                if should_spawn {
-                    runtime.spawn({
-                        let senders = bus.senders.clone();
-                        let pending = pending_help_text_clear.clone();
-                        let debounce_duration = Duration::from_millis(HELP_TEXT_DEBOUNCE_DURATION);
-                        async move {
-                            tokio::time::sleep(debounce_duration).await;
-                            loop {
-                                let next_sleep_duration = {
-                                    let mut pending = pending.lock().unwrap();
-                                    match pending.get(&client_id) {
-                                        Some(&last_motion_time) => {
-                                            let time_since_motion =
-                                                Instant::now().duration_since(last_motion_time);
-                                            if time_since_motion >= debounce_duration {
-                                                pending.remove(&client_id);
-                                                None
-                                            } else {
-                                                let remaining = debounce_duration
-                                                    .saturating_sub(time_since_motion);
-                                                Some(remaining)
-                                            }
-                                        },
-                                        None => break,
-                                    }
-                                };
-
-                                match next_sleep_duration {
-                                    Some(duration) => {
-                                        tokio::time::sleep(duration).await;
-                                    },
-                                    None => {
-                                        let _ = senders.send_to_server(
-                                            ServerInstruction::ClearMouseHelpText(client_id),
-                                        );
-                                        break;
-                                    },
-                                }
-                            }
-                        }
-                    });
-                }
-            },
-            BackgroundJob::AttentionIdleCheck(pane_id, delay_ms) => {
-                let should_spawn = {
-                    let mut pending = pending_attention_idle_checks.lock().unwrap();
-                    let deadline = Instant::now() + Duration::from_millis(delay_ms);
-                    let should_spawn = !pending.contains_key(&pane_id);
-                    pending.insert(pane_id, deadline);
-                    should_spawn
-                };
-                if should_spawn {
-                    runtime.spawn({
-                        let senders = bus.senders.clone();
-                        let pending = pending_attention_idle_checks.clone();
-                        async move {
-                            tokio::time::sleep(Duration::from_millis(delay_ms)).await;
-                            loop {
-                                let next_sleep_duration = {
-                                    let mut pending = pending.lock().unwrap();
-                                    match pending.get(&pane_id) {
-                                        Some(&deadline) => {
-                                            let now = Instant::now();
-                                            if now >= deadline {
-                                                pending.remove(&pane_id);
-                                                None
-                                            } else {
-                                                Some(deadline.saturating_duration_since(now))
-                                            }
-                                        },
-                                        None => break,
-                                    }
-                                };
-                                match next_sleep_duration {
-                                    Some(duration) => {
-                                        tokio::time::sleep(duration).await;
-                                    },
-                                    None => {
-                                        let _ = senders.send_to_screen(
-                                            ScreenInstruction::AttentionIdleCheck(pane_id),
-                                        );
-                                        break;
-                                    },
-                                }
-                            }
-                        }
-                    });
-                }
-            },
-            BackgroundJob::ReportHostProgramStatus(status) => {
-                let interval = Duration::from_millis(HOST_PROGRAM_STATUS_INTERVAL_MS);
-                let send_now = {
-                    let mut state = host_program_status.lock().unwrap();
-                    let now = Instant::now();
-                    let can_send = state
-                        .0
-                        .map(|last| now.duration_since(last) >= interval)
-                        .unwrap_or(true);
-                    let task_pending = state.1.is_some();
-                    if can_send && !task_pending {
-                        state.0 = Some(now);
-                        Some(status)
-                    } else {
-                        let should_spawn = !task_pending;
-                        state.1 = Some(status);
-                        if should_spawn {
-                            let wait = state
-                                .0
-                                .map(|last| interval.saturating_sub(now.duration_since(last)))
-                                .unwrap_or_default();
-                            runtime.spawn({
-                                let senders = bus.senders.clone();
-                                let state = host_program_status.clone();
-                                async move {
-                                    tokio::time::sleep(wait).await;
-                                    let status = {
-                                        let mut state = state.lock().unwrap();
-                                        state.0 = Some(Instant::now());
-                                        state.1.take()
-                                    };
-                                    if let Some(status) = status {
-                                        let _ = senders.send_to_server(
-                                            ServerInstruction::HostProgramStatus(status),
-                                        );
-                                    }
-                                }
-                            });
-                        }
-                        None
-                    }
-                };
-                if let Some(status) = send_now {
-                    let _ = bus
-                        .senders
-                        .send_to_server(ServerInstruction::HostProgramStatus(status));
-                }
             },
             BackgroundJob::ClearCommandOutputFlash { pane_id } => {
                 let should_spawn = {
@@ -1004,30 +477,6 @@ pub(crate) fn background_jobs_main(
                     .senders
                     .send_to_screen(ScreenInstruction::SetTabBellFlash(tab_id, false));
             },
-            BackgroundJob::StartNestedGuestPing(pane_id) => {
-                if !nested_guest_pings.contains_key(&pane_id) {
-                    let is_pinging = Arc::new(AtomicBool::new(true));
-                    nested_guest_pings.insert(pane_id, is_pinging.clone());
-                    runtime.spawn({
-                        let senders = bus.senders.clone();
-                        let flag = is_pinging.clone();
-                        let ping_interval_ms = crate::nested_guest::ping_interval_ms();
-                        async move {
-                            while flag.load(Ordering::SeqCst) {
-                                let _ = senders.send_to_screen(
-                                    ScreenInstruction::NestedGuestPingTick { pane_id },
-                                );
-                                tokio::time::sleep(Duration::from_millis(ping_interval_ms)).await;
-                            }
-                        }
-                    });
-                }
-            },
-            BackgroundJob::StopNestedGuestPing(pane_id) => {
-                if let Some(flag) = nested_guest_pings.remove(&pane_id) {
-                    flag.store(false, Ordering::SeqCst);
-                }
-            },
             BackgroundJob::TrimAllocator => {
                 let should_spawn = {
                     let mut pending = pending_allocator_trim.lock().unwrap();
@@ -1067,82 +516,12 @@ pub(crate) fn background_jobs_main(
                     });
                 }
             },
-            BackgroundJob::SessionSuggestions(job) => {
-                let _ = session_suggestions.send(job);
-            },
-            BackgroundJob::PeerAttention(job) => {
-                let _ = peer_attention.send(job);
-            },
-            BackgroundJob::SessionPreview {
-                plugin_id,
-                client_id,
-                session_name,
-                tab_index,
-                pane_id,
-                anchor,
-            } => {
-                let senders = bus.senders.clone();
-                let is_current = *current_session_name.lock().unwrap() == session_name;
-                thread::spawn(move || {
-                    let preview = if is_current {
-                        crate::session_previews::current_session_preview(
-                            &senders,
-                            &session_name,
-                            tab_index,
-                            pane_id,
-                            anchor,
-                        )
-                    } else {
-                        crate::session_previews::running_session_preview(
-                            &session_name,
-                            tab_index,
-                            pane_id,
-                            anchor,
-                        )
-                    };
-                    let _ = senders.send_to_plugin(PluginInstruction::Update(vec![(
-                        Some(plugin_id),
-                        Some(client_id),
-                        Event::SessionPreview(preview),
-                    )]));
-                });
-            },
-            BackgroundJob::SavedSessionPreview {
-                plugin_id,
-                client_id,
-                session_name,
-            } => {
-                let senders = bus.senders.clone();
-                thread::spawn(move || {
-                    let preview = crate::session_previews::saved_session_preview(&session_name);
-                    let _ = senders.send_to_plugin(PluginInstruction::Update(vec![(
-                        Some(plugin_id),
-                        Some(client_id),
-                        Event::SavedSessionPreview(preview),
-                    )]));
-                });
-            },
             BackgroundJob::Exit => {
                 *session_metadata_writer_stopped.lock().unwrap() = true;
-                let _ = session_suggestions
-                    .send(crate::session_suggestions::SessionSuggestionsJob::Exit);
-                if let Some(handle) = session_suggestions_thread.take() {
-                    crate::session_suggestions::join_with_deadline(
-                        handle,
-                        SESSION_SUGGESTIONS_EXIT_WAIT,
-                    );
-                }
-                let _ = peer_attention.send(crate::attention::peers::PeerAttentionJob::Exit);
                 {
                     let (lock, wake) = &*render_schedule;
                     lock.lock().unwrap().exiting = true;
                     wake.notify_one();
-                }
-                for loading_plugin in loading_plugins.values() {
-                    loading_plugin.store(false, Ordering::SeqCst);
-                }
-                for nested_guest_ping in nested_guest_pings.values() {
-                    nested_guest_ping.store(false, Ordering::SeqCst);
                 }
 
                 // Remove the metadata cache file (keyed by session id) so the
@@ -1226,7 +605,6 @@ pub fn write_session_state_to_disk(
 pub fn scan_session_list(
     current_session_name: &str,
     available_layouts: &[LayoutInfo],
-    current_session_plugin_list: &BTreeMap<PluginId, RunPlugin>,
     sock_dir: &Path,
     session_info_cache_dir: &Path,
 ) -> (BTreeMap<String, SessionInfo>, BTreeMap<String, Duration>) {
@@ -1237,7 +615,6 @@ pub fn scan_session_list(
     );
     for (name, info) in session_infos_on_machine.iter_mut() {
         if name == current_session_name {
-            info.populate_plugin_list(current_session_plugin_list.clone());
             info.available_layouts = available_layouts.to_vec();
         }
     }
@@ -1249,12 +626,10 @@ pub fn scan_session_list(
 pub fn scan_session_list_default_dirs(
     current_session_name: &str,
     available_layouts: &[LayoutInfo],
-    current_session_plugin_list: &BTreeMap<PluginId, RunPlugin>,
 ) -> (BTreeMap<String, SessionInfo>, BTreeMap<String, Duration>) {
     scan_session_list(
         current_session_name,
         available_layouts,
-        current_session_plugin_list,
         &*ZELLIJ_SOCK_DIR,
         &*ZELLIJ_SESSION_INFO_CACHE_DIR,
     )
@@ -1315,42 +690,6 @@ fn find_resurrectable_sessions(
     }
 }
 
-#[cfg(feature = "web_server_capability")]
-fn query_webserver_via_ipc(web_server_base_url: &str) -> Result<WebServerStatus> {
-    let expected_addr =
-        parse_base_url(web_server_base_url).context("Failed to parse web server base URL")?;
-
-    let sockets = discover_webserver_sockets().context("Failed to discover web server sockets")?;
-
-    if sockets.is_empty() {
-        return Ok(WebServerStatus::Offline);
-    }
-
-    for socket_path in sockets {
-        let path_str = socket_path.to_str().unwrap_or("");
-
-        match query_webserver_with_response(path_str, InstructionForWebServer::QueryVersion, 500) {
-            Ok(WebServerResponse::Version(info)) => {
-                let matches_expected =
-                    info.ip == expected_addr.ip && info.port == expected_addr.port;
-
-                if !matches_expected {
-                    continue;
-                }
-
-                if info.version == VERSION {
-                    return Ok(WebServerStatus::Online(web_server_base_url.to_string()));
-                } else {
-                    return Ok(WebServerStatus::DifferentVersion(info.version));
-                }
-            },
-            Err(_) => continue,
-        }
-    }
-
-    Ok(WebServerStatus::Offline)
-}
-
 #[cfg(test)]
 #[cfg(unix)]
 mod tests {
@@ -1379,13 +718,7 @@ mod tests {
     fn scan_session_list_returns_empty_when_no_peers() {
         let sock_dir = tempdir().unwrap();
         let info_dir = tempdir().unwrap();
-        let (live, resurrectable) = scan_session_list(
-            "me",
-            &[],
-            &BTreeMap::new(),
-            sock_dir.path(),
-            info_dir.path(),
-        );
+        let (live, resurrectable) = scan_session_list("me", &[], sock_dir.path(), info_dir.path());
         assert!(live.is_empty());
         assert!(resurrectable.is_empty());
     }
@@ -1398,13 +731,7 @@ mod tests {
         let _listener = make_socket(sock_dir.path(), peer);
         write_metadata(info_dir.path(), peer, &SessionInfo::new(peer.to_string()));
 
-        let (live, resurrectable) = scan_session_list(
-            "me",
-            &[],
-            &BTreeMap::new(),
-            sock_dir.path(),
-            info_dir.path(),
-        );
+        let (live, resurrectable) = scan_session_list("me", &[], sock_dir.path(), info_dir.path());
         assert_eq!(live.len(), 1);
         assert!(live.contains_key(peer));
         assert!(resurrectable.is_empty());
@@ -1416,13 +743,7 @@ mod tests {
         let info_dir = tempdir().unwrap();
         write_layout(info_dir.path(), "dead-beta");
 
-        let (live, resurrectable) = scan_session_list(
-            "me",
-            &[],
-            &BTreeMap::new(),
-            sock_dir.path(),
-            info_dir.path(),
-        );
+        let (live, resurrectable) = scan_session_list("me", &[], sock_dir.path(), info_dir.path());
         assert!(live.is_empty());
         assert_eq!(resurrectable.len(), 1);
         assert!(resurrectable.contains_key("dead-beta"));
@@ -1441,52 +762,12 @@ mod tests {
             write_layout(info_dir.path(), name);
         }
 
-        let (live, resurrectable) = scan_session_list(
-            "me",
-            &[],
-            &BTreeMap::new(),
-            sock_dir.path(),
-            info_dir.path(),
-        );
+        let (live, resurrectable) = scan_session_list("me", &[], sock_dir.path(), info_dir.path());
         assert_eq!(live.len(), 3);
         assert_eq!(resurrectable.len(), 2);
         for name in ["live-a", "live-b", "live-c"] {
             assert!(!resurrectable.contains_key(name));
         }
-    }
-
-    #[test]
-    fn the_hidden_app_sessions_are_neither_live_nor_resurrectable() {
-        let sock_dir = tempdir().unwrap();
-        let info_dir = tempdir().unwrap();
-        let panel = zellij_utils::consts::APP_PANEL_SESSION;
-        let _panel = make_socket(sock_dir.path(), panel);
-        write_metadata(info_dir.path(), panel, &SessionInfo::new(panel.to_string()));
-        write_layout(info_dir.path(), panel);
-        write_layout(info_dir.path(), ".old-app-thing");
-        let _live = make_socket(sock_dir.path(), "visible");
-        write_metadata(
-            info_dir.path(),
-            "visible",
-            &SessionInfo::new("visible".to_string()),
-        );
-        write_layout(info_dir.path(), "exited");
-
-        let (live, resurrectable) = scan_session_list(
-            "me",
-            &[],
-            &BTreeMap::new(),
-            sock_dir.path(),
-            info_dir.path(),
-        );
-        assert_eq!(live.keys().collect::<Vec<_>>(), vec!["visible"]);
-        assert_eq!(resurrectable.keys().collect::<Vec<_>>(), vec!["exited"]);
-        let read = zellij_utils::sessions::read_live_session_states(
-            "me",
-            sock_dir.path(),
-            info_dir.path(),
-        );
-        assert_eq!(read.keys().collect::<Vec<_>>(), vec!["visible"]);
     }
 }
 
@@ -1762,10 +1043,4 @@ pub async fn run_background_command(
         stdout: output.stdout,
         stderr: output.stderr,
     })
-}
-
-pub fn run_background_command_blocking(
-    command: BackgroundCommand,
-) -> std::result::Result<BackgroundCommandOutput, BackgroundCommandError> {
-    crate::global_async_runtime::get_tokio_runtime().block_on(run_background_command(command))
 }

@@ -77,44 +77,9 @@ fn truncate_end_never_splits_a_cluster() {
 }
 
 #[test]
-fn truncate_start_never_splits_a_cluster() {
-    let text = format!("abc{}{}{}", FAMILY, E_ACUTE, FLAG_DE);
-    for max in 0..10 {
-        let truncated = truncate_start(&text, max, "…");
-        let width = display_width(&truncated);
-        assert!(width <= max, "max={} got={:?}", max, truncated);
-        if display_width(&text) > max && max > 0 {
-            assert!(width + 1 >= max, "max={} got={:?}", max, truncated);
-        }
-        assert_no_split(&text, &truncated);
-    }
-}
-
-#[test]
-fn truncate_middle_never_splits_a_cluster() {
-    let text = format!("{}{}abcdef{}{}", FAMILY, KSSA, E_ACUTE, FLAG_DE);
-    for max in 0..14 {
-        let truncated = truncate_middle(&text, max, "…");
-        let width = display_width(&truncated);
-        assert!(width <= max, "max={} got={:?}", max, truncated);
-        if display_width(&text) > max && max > 0 {
-            assert!(width + 1 >= max, "max={} got={:?}", max, truncated);
-        }
-        assert_no_split(&text, &truncated);
-    }
-}
-
-#[test]
 fn truncation_keeps_short_text_borrowed() {
     assert!(matches!(truncate_end("abc", 3, "…"), Cow::Borrowed("abc")));
-    assert!(matches!(
-        truncate_start("abc", 5, "…"),
-        Cow::Borrowed("abc")
-    ));
-    assert!(matches!(
-        truncate_middle("abc", 3, "…"),
-        Cow::Borrowed("abc")
-    ));
+    assert!(matches!(truncate_end("abc", 5, "…"), Cow::Borrowed("abc")));
 }
 
 #[test]
@@ -126,25 +91,6 @@ fn pop_cluster_removes_whole_clusters() {
     }
     let mut empty = String::new();
     assert_eq!(pop_cluster(&mut empty), None);
-}
-
-#[test]
-fn cluster_index_of_char_maps_character_positions() {
-    let text = format!("a{}b", FAMILY);
-    assert_eq!(cluster_index_of_char(&text, 0), Some(0));
-    assert_eq!(cluster_index_of_char(&text, 1), Some(1));
-    assert_eq!(cluster_index_of_char(&text, 5), Some(1));
-    assert_eq!(cluster_index_of_char(&text, 6), Some(2));
-    assert_eq!(cluster_index_of_char(&text, 7), None);
-}
-
-#[test]
-fn cluster_navigation_moves_by_whole_clusters() {
-    let text = format!("a{}b", FAMILY);
-    let family_end = 1 + FAMILY.len();
-    assert_eq!(next_cluster_end(&text, 1), family_end);
-    assert_eq!(previous_cluster_start(&text, family_end), 1);
-    assert_eq!(previous_cluster_start(&text, 1), 0);
 }
 
 #[test]

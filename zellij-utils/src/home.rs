@@ -36,21 +36,8 @@ pub(crate) fn default_config_dirs() -> Vec<Option<PathBuf>> {
     ]
 }
 
-/// Looks for an existing dir, uses that, else returns a
-/// dir matching the config spec.
-pub fn get_default_data_dir() -> PathBuf {
-    [xdg_data_dir(), platform::system_data_dir()]
-        .into_iter()
-        .find(|p| p.exists())
-        .unwrap_or_else(xdg_data_dir)
-}
-
 pub fn xdg_config_dir() -> PathBuf {
     ZELLIJ_PROJ_DIR.config_dir().to_owned()
-}
-
-pub fn xdg_data_dir() -> PathBuf {
-    ZELLIJ_PROJ_DIR.data_dir().to_owned()
 }
 
 pub fn home_config_dir() -> Option<PathBuf> {
@@ -75,10 +62,6 @@ pub fn default_layout_dir() -> Option<PathBuf> {
 
 pub fn get_theme_dir(config_dir: Option<PathBuf>) -> Option<PathBuf> {
     config_dir.map(|dir| dir.join("themes"))
-}
-
-pub fn default_theme_dir() -> Option<PathBuf> {
-    find_default_config_dir().map(|dir| dir.join("themes"))
 }
 
 pub fn get_keybinds_dir(config_dir: Option<PathBuf>) -> Option<PathBuf> {

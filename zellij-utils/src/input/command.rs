@@ -1,5 +1,5 @@
 //! Trigger a command
-use crate::data::{Direction, OriginatingPlugin};
+use crate::data::Direction;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -27,7 +27,6 @@ pub struct OpenFilePayload {
     pub path: PathBuf,
     pub line_number: Option<usize>,
     pub cwd: Option<PathBuf>,
-    pub originating_plugin: Option<OriginatingPlugin>,
 }
 
 impl Default for OpenFilePayload {
@@ -36,7 +35,6 @@ impl Default for OpenFilePayload {
             path: PathBuf::new(),
             line_number: None,
             cwd: None,
-            originating_plugin: None,
         }
     }
 }
@@ -47,12 +45,7 @@ impl OpenFilePayload {
             path,
             line_number,
             cwd,
-            originating_plugin: None,
         }
-    }
-    pub fn with_originating_plugin(mut self, originating_plugin: OriginatingPlugin) -> Self {
-        self.originating_plugin = Some(originating_plugin);
-        self
     }
 }
 
@@ -70,8 +63,6 @@ pub struct RunCommand {
     pub hold_on_close: bool,
     #[serde(default)]
     pub hold_on_start: bool,
-    #[serde(default)]
-    pub originating_plugin: Option<OriginatingPlugin>,
     #[serde(default)]
     pub use_terminal_title: bool,
     #[serde(default)]
@@ -119,8 +110,6 @@ pub struct RunCommandAction {
     #[serde(default)]
     pub hold_on_start: bool,
     #[serde(default)]
-    pub originating_plugin: Option<OriginatingPlugin>,
-    #[serde(default)]
     pub use_terminal_title: bool,
     #[serde(default)]
     pub notify: bool,
@@ -134,7 +123,6 @@ impl From<RunCommandAction> for RunCommand {
             cwd: action.cwd,
             hold_on_close: action.hold_on_close,
             hold_on_start: action.hold_on_start,
-            originating_plugin: action.originating_plugin,
             use_terminal_title: action.use_terminal_title,
             notify: action.notify,
         }
@@ -150,7 +138,6 @@ impl From<RunCommand> for RunCommandAction {
             direction: None,
             hold_on_close: run_command.hold_on_close,
             hold_on_start: run_command.hold_on_start,
-            originating_plugin: run_command.originating_plugin,
             use_terminal_title: run_command.use_terminal_title,
             notify: run_command.notify,
         }
@@ -182,9 +169,6 @@ impl RunCommandAction {
                 ..Default::default()
             }
         }
-    }
-    pub fn populate_originating_plugin(&mut self, originating_plugin: OriginatingPlugin) {
-        self.originating_plugin = Some(originating_plugin);
     }
 }
 

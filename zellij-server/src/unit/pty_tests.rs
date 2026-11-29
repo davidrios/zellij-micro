@@ -1,15 +1,12 @@
 use super::*;
 use crate::os_input_output::ServerOsApi;
-use crate::plugins::PluginInstruction;
 use crate::thread_bus::Bus;
 use interprocess::local_socket::Stream as LocalSocketStream;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use zellij_utils::channels::{self, SenderWithContext};
-use zellij_utils::data::{Event, Palette};
-use zellij_utils::errors::ErrorContext;
+use zellij_utils::data::Palette;
 use zellij_utils::input::command::RunCommand;
 use zellij_utils::ipc::{ClientToServerMsg, IpcReceiverWithContext, ServerToClientMsg};
 
@@ -39,9 +36,6 @@ impl MockOsApi {
             .lock()
             .unwrap()
             .insert(ppid.to_string(), cmd);
-    }
-    fn clear_foreground_cmd(&self, ppid: u32) {
-        self.cmds_by_ppid.lock().unwrap().remove(&ppid.to_string());
     }
 }
 
@@ -157,16 +151,10 @@ impl ServerOsApi for MockOsApi {
     }
 }
 
-fn make_pty_with_plugin_receiver(
-    mock: MockOsApi,
-) -> (Pty, channels::Receiver<(PluginInstruction, ErrorContext)>) {
-    let (plugin_tx, plugin_rx) = channels::unbounded();
-    let plugin_sender = SenderWithContext::new(plugin_tx);
+fn make_pty(mock: MockOsApi) -> Pty {
     let mut bus: Bus<PtyInstruction> = Bus::empty().should_silently_fail();
     bus.os_input = Some(Box::new(mock));
-    bus.senders.to_plugin = Some(plugin_sender);
-    let pty = Pty::new(bus, false, None, None, Default::default());
-    (pty, plugin_rx)
+    Pty::new(bus, false, None, Default::default())
 }
 
 fn set_active_terminal(pty: &mut Pty, terminal_id: u32, child_pid: u32) {
@@ -175,179 +163,11 @@ fn set_active_terminal(pty: &mut Pty, terminal_id: u32, child_pid: u32) {
     pty.pane_activity_flags.insert(terminal_id, flag);
 }
 
-fn collect_cwd_changed_events(
-    rx: &channels::Receiver<(PluginInstruction, ErrorContext)>,
-) -> Vec<(PaneId, PathBuf)> {
-    let mut events = Vec::new();
-    while let Ok((instruction, _)) = rx.try_recv() {
-        if let PluginInstruction::Update(updates) = instruction {
-            for (_, _, event) in updates {
-                if let Event::CwdChanged(pane_id, cwd, _) = event {
-                    events.push((pane_id.into(), cwd));
-                }
-            }
-        }
-    }
-    events
-}
-
-fn collect_command_changed_events(
-    rx: &channels::Receiver<(PluginInstruction, ErrorContext)>,
-) -> Vec<(PaneId, Vec<String>, bool)> {
-    let mut events = Vec::new();
-    while let Ok((instruction, _)) = rx.try_recv() {
-        if let PluginInstruction::Update(updates) = instruction {
-            for (_, _, event) in updates {
-                if let Event::CommandChanged(pane_id, cmd, is_foreground, _) = event {
-                    events.push((pane_id.into(), cmd, is_foreground));
-                }
-            }
-        }
-    }
-    events
-}
-
-#[test]
-fn foreground_command_emitted_with_is_foreground_true() {
-    let mock = MockOsApi::new();
-    let child_pid = 100;
-    mock.set_foreground_cmd(child_pid, vec!["vim".into(), "file.rs".into()]);
-    let (mut pty, rx) = make_pty_with_plugin_receiver(mock);
-    set_active_terminal(&mut pty, 1, child_pid);
-
-    pty.update_and_report_cwds();
-
-    let events = collect_command_changed_events(&rx);
-    assert_eq!(events.len(), 1);
-    assert_eq!(events[0].0, PaneId::Terminal(1));
-    assert_eq!(events[0].1, vec!["vim", "file.rs"]);
-    assert!(events[0].2, "expected is_foreground=true");
-}
-
-#[test]
-fn empty_foreground_falls_back_to_shell_command() {
-    let mock = MockOsApi::new();
-    let child_pid = 100;
-    mock.set_cmd(child_pid, vec!["/bin/bash".into()]);
-    let (mut pty, rx) = make_pty_with_plugin_receiver(mock);
-    set_active_terminal(&mut pty, 1, child_pid);
-
-    pty.update_and_report_cwds();
-
-    let events = collect_command_changed_events(&rx);
-    assert_eq!(events.len(), 1);
-    assert_eq!(events[0].0, PaneId::Terminal(1));
-    assert_eq!(events[0].1, vec!["/bin/bash"]);
-    assert!(!events[0].2, "expected is_foreground=false");
-}
-
-#[test]
-fn foreground_clearing_emits_shell_fallback() {
-    let mock = MockOsApi::new();
-    let child_pid = 100;
-    mock.set_cmd(child_pid, vec!["/bin/zsh".into()]);
-    mock.set_foreground_cmd(child_pid, vec!["cargo".into(), "build".into()]);
-    let (mut pty, rx) = make_pty_with_plugin_receiver(mock.clone());
-    set_active_terminal(&mut pty, 1, child_pid);
-
-    pty.update_and_report_cwds();
-    let events = collect_command_changed_events(&rx);
-    assert_eq!(events.len(), 1);
-    assert!(events[0].2, "first event should be foreground");
-    assert_eq!(events[0].1, vec!["cargo", "build"]);
-
-    mock.clear_foreground_cmd(child_pid);
-    pty.pane_activity_flags
-        .get(&1)
-        .unwrap()
-        .store(true, Ordering::Relaxed);
-
-    pty.update_and_report_cwds();
-    let events = collect_command_changed_events(&rx);
-    assert_eq!(events.len(), 1);
-    assert_eq!(events[0].1, vec!["/bin/zsh"]);
-    assert!(
-        !events[0].2,
-        "after clearing foreground, should fall back to shell"
-    );
-}
-
-#[test]
-fn no_event_when_foreground_unchanged() {
-    let mock = MockOsApi::new();
-    let child_pid = 100;
-    mock.set_foreground_cmd(child_pid, vec!["htop".into()]);
-    let (mut pty, rx) = make_pty_with_plugin_receiver(mock);
-    set_active_terminal(&mut pty, 1, child_pid);
-
-    pty.update_and_report_cwds();
-    let _ = collect_command_changed_events(&rx);
-
-    pty.pane_activity_flags
-        .get(&1)
-        .unwrap()
-        .store(true, Ordering::Relaxed);
-    pty.update_and_report_cwds();
-    let events = collect_command_changed_events(&rx);
-    assert!(
-        events.is_empty(),
-        "no event expected when command unchanged"
-    );
-}
-
-#[test]
-fn no_event_for_inactive_terminal() {
-    let mock = MockOsApi::new();
-    let child_pid = 100;
-    mock.set_foreground_cmd(child_pid, vec!["vim".into()]);
-    let (mut pty, rx) = make_pty_with_plugin_receiver(mock);
-    set_active_terminal(&mut pty, 1, child_pid);
-    pty.pane_activity_flags
-        .get(&1)
-        .unwrap()
-        .store(false, Ordering::Relaxed);
-
-    pty.update_and_report_cwds();
-    let events = collect_command_changed_events(&rx);
-    assert!(
-        events.is_empty(),
-        "inactive terminal should produce no events"
-    );
-}
-
-#[test]
-fn foreground_change_between_two_commands() {
-    let mock = MockOsApi::new();
-    let child_pid = 100;
-    mock.set_foreground_cmd(child_pid, vec!["vim".into()]);
-    let (mut pty, rx) = make_pty_with_plugin_receiver(mock.clone());
-    set_active_terminal(&mut pty, 1, child_pid);
-
-    pty.update_and_report_cwds();
-    let events = collect_command_changed_events(&rx);
-    assert_eq!(events[0].1, vec!["vim"]);
-    assert!(events[0].2);
-
-    mock.set_foreground_cmd(child_pid, vec!["cargo".into(), "test".into()]);
-    pty.pane_activity_flags
-        .get(&1)
-        .unwrap()
-        .store(true, Ordering::Relaxed);
-
-    pty.update_and_report_cwds();
-    let events = collect_command_changed_events(&rx);
-    assert_eq!(events.len(), 1);
-    assert_eq!(events[0].1, vec!["cargo", "test"]);
-    assert!(events[0].2);
-}
-
-// --- Activity flag gating ---
-
 #[test]
 fn activity_flag_reset_after_poll() {
     let mock = MockOsApi::new();
     let child_pid = 100;
-    let (mut pty, _rx) = make_pty_with_plugin_receiver(mock);
+    let mut pty = make_pty(mock);
     set_active_terminal(&mut pty, 1, child_pid);
     assert!(pty
         .pane_activity_flags
@@ -373,7 +193,7 @@ fn multiple_terminals_only_active_ones_polled() {
     let pid_inactive = 200;
     mock.set_cwd(pid_active, PathBuf::from("/active"));
     mock.set_cwd(pid_inactive, PathBuf::from("/inactive"));
-    let (mut pty, rx) = make_pty_with_plugin_receiver(mock);
+    let mut pty = make_pty(mock);
     set_active_terminal(&mut pty, 1, pid_active);
     set_active_terminal(&mut pty, 2, pid_inactive);
     pty.pane_activity_flags
@@ -383,59 +203,46 @@ fn multiple_terminals_only_active_ones_polled() {
 
     pty.update_and_report_cwds();
 
-    let events = collect_cwd_changed_events(&rx);
-    assert_eq!(events.len(), 1);
-    assert_eq!(events[0].0, PaneId::Terminal(1));
-    assert_eq!(events[0].1, PathBuf::from("/active"));
-}
-
-// --- CWD change events ---
-
-#[test]
-fn cwd_changed_event_emitted_on_change() {
-    let mock = MockOsApi::new();
-    let child_pid = 100;
-    mock.set_cwd(child_pid, PathBuf::from("/home/user"));
-    let (mut pty, rx) = make_pty_with_plugin_receiver(mock);
-    set_active_terminal(&mut pty, 1, child_pid);
-
-    pty.update_and_report_cwds();
-
-    let events = collect_cwd_changed_events(&rx);
-    assert_eq!(events.len(), 1);
-    assert_eq!(events[0].0, PaneId::Terminal(1));
-    assert_eq!(events[0].1, PathBuf::from("/home/user"));
+    assert_eq!(pty.terminal_cwds.get(&1), Some(&PathBuf::from("/active")));
+    assert_eq!(pty.terminal_cwds.get(&2), None);
 }
 
 #[test]
-fn no_cwd_event_when_unchanged() {
+fn polled_cwd_is_cached() {
     let mock = MockOsApi::new();
     let child_pid = 100;
     mock.set_cwd(child_pid, PathBuf::from("/home/user"));
-    let (mut pty, rx) = make_pty_with_plugin_receiver(mock);
+    let mut pty = make_pty(mock.clone());
     set_active_terminal(&mut pty, 1, child_pid);
-    pty.terminal_cwds.insert(1, PathBuf::from("/home/user"));
 
     pty.update_and_report_cwds();
+    assert_eq!(
+        pty.terminal_cwds.get(&1),
+        Some(&PathBuf::from("/home/user"))
+    );
 
-    let events = collect_cwd_changed_events(&rx);
-    assert!(events.is_empty(), "no event expected when cwd unchanged");
+    mock.set_cwd(child_pid, PathBuf::from("/home/user/project"));
+    pty.pane_activity_flags
+        .get(&1)
+        .unwrap()
+        .store(true, Ordering::Relaxed);
+    pty.update_and_report_cwds();
+    assert_eq!(
+        pty.terminal_cwds.get(&1),
+        Some(&PathBuf::from("/home/user/project"))
+    );
 }
 
 // --- OSC7 CWD notification ---
 
 #[test]
-fn osc7_emits_cwd_changed() {
+fn osc7_updates_cwd_cache() {
     let mock = MockOsApi::new();
-    let (mut pty, rx) = make_pty_with_plugin_receiver(mock);
+    let mut pty = make_pty(mock);
     pty.id_to_child_pid.insert(1, 100);
 
     pty.notify_cwd_from_osc7(1, PathBuf::from("/tmp/new"));
 
-    let events = collect_cwd_changed_events(&rx);
-    assert_eq!(events.len(), 1);
-    assert_eq!(events[0].0, PaneId::Terminal(1));
-    assert_eq!(events[0].1, PathBuf::from("/tmp/new"));
     assert_eq!(
         pty.terminal_cwds.get(&1),
         Some(&PathBuf::from("/tmp/new")),
@@ -444,22 +251,9 @@ fn osc7_emits_cwd_changed() {
 }
 
 #[test]
-fn osc7_no_event_when_unchanged() {
-    let mock = MockOsApi::new();
-    let (mut pty, rx) = make_pty_with_plugin_receiver(mock);
-    pty.id_to_child_pid.insert(1, 100);
-    pty.terminal_cwds.insert(1, PathBuf::from("/same"));
-
-    pty.notify_cwd_from_osc7(1, PathBuf::from("/same"));
-
-    let events = collect_cwd_changed_events(&rx);
-    assert!(events.is_empty(), "no event when osc7 path matches cache");
-}
-
-#[test]
 fn osc7_clears_activity_flag() {
     let mock = MockOsApi::new();
-    let (mut pty, _rx) = make_pty_with_plugin_receiver(mock);
+    let mut pty = make_pty(mock);
     let flag = Arc::new(AtomicBool::new(true));
     pty.id_to_child_pid.insert(1, 100);
     pty.pane_activity_flags.insert(1, flag.clone());
@@ -473,24 +267,29 @@ fn osc7_clears_activity_flag() {
 }
 
 #[test]
-fn osc7_then_poll_skips_terminal() {
+fn osc7_cwd_wins_over_later_polls() {
     let mock = MockOsApi::new();
     let child_pid = 100;
     mock.set_cwd(child_pid, PathBuf::from("/from-proc"));
-    mock.set_foreground_cmd(child_pid, vec!["vim".into()]);
-    let (mut pty, rx) = make_pty_with_plugin_receiver(mock);
+    let mut pty = make_pty(mock);
     set_active_terminal(&mut pty, 1, child_pid);
 
     pty.notify_cwd_from_osc7(1, PathBuf::from("/from-osc7"));
-    let osc7_events = collect_cwd_changed_events(&rx);
-    assert_eq!(osc7_events.len(), 1);
-
     pty.update_and_report_cwds();
-    let cwd_events = collect_cwd_changed_events(&rx);
-    let cmd_events = collect_command_changed_events(&rx);
-    assert!(
-        cwd_events.is_empty() && cmd_events.is_empty(),
-        "poll after osc7 should skip terminal since flag was cleared"
+    assert_eq!(
+        pty.terminal_cwds.get(&1),
+        Some(&PathBuf::from("/from-osc7"))
+    );
+
+    pty.pane_activity_flags
+        .get(&1)
+        .unwrap()
+        .store(true, Ordering::Relaxed);
+    pty.update_and_report_cwds();
+    assert_eq!(
+        pty.terminal_cwds.get(&1),
+        Some(&PathBuf::from("/from-osc7")),
+        "a shell that reports its cwd over OSC 7 is not overridden by polling"
     );
 }
 
@@ -509,7 +308,7 @@ fn session_with_terminal_pane(terminal_id: u32) -> SessionLayoutMetadata {
         None,
         Default::default(),
     );
-    meta.add_tab("tab1".to_string(), true, false, vec![pane], vec![]);
+    meta.add_tab("tab1".to_string(), true, vec![pane]);
     meta
 }
 
@@ -536,116 +335,19 @@ fn serialized_run_and_cwd(pty: &mut Pty, terminal_id: u32) -> (Option<Run>, Opti
     (pane.run, cwd)
 }
 
-fn run_command(command: &str, args: Vec<&str>) -> Option<Run> {
-    let mut run_command = RunCommand::new(PathBuf::from(command));
-    run_command.args = args.into_iter().map(|a| a.to_string()).collect();
-    Some(Run::Command(run_command))
-}
-
-fn resurrect_command(command: &str, args: Vec<&str>, cwd: Option<&str>) -> ResurrectCommand {
-    ResurrectCommand {
-        command: PathBuf::from(command),
-        args: args.into_iter().map(|a| a.to_string()).collect(),
-        cwd: cwd.map(PathBuf::from),
-    }
-}
-
 #[test]
-fn resurrect_command_overrides_detected_command_and_cwd() {
+fn serialized_session_keeps_cwd_but_never_the_running_command() {
     let mock = MockOsApi::new();
     let child_pid = 100;
     mock.set_foreground_cmd(child_pid, vec!["htop".into()]);
+    mock.set_cmd(child_pid, vec!["htop".into()]);
     mock.set_cwd(child_pid, PathBuf::from("/tmp/detected"));
-    let (mut pty, _rx) = make_pty_with_plugin_receiver(mock);
+    let mut pty = make_pty(mock);
     set_active_terminal(&mut pty, 1, child_pid);
 
-    pty.set_resurrect_command(
-        1,
-        Some(resurrect_command(
-            "opencode",
-            vec!["-s", "ses_abc"],
-            Some("/tmp/resurrected"),
-        )),
-    )
-    .unwrap();
-
     let (run, cwd) = serialized_run_and_cwd(&mut pty, 1);
-    assert_eq!(run, run_command("opencode", vec!["-s", "ses_abc"]));
-    assert_eq!(cwd, Some(PathBuf::from("/tmp/resurrected")));
-}
-
-#[test]
-fn resurrect_command_without_cwd_keeps_detected_cwd() {
-    let mock = MockOsApi::new();
-    let child_pid = 100;
-    mock.set_foreground_cmd(child_pid, vec!["htop".into()]);
-    mock.set_cwd(child_pid, PathBuf::from("/tmp/detected"));
-    let (mut pty, _rx) = make_pty_with_plugin_receiver(mock);
-    set_active_terminal(&mut pty, 1, child_pid);
-
-    pty.set_resurrect_command(1, Some(resurrect_command("opencode", vec![], None)))
-        .unwrap();
-
-    let (run, cwd) = serialized_run_and_cwd(&mut pty, 1);
-    assert_eq!(run, run_command("opencode", vec![]));
+    assert_eq!(run, None);
     assert_eq!(cwd, Some(PathBuf::from("/tmp/detected")));
-}
-
-#[test]
-fn cleared_resurrect_command_falls_back_to_detected_command() {
-    let mock = MockOsApi::new();
-    let child_pid = 100;
-    mock.set_foreground_cmd(child_pid, vec!["htop".into()]);
-    let (mut pty, _rx) = make_pty_with_plugin_receiver(mock);
-    set_active_terminal(&mut pty, 1, child_pid);
-
-    pty.set_resurrect_command(1, Some(resurrect_command("opencode", vec![], None)))
-        .unwrap();
-    pty.set_resurrect_command(1, None).unwrap();
-
-    let (run, _cwd) = serialized_run_and_cwd(&mut pty, 1);
-    assert_eq!(run, run_command("htop", vec![]));
-}
-
-#[test]
-fn resurrect_command_persists_after_foreground_command_changes() {
-    let mock = MockOsApi::new();
-    let child_pid = 100;
-    mock.set_foreground_cmd(child_pid, vec!["htop".into()]);
-    let (mut pty, _rx) = make_pty_with_plugin_receiver(mock.clone());
-    set_active_terminal(&mut pty, 1, child_pid);
-
-    pty.set_resurrect_command(1, Some(resurrect_command("opencode", vec![], None)))
-        .unwrap();
-    mock.set_foreground_cmd(child_pid, vec!["top".into()]);
-
-    let (run, _cwd) = serialized_run_and_cwd(&mut pty, 1);
-    assert_eq!(run, run_command("opencode", vec![]));
-}
-
-#[test]
-fn closing_pane_removes_resurrect_command() {
-    let mock = MockOsApi::new();
-    let child_pid = 100;
-    let (mut pty, _rx) = make_pty_with_plugin_receiver(mock);
-    set_active_terminal(&mut pty, 1, child_pid);
-
-    pty.set_resurrect_command(1, Some(resurrect_command("opencode", vec![], None)))
-        .unwrap();
-    pty.close_pane(PaneId::Terminal(1)).unwrap();
-
-    assert!(!pty.resurrect_commands.contains_key(&1));
-}
-
-#[test]
-fn resurrect_command_for_unknown_terminal_is_rejected() {
-    let mock = MockOsApi::new();
-    let (mut pty, _rx) = make_pty_with_plugin_receiver(mock);
-
-    let result = pty.set_resurrect_command(7, Some(resurrect_command("opencode", vec![], None)));
-
-    assert!(result.is_err());
-    assert!(pty.resurrect_commands.is_empty());
 }
 
 fn default_shell_request(cwd: &str) -> Option<TerminalAction> {
@@ -682,7 +384,7 @@ fn commands_are_not_taken_for_default_shell_requests() {
 
 #[test]
 fn default_shell_request_starts_the_default_shell_in_its_folder() {
-    let (pty, _rx) = make_pty_with_plugin_receiver(MockOsApi::new());
+    let pty = make_pty(MockOsApi::new());
     let (terminal_action, cwd) = take_default_shell_cwd(default_shell_request("/project"));
     match pty.with_default_shell_cwd(terminal_action, cwd) {
         Some(TerminalAction::RunCommand(command)) => {

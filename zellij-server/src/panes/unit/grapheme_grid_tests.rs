@@ -422,14 +422,14 @@ fn deleting_inserting_and_erasing_work_on_whole_cells() {
         vec![cell("x", 1), cell("y", 1), cell("z", 1)]
     );
     drop(grid);
-    assert_eq!(cluster_table::live_entries(), 0);
+    assert_eq!(cluster_table::bytes(), 0);
     let grid = grid_with("a\u{0301}\u{0302}b\u{1b}[1G\u{1b}[X", false);
     assert_eq!(
         cells(&grid, 0)[..2].to_vec(),
         vec![cell(" ", 1), cell("b", 1)]
     );
     drop(grid);
-    assert_eq!(cluster_table::live_entries(), 0);
+    assert_eq!(cluster_table::bytes(), 0);
     let grid = grid_with("a\u{0301}b\u{1b}[1G\u{1b}[@", false);
     assert_eq!(
         cells(&grid, 0)[..3].to_vec(),
@@ -447,7 +447,7 @@ fn a_letter_keeps_at_most_thirty_two_code_points() {
     let content = format!("a{}", "\u{0301}".repeat(33));
     let grid = grid_with(&content, false);
     assert_eq!(grid.viewport[0].columns.len(), 1);
-    assert_eq!(grid.viewport[0].columns[0].code_point_count(), 32);
+    assert_eq!(grid.viewport[0].columns[0].text().chars().count(), 32);
     assert_eq!(cursor(&grid), (1, 0));
 }
 
@@ -502,17 +502,23 @@ fn a_space_with_an_attached_mark_is_not_trimmed_on_resize() {
 fn clearing_and_scrolling_out_free_the_cluster_table() {
     let mut grid = new_grid(5, 20);
     feed(&mut grid, "a\u{0301}\u{0302}\u{0303}x\r\n");
-    assert_eq!(cluster_table::live_entries(), 1);
+    assert_eq!(
+        cluster_table::bytes(),
+        cluster_table::ENTRY_OVERHEAD + "\u{0301}\u{0302}\u{0303}".len()
+    );
     feed(&mut grid, "\u{1b}[2J\u{1b}[3J");
-    assert_eq!(cluster_table::live_entries(), 0);
+    assert_eq!(cluster_table::bytes(), 0);
     assert_eq!(cluster_table::bytes(), 0);
     feed(&mut grid, "b\u{0301}\u{0302}\u{0303}y\r\n");
-    assert_eq!(cluster_table::live_entries(), 1);
+    assert_eq!(
+        cluster_table::bytes(),
+        cluster_table::ENTRY_OVERHEAD + "\u{0301}\u{0302}\u{0303}".len()
+    );
     let scroll_buffer_size = *SCROLL_BUFFER_SIZE.get().unwrap();
     for _ in 0..(scroll_buffer_size + grid.height + 1) {
         grid.add_canonical_line();
     }
-    assert_eq!(cluster_table::live_entries(), 0);
+    assert_eq!(cluster_table::bytes(), 0);
     drop(grid);
     assert_eq!(cluster_table::bytes(), 0);
 }
@@ -527,9 +533,9 @@ fn dropping_a_grid_full_of_clusters_empties_the_table() {
         content.push(char::from_u32(0x301 + (i % 0x50) as u32).unwrap());
     }
     feed(&mut grid, &content);
-    assert!(cluster_table::live_entries() > 0);
+    assert!(cluster_table::bytes() > 0);
     drop(grid);
-    assert_eq!(cluster_table::live_entries(), 0);
+    assert_eq!(cluster_table::bytes(), 0);
 }
 
 #[test]

@@ -5,13 +5,12 @@ use crate::panes::kitty_graphics::{
 use crate::panes::sixel::SixelImageStore;
 use crate::panes::LinkHandler;
 use crate::panes::{
-    grid::{Grid, PendingNotification},
-    nested_session_modal::GuestModalShortcuts,
-    terminal_character::{render_first_run_banner, TerminalCharacter, EMPTY_TERMINAL_CHARACTER},
+    grid::Grid,
+    terminal_character::{render_first_run_banner, EMPTY_TERMINAL_CHARACTER},
 };
 use crate::pty::VteBytes;
 use crate::route::NotificationEnd;
-use crate::tab::{AdjustedInput, GuestChoiceIndicator, Pane};
+use crate::tab::{AdjustedInput, Pane};
 use crate::vt_parser;
 use crate::ClientId;
 use std::cell::RefCell;
@@ -21,16 +20,15 @@ use std::rc::Rc;
 use std::time::{self, Instant};
 use zellij_utils::data::PaneContents;
 use zellij_utils::input::command::RunCommand;
-use zellij_utils::input::mouse::{MouseEvent, MouseEventType};
+use zellij_utils::input::mouse::MouseEvent;
 use zellij_utils::pane_size::Offset;
 use zellij_utils::{
     data::{
         BareKey, BorderStyleOverride, InputMode, KeyWithModifier, Palette, PaletteColor,
-        PaneId as ZellijUtilsPaneId, RegexHighlight, Style, Styling,
+        PaneId as ZellijUtilsPaneId, Style, Styling,
     },
     errors::prelude::*,
     input::layout::Run,
-    nested_session::NestedSessionMessage,
     pane_size::PaneGeom,
     pane_size::SizeInPixels,
     position::Position,
@@ -93,7 +91,6 @@ impl AnsiEncoding {
 #[derive(PartialEq, Eq, Ord, PartialOrd, Hash, Clone, Copy, Debug)]
 pub enum PaneId {
     Terminal(u32),
-    Plugin(u32), // FIXME: Drop the trait object, make this a wrapper for the struct?
 }
 
 // because crate architecture and reasons...
@@ -101,7 +98,6 @@ impl From<ZellijUtilsPaneId> for PaneId {
     fn from(zellij_utils_pane_id: ZellijUtilsPaneId) -> Self {
         match zellij_utils_pane_id {
             ZellijUtilsPaneId::Terminal(id) => PaneId::Terminal(id),
-            ZellijUtilsPaneId::Plugin(id) => PaneId::Plugin(id),
         }
     }
 }
@@ -110,7 +106,6 @@ impl Into<ZellijUtilsPaneId> for PaneId {
     fn into(self) -> ZellijUtilsPaneId {
         match self {
             PaneId::Terminal(id) => ZellijUtilsPaneId::Terminal(id),
-            PaneId::Plugin(id) => ZellijUtilsPaneId::Plugin(id),
         }
     }
 }
@@ -119,7 +114,6 @@ impl std::fmt::Display for PaneId {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             PaneId::Terminal(id) => write!(f, "terminal_{}", id),
-            PaneId::Plugin(id) => write!(f, "plugin_{}", id),
         }
     }
 }
@@ -156,9 +150,6 @@ pub struct TerminalPane {
     // held on startup and can possibly be used to display some errors
     pane_frame_color_override: Option<(PaletteColor, Option<String>)>,
     has_bell_notification: bool,
-    attention_marker: Option<crate::attention::FrameMarker>,
-    attention_markers_enabled: bool,
-    initial_attention_flags: Option<(bool, bool)>,
     invoked_with: Option<Run>,
     arrow_fonts: bool,
     notification_end: Option<NotificationEnd>,
@@ -168,12 +159,6 @@ pub struct TerminalPane {
     /// stdin in the same stream position the original query occupied.
     /// Cleared by Tab when the reply (or 500 ms cache-fallback) lands.
     forward_paused: bool,
-    nested_guest: bool,
-    guest_modal: HashMap<ClientId, usize>,
-    guest_modal_hover: HashMap<ClientId, usize>,
-    guest_choice_indicators: HashMap<ClientId, GuestChoiceIndicator>,
-    guest_session_name: Option<String>,
-    guest_modal_shortcuts: GuestModalShortcuts,
     /// PTY bytes that have not yet been fed to vte. Single source of
     /// truth: `handle_pty_bytes` always appends here, and processing
     /// pops one byte at a time and advances the vte parser. Processing
@@ -183,7 +168,6 @@ pub struct TerminalPane {
     pending_pty_input: VecDeque<u8>,
     held_escape: bool,
     kitty_interceptor: KittyApcInterceptor,
-    mirror_pinned_size: Option<zellij_utils::pane_size::Size>,
 }
 
 impl Pane for TerminalPane {
@@ -222,9 +206,7 @@ impl Pane for TerminalPane {
         self.reflow_lines();
     }
     fn set_geom(&mut self, position_and_size: PaneGeom) {
-        let is_pinned = self.geom.is_pinned;
         self.geom = position_and_size;
-        self.geom.is_pinned = is_pinned;
         self.reflow_lines();
         self.render_full_viewport();
     }
@@ -341,13 +323,8 @@ impl Pane for TerminalPane {
             self.pending_pty_input.extend(&forwarded[consumed..]);
         }
     }
-    fn cursor_coordinates(&self, client_id: Option<ClientId>) -> Option<(usize, usize, bool)> {
+    fn cursor_coordinates(&self, _client_id: Option<ClientId>) -> Option<(usize, usize, bool)> {
         // (x, y, is_visible)
-        if let Some(client_id) = client_id {
-            if self.guest_modal.contains_key(&client_id) {
-                return None;
-            }
-        }
         if self.get_content_rows() < 1 || self.get_content_columns() < 1 {
             // do not render cursor if there's no room for it
             return None;
@@ -355,7 +332,6 @@ impl Pane for TerminalPane {
         let Offset { top, left, .. } = self.content_offset;
         self.grid
             .cursor_coordinates()
-            .filter(|(x, y, _)| self.cursor_is_in_the_visible_area(*x, *y))
             .map(|(x, y, is_visible)| (x + left, y + top, is_visible))
     }
     fn is_mid_frame(&self) -> bool {
@@ -387,72 +363,7 @@ impl Pane for TerminalPane {
             }
         }
 
-        if let Some(selection) = client_id.and_then(|c| self.guest_modal.get(&c).copied()) {
-            let client_id = client_id.expect("guest modal selection requires a client id");
-            let is_up = key_with_modifier
-                .as_ref()
-                .map(|k| {
-                    k.is_key_without_modifier(BareKey::Up)
-                        || k.is_key_without_modifier(BareKey::Char('k'))
-                })
-                .unwrap_or(false)
-                || raw_input_bytes.as_slice() == UP_ARROW;
-            let is_down = key_with_modifier
-                .as_ref()
-                .map(|k| {
-                    k.is_key_without_modifier(BareKey::Down)
-                        || k.is_key_without_modifier(BareKey::Char('j'))
-                })
-                .unwrap_or(false)
-                || raw_input_bytes.as_slice() == DOWN_ARROW;
-            let is_enter = key_with_modifier
-                .as_ref()
-                .map(|k| k.is_key_without_modifier(BareKey::Enter))
-                .unwrap_or(false)
-                || matches!(
-                    raw_input_bytes.as_slice(),
-                    ENTER_CARRIAGE_RETURN | ENTER_NEWLINE
-                );
-            let is_esc = key_with_modifier
-                .as_ref()
-                .map(|k| k.is_key_without_modifier(BareKey::Esc))
-                .unwrap_or(false)
-                || raw_input_bytes.as_slice() == ESC;
-            let digit = key_with_modifier
-                .as_ref()
-                .and_then(|k| match k.bare_key {
-                    BareKey::Char(c @ '1'..='2') if k.key_modifiers.is_empty() => Some(c),
-                    _ => None,
-                })
-                .or_else(|| match raw_input_bytes.as_slice() {
-                    b"1" => Some('1'),
-                    b"2" => Some('2'),
-                    _ => None,
-                });
-            if is_up {
-                self.guest_modal.insert(client_id, (selection + 1) % 2);
-                self.set_should_render(true);
-                Some(AdjustedInput::GuestModalSelectionChanged)
-            } else if is_down {
-                self.guest_modal.insert(client_id, (selection + 1) % 2);
-                self.set_should_render(true);
-                Some(AdjustedInput::GuestModalSelectionChanged)
-            } else if let Some(digit) = digit {
-                match digit {
-                    '1' => Some(AdjustedInput::GuestModalZoom),
-                    _ => Some(AdjustedInput::GuestModalDescend),
-                }
-            } else if is_enter {
-                match selection {
-                    0 => Some(AdjustedInput::GuestModalZoom),
-                    _ => Some(AdjustedInput::GuestModalDescend),
-                }
-            } else if is_esc {
-                Some(AdjustedInput::GuestModalDescend)
-            } else {
-                None
-            }
-        } else if self.is_held.is_some() {
+        if self.is_held.is_some() {
             if key_with_modifier
                 .as_ref()
                 .map(|k| k.is_key_without_modifier(BareKey::Enter))
@@ -551,23 +462,10 @@ impl Pane for TerminalPane {
             if rows < 1 || columns < 1 {
                 return Ok(None);
             }
-            let full_redraw = self.grid.will_render_all_lines();
             match self.grid.render(content_x, content_y, &self.style) {
                 Ok(rendered_assets) => {
                     if rendered_assets.is_some() {
                         self.set_should_render(false);
-                    }
-                    if self.mirror_pinned_size.is_some() {
-                        return Ok(rendered_assets.map(
-                            |(chunks, raw_vte_output, sixel_chunks, kitty_chunks)| {
-                                (
-                                    self.crop_pinned_chunks(chunks, full_redraw),
-                                    raw_vte_output,
-                                    sixel_chunks,
-                                    kitty_chunks,
-                                )
-                            },
-                        ));
                     }
                     return Ok(rendered_assets);
                 },
@@ -620,20 +518,7 @@ impl Pane for TerminalPane {
         } else {
             self.current_title()
         };
-        let frame_params_blank_title = frame_params.blank_title;
-        let pane_title = if frame_params.blank_title {
-            String::new()
-        } else if let Some(pinned_size) = self
-            .mirror_pinned_size
-            .filter(|_| self.pane_frame_color_override.is_none())
-        {
-            format!(
-                "{} (mirrored {}x{})",
-                self.title_with_bell_indicator(normal_title),
-                pinned_size.cols,
-                pinned_size.rows
-            )
-        } else if let Some(text_color_override) = self
+        let pane_title = if let Some(text_color_override) = self
             .pane_frame_color_override
             .as_ref()
             .and_then(|(_color, text)| text.as_ref())
@@ -643,20 +528,13 @@ impl Pane for TerminalPane {
             self.title_with_bell_indicator(normal_title)
         };
 
-        let frame_geom = frame_params
-            .frame_geom_override
-            .unwrap_or_else(|| self.current_geom());
-        let is_pinned = frame_geom.is_pinned;
+        let frame_geom = self.current_geom();
         let mut frame = PaneFrame::new(
             frame_geom.into(),
             self.grid.scrollback_position_and_length(),
             pane_title,
             frame_params,
-        )
-        .is_pinned(is_pinned);
-        if !frame_params_blank_title {
-            frame.set_attention_marker(self.frame_attention_marker());
-        }
+        );
         if let Some((exit_status, is_first_run, _run_command)) = &self.is_held {
             if *is_first_run {
                 frame.indicate_first_run();
@@ -873,121 +751,6 @@ impl Pane for TerminalPane {
         self.grid.pending_forwarded_queries.drain(..).collect()
     }
 
-    fn drain_nested_session_messages(&mut self) -> Vec<NestedSessionMessage> {
-        self.grid
-            .pending_nested_session_messages
-            .drain(..)
-            .collect()
-    }
-
-    fn is_nested_guest(&self) -> bool {
-        self.nested_guest
-    }
-
-    fn set_is_nested_guest(&mut self, is_nested_guest: bool) {
-        self.nested_guest = is_nested_guest;
-    }
-
-    fn set_guest_modal(&mut self, client_ids: &[ClientId]) {
-        for client_id in client_ids {
-            self.guest_modal.insert(*client_id, 0);
-        }
-        self.set_should_render(true);
-    }
-
-    fn clear_guest_modal(&mut self, client_id: ClientId) {
-        self.guest_modal_hover.remove(&client_id);
-        if self.guest_modal.remove(&client_id).is_some() {
-            self.render_full_viewport();
-            self.set_should_render(true);
-        }
-    }
-
-    fn clear_all_guest_modals(&mut self) {
-        self.guest_modal_hover.clear();
-        if !self.guest_modal.is_empty() {
-            self.guest_modal.clear();
-            self.render_full_viewport();
-            self.set_should_render(true);
-        }
-    }
-
-    fn guest_modal_selection(&self, client_id: ClientId) -> Option<usize> {
-        self.guest_modal.get(&client_id).copied()
-    }
-
-    fn guest_modal_hover(&self, client_id: ClientId) -> Option<usize> {
-        self.guest_modal_hover.get(&client_id).copied()
-    }
-
-    fn set_guest_modal_hover(&mut self, client_id: ClientId, option: Option<usize>) -> bool {
-        let option = option.filter(|_| self.guest_modal.contains_key(&client_id));
-        if self.guest_modal_hover.get(&client_id).copied() == option {
-            return false;
-        }
-        match option {
-            Some(option) => {
-                self.guest_modal_hover.insert(client_id, option);
-            },
-            None => {
-                self.guest_modal_hover.remove(&client_id);
-            },
-        }
-        self.set_should_render(true);
-        true
-    }
-
-    fn has_guest_modal_for_any_client(&self) -> bool {
-        !self.guest_modal.is_empty()
-    }
-
-    fn set_guest_choice_indicator(
-        &mut self,
-        client_id: ClientId,
-        indicator: Option<GuestChoiceIndicator>,
-    ) {
-        let previous = self.guest_choice_indicators.get(&client_id).copied();
-        if previous == indicator {
-            return;
-        }
-        match indicator {
-            Some(indicator) => {
-                self.guest_choice_indicators.insert(client_id, indicator);
-            },
-            None => {
-                self.guest_choice_indicators.remove(&client_id);
-            },
-        }
-        self.set_should_render(true);
-    }
-
-    fn guest_choice_indicator(&self, client_id: ClientId) -> Option<GuestChoiceIndicator> {
-        self.guest_choice_indicators.get(&client_id).copied()
-    }
-
-    fn clear_all_guest_choice_indicators(&mut self) {
-        if !self.guest_choice_indicators.is_empty() {
-            self.guest_choice_indicators.clear();
-            self.set_should_render(true);
-        }
-    }
-
-    fn set_guest_session_name(&mut self, session_name: Option<String>) {
-        self.guest_session_name = session_name;
-    }
-
-    fn guest_session_name(&self) -> Option<String> {
-        self.guest_session_name.clone()
-    }
-
-    fn set_guest_modal_shortcuts(&mut self, shortcuts: GuestModalShortcuts) {
-        self.guest_modal_shortcuts = shortcuts;
-    }
-
-    fn guest_modal_shortcuts(&self) -> GuestModalShortcuts {
-        self.guest_modal_shortcuts.clone()
-    }
-
     fn arm_forward_pause(&mut self) {
         self.forward_paused = true;
     }
@@ -1014,19 +777,8 @@ impl Pane for TerminalPane {
         self.grid.pending_clipboard_update.take()
     }
 
-    fn drain_desktop_notifications(&mut self) -> Vec<PendingNotification> {
-        self.grid.pending_desktop_notifications.drain(..).collect()
-    }
-
     fn drain_osc7_cwd(&mut self) -> Option<std::path::PathBuf> {
         self.grid.pending_osc7_cwd.take()
-    }
-
-    fn drain_prompt_return(&mut self) -> bool {
-        std::mem::take(&mut self.grid.pending_prompt_return)
-    }
-    fn reset_input_modes_left_by_lost_guest(&mut self) {
-        self.grid.reset_input_modes_left_by_lost_guest();
     }
 
     fn set_selection_options(&mut self, osc133_command_selection: bool, word_separators: &str) {
@@ -1312,31 +1064,8 @@ impl Pane for TerminalPane {
             self.pane_name.to_owned()
         }
     }
-    fn stack_list_entry_label(&self) -> String {
-        match self.attention_marker_text() {
-            Some(marker) => format!("{} {}", self.current_title(), marker),
-            None => self.title_with_bell_indicator(self.current_title()),
-        }
-    }
-    fn set_attention_marker(
-        &mut self,
-        marker: Option<crate::attention::FrameMarker>,
-        enabled: bool,
-    ) {
-        if self.attention_marker != marker || self.attention_markers_enabled != enabled {
-            self.attention_marker = marker;
-            self.attention_markers_enabled = enabled;
-            self.set_should_render(true);
-        }
-    }
-    fn drain_pane_signals(&mut self) -> Vec<crate::attention::PaneSignal> {
+    fn drain_pane_signals(&mut self) -> Vec<crate::shell_integration::PaneSignal> {
         self.grid.shell_reports.drain()
-    }
-    fn set_initial_attention_flags(&mut self, muted: bool, ignore_output: bool) {
-        self.initial_attention_flags = Some((muted, ignore_output));
-    }
-    fn take_initial_attention_flags(&mut self) -> Option<(bool, bool)> {
-        self.initial_attention_flags.take()
     }
     fn custom_title(&self) -> Option<String> {
         if self.pane_name.is_empty() {
@@ -1350,9 +1079,6 @@ impl Pane for TerminalPane {
     }
     fn scroll_position(&self) -> (usize, usize) {
         self.grid.scrollback_position_and_length()
-    }
-    fn viewport_scroll_state(&self) -> Option<(usize, u64)> {
-        self.grid.viewport_scroll_state()
     }
     fn exit_status(&self) -> Option<i32> {
         self.is_held
@@ -1429,47 +1155,6 @@ impl Pane for TerminalPane {
             None
         }
     }
-    fn toggle_pinned(&mut self) {
-        self.geom.is_pinned = !self.geom.is_pinned;
-    }
-    fn set_pinned(&mut self, should_be_pinned: bool) {
-        self.geom.is_pinned = should_be_pinned;
-    }
-    fn intercept_left_mouse_click(&mut self, position: &Position, client_id: ClientId) -> bool {
-        if self.position_is_on_frame(position) {
-            let relative_position = self.relative_position(position);
-            if let Some(client_frame) = self.frame.get_mut(&client_id) {
-                if client_frame.clicked_on_pinned(relative_position) {
-                    self.toggle_pinned();
-                    return true;
-                }
-            }
-        }
-        false
-    }
-    fn position_is_on_pin_button(&self, position: &Position, client_id: ClientId) -> bool {
-        if self.position_is_on_frame(position) {
-            let relative_position = self.relative_position(position);
-            if let Some(client_frame) = self.frame.get(&client_id) {
-                return client_frame.clicked_on_pinned(relative_position);
-            }
-        }
-        false
-    }
-    fn intercept_mouse_event_on_frame(&mut self, event: &MouseEvent, client_id: ClientId) -> bool {
-        if self.position_is_on_frame(&event.position) {
-            let relative_position = self.relative_position(&event.position);
-            if let MouseEventType::Press = event.event_type {
-                if let Some(client_frame) = self.frame.get_mut(&client_id) {
-                    if client_frame.clicked_on_pinned(relative_position) {
-                        self.toggle_pinned();
-                        return true;
-                    }
-                }
-            }
-        }
-        false
-    }
     fn reset_logical_position(&mut self) {
         self.geom.logical_position = None;
     }
@@ -1503,126 +1188,27 @@ impl Pane for TerminalPane {
             }
         }
     }
-    fn set_plugin_regex_highlights(
-        &mut self,
-        plugin_id: u32,
-        highlights: Vec<RegexHighlight>,
-        style: &Style,
-    ) {
-        self.grid
-            .set_plugin_regex_highlights(plugin_id, highlights, style);
-        self.set_should_render(true);
-    }
-    fn clear_plugin_highlights(&mut self, plugin_id: u32) {
-        self.grid.clear_plugin_highlights(plugin_id);
-        self.set_should_render(true);
-    }
-    fn set_hover_position(&mut self, position: Option<Position>) -> bool {
-        let changed = self.grid.set_hover_position(position);
-        if changed {
-            self.set_should_render(true);
-        }
-        changed
-    }
-    fn cached_hover_tooltip(&self) -> Option<String> {
-        self.grid.cached_hover_tooltip.clone()
-    }
-    fn plugin_highlight_at(
-        &self,
-        position: &Position,
-    ) -> Option<(
-        u32,
-        String,
-        String,
-        std::collections::BTreeMap<String, String>,
-    )> {
-        self.grid.plugin_highlight_at(position)
-    }
     fn terminal_emulator_wants_mouse(&self) -> bool {
         self.grid.mouse_tracking != crate::panes::grid::MouseTracking::Off
-    }
-    fn mirror_screen(&mut self) -> Option<zellij_utils::pane_mirror::MirrorScreen> {
-        self.grid.link_urls_in_changed_lines();
-        Some(self.grid.mirror_screen())
     }
     fn mouse_event_for_program(&self, event: &MouseEvent) -> Option<String> {
         self.grid.mouse_event_signal(event)
     }
     fn program_columns(&self) -> usize {
-        self.mirror_pinned_size
-            .map(|size| size.cols)
-            .unwrap_or_else(|| self.get_content_columns())
+        self.get_content_columns()
     }
     fn program_rows(&self) -> usize {
-        self.mirror_pinned_size
-            .map(|size| size.rows)
-            .unwrap_or_else(|| self.get_content_rows())
-    }
-    fn mirror_pinned_size(&self) -> Option<zellij_utils::pane_size::Size> {
-        self.mirror_pinned_size
-    }
-    fn set_mirror_pinned_size(&mut self, size: Option<zellij_utils::pane_size::Size>) -> bool {
-        if self.mirror_pinned_size == size {
-            return false;
-        }
-        self.mirror_pinned_size = size;
-        self.reflow_lines();
-        self.render_full_viewport();
-        true
-    }
-    fn mirror_change_counter(&self) -> u64 {
-        self.grid.change_counter
+        self.get_content_rows()
     }
 }
 
 impl TerminalPane {
     fn title_with_bell_indicator(&self, title: String) -> String {
-        if self.has_bell_notification && !self.attention_markers_enabled {
+        if self.has_bell_notification {
             format!("{} [!]", title)
         } else {
             title
         }
-    }
-    fn attention_marker_text(&self) -> Option<String> {
-        let marker = self.attention_marker.as_ref()?;
-        let symbol = if marker.muted {
-            if self.arrow_fonts {
-                "⊘"
-            } else {
-                "-"
-            }
-        } else {
-            marker.status.marker(!self.arrow_fonts)
-        };
-        if symbol.is_empty() {
-            None
-        } else {
-            Some(symbol.to_owned())
-        }
-    }
-    fn frame_attention_marker(
-        &self,
-    ) -> Option<crate::ui::pane_boundaries_frame::FrameAttentionMarker> {
-        use zellij_utils::attention::AttentionStatus;
-        let text = self.attention_marker_text()?;
-        let marker = self.attention_marker.as_ref()?;
-        let colors = &self.style.colors;
-        let (color, dim) = if marker.muted {
-            (colors.text_unselected.base, true)
-        } else {
-            match marker.status {
-                AttentionStatus::NeedsYou => (colors.text_unselected.emphasis_0, false),
-                AttentionStatus::Failed => (colors.exit_code_error.base, false),
-                AttentionStatus::Done => (colors.exit_code_success.base, false),
-                AttentionStatus::Working => (colors.text_unselected.emphasis_1, false),
-                _ => (colors.text_unselected.base, true),
-            }
-        };
-        Some(crate::ui::pane_boundaries_frame::FrameAttentionMarker {
-            text,
-            color: Some(color),
-            dim,
-        })
     }
     #[allow(clippy::too_many_arguments)]
     pub fn new(
@@ -1691,23 +1277,13 @@ impl TerminalPane {
             banner: None,
             pane_frame_color_override: None,
             has_bell_notification: false,
-            attention_marker: None,
-            attention_markers_enabled: true,
-            initial_attention_flags: None,
             invoked_with,
             arrow_fonts,
             notification_end,
             forward_paused: false,
-            nested_guest: false,
-            guest_modal: HashMap::new(),
-            guest_modal_hover: HashMap::new(),
-            guest_choice_indicators: HashMap::new(),
-            guest_session_name: None,
-            guest_modal_shortcuts: GuestModalShortcuts::default(),
             pending_pty_input: VecDeque::new(),
             held_escape: false,
             kitty_interceptor: KittyApcInterceptor::new(),
-            mirror_pinned_size: None,
             program_resized_at: None,
         }
     }
@@ -1752,38 +1328,13 @@ impl TerminalPane {
         self.grid.set_grapheme_mode_by_default(grapheme_clusters);
         self
     }
-    pub fn read_buffer_as_lines(&self) -> Vec<Vec<TerminalCharacter>> {
-        self.grid.as_character_lines()
-    }
     pub fn cursor_coordinates(&self) -> Option<(usize, usize, bool)> {
         // (x, y, is_visible)
         if self.get_content_rows() < 1 || self.get_content_columns() < 1 {
             // do not render cursor if there's no room for it
             return None;
         }
-        self.grid
-            .cursor_coordinates()
-            .filter(|(x, y, _)| self.cursor_is_in_the_visible_area(*x, *y))
-    }
-    fn cursor_is_in_the_visible_area(&self, x: usize, y: usize) -> bool {
-        self.mirror_pinned_size.is_none()
-            || (x < self.get_content_columns() && y < self.get_content_rows())
-    }
-    fn crop_pinned_chunks(
-        &self,
-        chunks: Vec<CharacterChunk>,
-        full_redraw: bool,
-    ) -> Vec<CharacterChunk> {
-        crop_and_pad_chunks(
-            chunks,
-            self.get_content_x(),
-            self.get_content_y(),
-            self.get_content_columns(),
-            self.get_content_rows(),
-            self.grid.width,
-            self.grid.height,
-            full_redraw,
-        )
+        self.grid.cursor_coordinates()
     }
     fn render_first_run_banner(&mut self) {
         let columns = self.get_content_columns();
@@ -1929,60 +1480,6 @@ impl TerminalPane {
             AdjustedInput::DropToShellInThisPane { working_dir }
         })
     }
-}
-
-pub(crate) fn crop_and_pad_chunks(
-    chunks: Vec<CharacterChunk>,
-    x: usize,
-    y: usize,
-    cols: usize,
-    rows: usize,
-    grid_cols: usize,
-    grid_rows: usize,
-    full_redraw: bool,
-) -> Vec<CharacterChunk> {
-    let mut cropped = Vec::with_capacity(chunks.len());
-    for mut chunk in chunks {
-        if chunk.y < y || chunk.y >= y + rows || chunk.x >= x + cols {
-            continue;
-        }
-        let available = x + cols - chunk.x;
-        let mut kept_width = 0;
-        let mut kept = 0;
-        for character in &chunk.terminal_characters {
-            if kept_width + character.width() > available {
-                break;
-            }
-            kept_width += character.width();
-            kept += 1;
-        }
-        if kept < chunk.terminal_characters.len() {
-            chunk.terminal_characters.truncate(kept);
-            for _ in kept_width..available {
-                chunk.terminal_characters.push(EMPTY_TERMINAL_CHARACTER);
-            }
-        }
-        cropped.push(chunk);
-    }
-    if full_redraw {
-        if grid_cols < cols {
-            for row in 0..grid_rows.min(rows) {
-                cropped.push(CharacterChunk::new(
-                    vec![EMPTY_TERMINAL_CHARACTER; cols - grid_cols],
-                    x + grid_cols,
-                    y + row,
-                ));
-            }
-        }
-        for row in grid_rows.min(rows)..rows {
-            cropped.push(CharacterChunk::new(
-                vec![EMPTY_TERMINAL_CHARACTER; cols],
-                x,
-                y + row,
-            ));
-        }
-    }
-    cropped
 }
 
 #[cfg(test)]

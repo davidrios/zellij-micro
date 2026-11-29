@@ -1,8 +1,5 @@
 use serde::{Deserialize, Serialize};
 
-use crate::data::PaneId;
-use crate::input::attention::StartupCard;
-
 pub const SESSION_HISTORY_LIMIT: usize = 20;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
@@ -25,7 +22,6 @@ pub enum SessionArrival {
     Toggle,
     Back,
     Forward,
-    Attention { pane_id: PaneId },
 }
 
 impl From<HistoryMove> for SessionArrival {
@@ -43,18 +39,11 @@ pub struct SwitchContext {
     pub history: SessionHistory,
     pub arrival: Option<SessionArrival>,
     pub from_session: Option<String>,
-    pub startup_card: Option<StartupCard>,
     #[serde(default)]
     pub disconnect_others: bool,
 }
 
 impl SwitchContext {
-    pub fn with_startup_card(startup_card: StartupCard) -> Self {
-        SwitchContext {
-            startup_card: Some(startup_card),
-            ..Default::default()
-        }
-    }
     pub fn local_switch(
         history: &SessionHistory,
         from: &str,
@@ -67,25 +56,8 @@ impl SwitchContext {
             history,
             arrival: Some(arrival),
             from_session: Some(from.to_owned()),
-            startup_card: None,
             disconnect_others: false,
         }
-    }
-    pub fn from_plugin_request(
-        startup_card: Option<StartupCard>,
-        disconnect_others: bool,
-    ) -> Option<Self> {
-        if startup_card.is_none() && !disconnect_others {
-            return None;
-        }
-        Some(SwitchContext {
-            startup_card,
-            disconnect_others,
-            ..Default::default()
-        })
-    }
-    pub fn is_a_switch(&self) -> bool {
-        self.from_session.is_some()
     }
 }
 
@@ -178,15 +150,6 @@ impl SessionHistory {
             self.last = None;
         }
     }
-    pub fn retain_sessions(&mut self, keep: impl Fn(&str) -> bool) {
-        self.back.retain(|n| keep(n));
-        self.forward.retain(|n| keep(n));
-        if let Some(last) = self.last.as_deref() {
-            if !keep(last) {
-                self.last = None;
-            }
-        }
-    }
     pub fn rename_session(&mut self, old_name: &str, new_name: &str) {
         for name in self.back.iter_mut().chain(self.forward.iter_mut()) {
             if name == old_name {
@@ -195,53 +158,6 @@ impl SessionHistory {
         }
         if self.last.as_deref() == Some(old_name) {
             self.last = Some(new_name.to_owned());
-        }
-    }
-    pub fn adopt(&mut self, handed: SessionHistory, current: &str) {
-        let came_from = handed.last.clone().filter(|name| name != current);
-        let mut handed_back: Vec<String> = handed.back;
-        handed_back.extend(came_from.clone());
-        let mut forward: Vec<String> = Vec::new();
-        for name in handed.forward.into_iter().rev() {
-            if name != current && !handed_back.contains(&name) && !forward.contains(&name) {
-                forward.insert(0, name);
-            }
-        }
-        let mut back: Vec<String> = Vec::new();
-        for name in std::mem::take(&mut self.back)
-            .into_iter()
-            .chain(handed_back)
-            .rev()
-        {
-            if name != current && !forward.contains(&name) && !back.contains(&name) {
-                back.insert(0, name);
-            }
-        }
-        self.back = back;
-        self.forward = forward;
-        self.last = came_from.or_else(|| self.last.take().filter(|name| name != current));
-        while self.back.len() + self.forward.len() > SESSION_HISTORY_LIMIT {
-            let keep = self.last.clone();
-            if let Some(index) = self
-                .back
-                .iter()
-                .position(|name| Some(name) != keep.as_ref())
-            {
-                self.back.remove(index);
-            } else if let Some(index) = self
-                .forward
-                .iter()
-                .position(|name| Some(name) != keep.as_ref())
-            {
-                self.forward.remove(index);
-            } else {
-                break;
-            }
-        }
-        if let Some(last) = self.last.clone() {
-            if !self.back.contains(&last) && !self.forward.contains(&last) {
-                self.last = None;
-            }
         }
     }
     pub fn info(&self, current: &str) -> SessionHistoryInfo {
@@ -384,7 +300,7 @@ mod tests {
     fn ended_sessions_are_removed() {
         let mut history = SessionHistory::default();
         visit(&mut history, &["a", "b", "c"]);
-        history.retain_sessions(|name| name != "b");
+        history.remove_session("b");
         assert_eq!(history.back, vec!["a"]);
         assert_eq!(history.previous(), Some("a"));
         history.remove_session("a");
@@ -410,137 +326,6 @@ mod tests {
         history.rename_session("b", "beta");
         assert_eq!(history.back, vec!["a", "beta"]);
         assert_eq!(history.previous(), Some("beta"));
-    }
-
-    #[test]
-    fn an_adopted_history_is_the_most_recent_and_points_back_where_the_user_came_from() {
-        let mut own = SessionHistory::default();
-        visit(&mut own, &["notes", "logs", "api"]);
-        let mut handed = SessionHistory::default();
-        visit(&mut handed, &["docs", "web", "api"]);
-        own.adopt(handed, "api");
-        assert_eq!(own.back, vec!["notes", "logs", "docs", "web"]);
-        assert!(own.forward.is_empty());
-        assert_eq!(own.last.as_deref(), Some("web"));
-        assert_eq!(own.previous(), Some("web"));
-        assert_eq!(
-            own.apply(HistoryMove::Toggle, "api"),
-            Some("web".to_owned())
-        );
-    }
-
-    #[test]
-    fn adopting_replaces_own_forward_entries_and_drops_the_current_one() {
-        let mut own = SessionHistory {
-            back: vec!["a".to_owned(), "here".to_owned()],
-            forward: vec!["f1".to_owned(), "b".to_owned()],
-            last: Some("a".to_owned()),
-        };
-        let handed = SessionHistory {
-            back: vec!["b".to_owned(), "from".to_owned()],
-            forward: vec!["here".to_owned(), "f0".to_owned()],
-            last: Some("from".to_owned()),
-        };
-        own.adopt(handed, "here");
-        assert_eq!(own.back, vec!["a", "b", "from"]);
-        assert_eq!(own.forward, vec!["f0"]);
-        assert_eq!(own.last.as_deref(), Some("from"));
-    }
-
-    #[test]
-    fn going_back_after_adopting_visits_the_handed_over_sessions_before_the_own_ones() {
-        let mut own = SessionHistory::default();
-        visit(&mut own, &["o1", "o2", "here"]);
-        let mut handed = SessionHistory::default();
-        visit(&mut handed, &["h1", "h2", "from", "here"]);
-        own.adopt(handed, "here");
-        let mut current = "here".to_owned();
-        let mut visited = vec![];
-        while let Some(target) = own.go_back(&current) {
-            visited.push(target.clone());
-            current = target;
-        }
-        assert_eq!(visited, vec!["from", "h2", "h1", "o2", "o1"]);
-    }
-
-    #[test]
-    fn adopting_keeps_each_session_at_its_most_recent_place() {
-        let mut own = SessionHistory {
-            back: vec!["x".to_owned(), "y".to_owned(), "z".to_owned()],
-            forward: vec!["ahead".to_owned()],
-            last: Some("z".to_owned()),
-        };
-        let handed = SessionHistory {
-            back: vec!["y".to_owned(), "w".to_owned(), "x".to_owned()],
-            forward: vec!["z".to_owned(), "f".to_owned(), "z".to_owned()],
-            last: Some("x".to_owned()),
-        };
-        own.adopt(handed, "here");
-        assert_eq!(own.back, vec!["y", "w", "x"]);
-        assert_eq!(own.forward, vec!["f", "z"]);
-        assert_eq!(own.last.as_deref(), Some("x"));
-        assert_eq!(own.go_back("here"), Some("x".to_owned()));
-    }
-
-    #[test]
-    fn adopting_at_the_limit_drops_the_oldest_own_entries_and_keeps_where_the_user_came_from() {
-        let mut own = SessionHistory {
-            back: (0..10).map(|i| format!("o{}", i)).collect(),
-            forward: vec![],
-            last: Some("o9".to_owned()),
-        };
-        let handed_names: Vec<String> = (0..15).map(|i| format!("h{}", i)).collect();
-        let handed = SessionHistory {
-            back: handed_names.clone(),
-            forward: vec![],
-            last: handed_names.last().cloned(),
-        };
-        own.adopt(handed, "here");
-        let mut expected: Vec<String> = (5..10).map(|i| format!("o{}", i)).collect();
-        expected.extend(handed_names);
-        assert_eq!(own.back, expected);
-        assert_eq!(own.back.len(), SESSION_HISTORY_LIMIT);
-        assert_eq!(own.last.as_deref(), Some("h14"));
-        assert_eq!(own.go_back("here"), Some("h14".to_owned()));
-    }
-
-    #[test]
-    fn adopting_at_the_limit_never_drops_where_the_user_came_from() {
-        let mut own = SessionHistory {
-            back: vec![],
-            forward: vec![],
-            last: None,
-        };
-        let handed = SessionHistory {
-            back: vec!["from".to_owned()],
-            forward: (0..25).map(|i| format!("f{}", i)).collect(),
-            last: Some("from".to_owned()),
-        };
-        own.adopt(handed, "here");
-        assert_eq!(own.back, vec!["from"]);
-        assert_eq!(own.forward.len(), SESSION_HISTORY_LIMIT - 1);
-        assert_eq!(own.forward.first().map(|s| s.as_str()), Some("f6"));
-        assert_eq!(own.last.as_deref(), Some("from"));
-    }
-
-    #[test]
-    fn an_adopted_history_stays_capped_without_losing_where_the_user_came_from() {
-        let names: Vec<String> = (0..20).map(|i| format!("h{}", i)).collect();
-        let handed = SessionHistory {
-            back: names.clone(),
-            forward: vec![],
-            last: names.last().cloned(),
-        };
-        let mut own = SessionHistory {
-            back: (0..20).map(|i| format!("o{}", i)).collect(),
-            forward: vec![],
-            last: Some("o19".to_owned()),
-        };
-        own.adopt(handed, "here");
-        assert_eq!(own.back.len(), SESSION_HISTORY_LIMIT);
-        assert_eq!(own.last.as_deref(), Some("h19"));
-        assert_eq!(own.back, names);
-        assert_eq!(own.back.last().map(|s| s.as_str()), Some("h19"));
     }
 
     #[test]

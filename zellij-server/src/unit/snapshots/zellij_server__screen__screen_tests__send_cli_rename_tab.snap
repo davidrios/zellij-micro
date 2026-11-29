@@ -1,5 +1,11 @@
 ---
 source: zellij-server/src/./unit/screen_tests.rs
-expression: "format!(\"{:#?}\", plugin_rename_tab_instruction)"
+assertion_line: 3409
+expression: "format!(\"{:#?}\", tab_names)"
 ---
-None
+Some(
+    [
+        "Tab #1",
+        "new-tab-name",
+    ],
+)

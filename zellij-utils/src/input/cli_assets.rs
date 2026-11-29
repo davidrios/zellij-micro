@@ -1,4 +1,5 @@
-use crate::data::{CommandOrPlugin, LayoutInfo};
+use crate::data::LayoutInfo;
+use crate::input::command::RunCommandAction;
 use crate::input::options::Options;
 use crate::pane_size::Size;
 use crate::{
@@ -26,41 +27,7 @@ pub fn host_terminal_env() -> BTreeMap<String, String> {
     host_terminal_env_from(|name| std::env::var(name).ok())
 }
 
-pub const DESKTOP_TERMINAL_ENV_KEY: &str = "ZELLIJ_DESKTOP_TERMINAL";
-
-pub const DESKTOP_DISPLAY_ENV_KEY: &str = "ZELLIJ_DESKTOP_DISPLAY_ENV";
-
-pub const DESKTOP_DISPLAY_ENV_VARS: [&str; 4] = [
-    "WAYLAND_DISPLAY",
-    "DISPLAY",
-    "XAUTHORITY",
-    "DBUS_SESSION_BUS_ADDRESS",
-];
-
-pub fn desktop_display_env(
-    host_terminal_env: &BTreeMap<String, String>,
-) -> Option<Vec<(&'static str, Option<String>)>> {
-    if !host_terminal_env.contains_key(DESKTOP_DISPLAY_ENV_KEY) {
-        return None;
-    }
-    Some(
-        DESKTOP_DISPLAY_ENV_VARS
-            .iter()
-            .map(|name| (*name, host_terminal_env.get(*name).cloned()))
-            .collect(),
-    )
-}
-
-pub fn client_location(
-    host_terminal_env: &BTreeMap<String, String>,
-    is_web_client: bool,
-) -> Option<String> {
-    if is_web_client {
-        return Some("through the web server".to_owned());
-    }
-    if host_terminal_env.contains_key(DESKTOP_TERMINAL_ENV_KEY) {
-        return None;
-    }
+pub fn client_location(host_terminal_env: &BTreeMap<String, String>) -> Option<String> {
     if let Some(connection) = host_terminal_env.get("SSH_CONNECTION") {
         return Some(match connection.split_whitespace().next() {
             Some(address) if !address.is_empty() => {
@@ -92,13 +59,12 @@ pub struct CliAssets {
     pub configuration_options: Option<Options>, // merged from everywhere: there are the source of truth
     pub layout: Option<LayoutInfo>,
     pub terminal_window_size: Size,
-    pub data_dir: Option<PathBuf>,
     pub is_debug: bool,
     pub max_panes: Option<usize>,
     pub force_run_layout_commands: bool,
     pub cwd: Option<PathBuf>,
     pub host_terminal_env: BTreeMap<String, String>,
-    pub initial_panes: Option<Vec<CommandOrPlugin>>,
+    pub initial_panes: Option<Vec<RunCommandAction>>,
     #[serde(default)]
     pub switch_context: Option<crate::session_history::SwitchContext>,
 }
@@ -204,18 +170,9 @@ mod tests {
     }
 
     #[test]
-    fn only_a_local_desktop_window_is_known_to_share_the_desktop() {
-        let window: BTreeMap<String, String> =
-            [(DESKTOP_TERMINAL_ENV_KEY.to_owned(), "1".to_owned())]
-                .into_iter()
-                .collect();
-        assert_eq!(client_location(&window, false), None);
+    fn client_location_describes_how_the_client_is_connected() {
         assert_eq!(
-            client_location(&window, true).as_deref(),
-            Some("through the web server")
-        );
-        assert_eq!(
-            client_location(&BTreeMap::new(), false).as_deref(),
+            client_location(&BTreeMap::new()).as_deref(),
             Some("from a terminal")
         );
         let over_ssh = host_terminal_env_from(|name| match name {
@@ -223,7 +180,7 @@ mod tests {
             _ => None,
         });
         assert_eq!(
-            client_location(&over_ssh, false).as_deref(),
+            client_location(&over_ssh).as_deref(),
             Some("from a terminal, over SSH from 192.168.1.5")
         );
         let tty_only = host_terminal_env_from(|name| match name {
@@ -231,51 +188,9 @@ mod tests {
             _ => None,
         });
         assert_eq!(
-            client_location(&tty_only, false).as_deref(),
+            client_location(&tty_only).as_deref(),
             Some("from a terminal, over SSH")
         );
-        let spoofed = host_terminal_env_from(|name| match name {
-            DESKTOP_TERMINAL_ENV_KEY => Some("1".to_owned()),
-            _ => None,
-        });
-        assert_eq!(
-            client_location(&spoofed, false).as_deref(),
-            Some("from a terminal"),
-            "a terminal cannot pass itself off as a desktop window"
-        );
-    }
-
-    #[test]
-    fn only_a_window_that_vouches_for_its_display_env_has_it_adopted() {
-        let env = |entries: &[(&str, &str)]| -> BTreeMap<String, String> {
-            entries
-                .iter()
-                .map(|(name, value)| (name.to_string(), value.to_string()))
-                .collect()
-        };
-        assert_eq!(
-            desktop_display_env(&env(&[("WAYLAND_DISPLAY", "wayland-1")])),
-            None
-        );
-        assert_eq!(
-            desktop_display_env(&env(&[
-                (DESKTOP_DISPLAY_ENV_KEY, "1"),
-                ("WAYLAND_DISPLAY", "wayland-1"),
-                ("DISPLAY", ":1"),
-            ])),
-            Some(vec![
-                ("WAYLAND_DISPLAY", Some("wayland-1".to_owned())),
-                ("DISPLAY", Some(":1".to_owned())),
-                ("XAUTHORITY", None),
-                ("DBUS_SESSION_BUS_ADDRESS", None),
-            ]),
-            "a variable the window lacks is one the panes must not keep either"
-        );
-        let from_a_terminal = host_terminal_env_from(|name| match name {
-            DESKTOP_DISPLAY_ENV_KEY | "DISPLAY" => Some("1".to_owned()),
-            _ => None,
-        });
-        assert_eq!(desktop_display_env(&from_a_terminal), None);
     }
 
     #[test]

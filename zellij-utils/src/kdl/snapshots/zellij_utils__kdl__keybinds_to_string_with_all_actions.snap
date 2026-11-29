@@ -1,5 +1,6 @@
 ---
 source: zellij-utils/src/kdl/mod.rs
+assertion_line: 6535
 expression: serialized.to_string()
 ---
 keybinds clear-defaults=true {
@@ -12,12 +13,8 @@ keybinds clear-defaults=true {
         bind "Alt b" { NewPane "right"; }
         bind "Ctrl c" { WriteChars "hi there!"; }
         bind "Ctrl Alt c" { ToggleMouseMode; }
-        bind "Alt c" { TogglePaneEmbedOrFloating; }
         bind "Ctrl d" { SwitchToMode "locked"; }
-        bind "Ctrl Alt d" { PreviousSwapLayout; }
-        bind "Alt d" { ToggleFloatingPanes; }
         bind "Ctrl e" { Resize "Increase"; }
-        bind "Ctrl Alt e" { NextSwapLayout; }
         bind "Alt e" { CloseFocus; }
         bind "Ctrl f" { FocusNextPane; }
         bind "Alt f" { PaneNameInput 0; }
@@ -31,19 +28,6 @@ keybinds clear-defaults=true {
         bind "Ctrl Alt i" { BreakPaneLeft; }
         bind "Alt i" { GoToNextTab; }
         bind "Ctrl j" { MoveFocusOrTab "right"; }
-        bind "Ctrl Alt j" {
-            MessagePlugin "zellij:session-manager" {
-                name "message_name"
-                cwd "/tmp"
-                payload "message_payload"
-                launch_new true
-                skip_cache true
-                floating true
-                title "plugin_title"
-                config_key_1 "config_value_1"
-                config_key_2 "config_value_2"
-            }
-        }
         bind "Alt j" { GoToPreviousTab; }
         bind "Ctrl k" { MovePane "right"; }
         bind "Ctrl Alt k" { FocusLastPane; }
@@ -68,7 +52,6 @@ keybinds clear-defaults=true {
         bind "Ctrl r" { ScrollDown; }
         bind "Alt r" {
             Run "ls" "-l" {
-                floating true
                 cwd "/tmp"
                 name "my cool pane"
             }
@@ -84,43 +67,9 @@ keybinds clear-defaults=true {
         bind "Ctrl t" { ScrollToTop; }
         bind "Alt t" { Detach; }
         bind "Ctrl u" { PageScrollUp; }
-        bind "Alt u" {
-            LaunchOrFocusPlugin "zellij:session-manager" {
-                floating true
-                move_to_focused_tab true
-                skip_plugin_cache true
-                config_key_1 "config_value_1"
-                config_key_2 "config_value_2"
-            }
-        }
         bind "Ctrl v" { PageScrollDown; }
-        bind "Alt v" {
-            LaunchOrFocusPlugin "zellij:session-manager" {
-                move_to_focused_tab true
-                in_place true
-                skip_plugin_cache true
-                config_key_1 "config_value_1"
-                config_key_2 "config_value_2"
-            }
-        }
         bind "Ctrl w" { HalfPageScrollUp; }
-        bind "Alt w" {
-            LaunchPlugin "zellij:session-manager" {
-                floating true
-                skip_plugin_cache true
-                config_key_1 "config_value_1"
-                config_key_2 "config_value_2"
-            }
-        }
         bind "Ctrl x" { HalfPageScrollDown; }
-        bind "Alt x" {
-            LaunchPlugin "zellij:session-manager" {
-                in_place true
-                skip_plugin_cache true
-                config_key_1 "config_value_1"
-                config_key_2 "config_value_2"
-            }
-        }
         bind "Ctrl y" { ToggleFocusFullscreen; }
         bind "Alt y" { Copy; }
         bind "Ctrl z" { TogglePaneFrames; }

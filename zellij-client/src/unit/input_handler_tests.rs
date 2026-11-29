@@ -1,5 +1,4 @@
 use crate::input_handler::{from_termwiz, input_loop};
-use crate::nested_reannounce::NestedReannounce;
 use crate::os_input_output::ClientOsApi;
 use crate::{ClientInstruction, CommandIsExecuting, InputInstruction};
 use std::io::{self, Write};
@@ -78,13 +77,11 @@ fn close_host_terminal(options: Options) -> (Vec<Action>, Vec<ClientInstruction>
         InputInstruction,
     > = channels::unbounded();
     let send_input_instructions = SenderWithContext::new(send_input_instructions);
-    let nested_reannounce = NestedReannounce::spawn(os_api.box_clone(), "test".to_string());
     send_input_instructions
         .send(InputInstruction::HostTerminalClosed)
         .unwrap();
     let input_thread = std::thread::spawn({
         let os_api = os_api.box_clone();
-        let nested_reannounce = nested_reannounce.clone();
         move || {
             input_loop(
                 os_api,
@@ -94,12 +91,10 @@ fn close_host_terminal(options: Options) -> (Vec<Action>, Vec<ClientInstruction>
                 SenderWithContext::new(send_client_instructions),
                 InputMode::Normal,
                 receive_input_instructions,
-                nested_reannounce,
             )
         }
     });
     input_thread.join().unwrap();
-    nested_reannounce.stop();
     let actions = os_api
         .sent_to_server
         .lock()

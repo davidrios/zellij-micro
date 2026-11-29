@@ -1,5 +1,6 @@
 ---
 source: zellij-server/src/./unit/screen_tests.rs
+assertion_line: 4128
 expression: "format!(\"{:#?}\", spawn_in_place_instruction)"
 ---
 Some(
@@ -12,7 +13,6 @@ Some(
                     cwd: Some(
                         ".",
                     ),
-                    originating_plugin: None,
                 },
             ),
         ),

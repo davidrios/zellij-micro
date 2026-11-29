@@ -71,7 +71,7 @@ fn stop_zellij(channel: &mut ssh2::Channel) {
     // x86_64 (CI) and aarch64 (Apple Silicon local dev)
     channel
         .write_all(
-            b"ln -sf /usr/src/zellij/$(uname -m)-unknown-linux-musl/release/zellij /usr/src/zellij/zellij\n",
+            b"ln -sf /usr/src/zellij/$(uname -m)-unknown-linux-musl/release/uzellij /usr/src/zellij/zellij\n",
         )
         .unwrap();
 }
@@ -247,21 +247,53 @@ fn read_from_channel(
     (should_keep_running, thread)
 }
 
+// The viewport as rows of characters, padded to the pane's width. `dump_screen` joins wrapped
+// rows into logical lines and trims trailing blanks, so those are split and padded back here.
+fn viewport_rows(terminal_output: &TerminalPane) -> Vec<Vec<char>> {
+    let char_width = |c: &char| zellij_utils::graphemes::cluster_width(c.encode_utf8(&mut [0; 4]));
+    let width = terminal_output.grid.width;
+    let height = terminal_output.grid.height;
+    let mut rows: Vec<Vec<char>> = vec![];
+    for logical_line in terminal_output.grid.dump_screen(false).split('\n') {
+        let mut row = vec![];
+        let mut row_width = 0;
+        for character in logical_line.chars() {
+            let character_width = char_width(&character);
+            if row_width + character_width > width && !row.is_empty() {
+                rows.push(std::mem::take(&mut row));
+                row_width = 0;
+            }
+            row.push(character);
+            row_width += character_width;
+        }
+        rows.push(row);
+    }
+    rows.truncate(height);
+    while rows.len() < height {
+        rows.push(vec![]);
+    }
+    for row in rows.iter_mut() {
+        let row_width: usize = row.iter().map(char_width).sum();
+        row.extend(std::iter::repeat(' ').take(width.saturating_sub(row_width)));
+    }
+    rows
+}
+
 pub fn take_snapshot(terminal_output: &mut TerminalPane) -> String {
-    let output_lines = terminal_output.read_buffer_as_lines();
+    let output_lines = viewport_rows(terminal_output);
     let cursor_coordinates = terminal_output
         .cursor_coordinates()
         .and_then(|(x, y, visible)| if visible { Some((x, y)) } else { None });
     let mut snapshot = String::new();
     for (line_index, line) in output_lines.iter().enumerate() {
-        for (character_index, terminal_character) in line.iter().enumerate() {
+        for (character_index, character) in line.iter().enumerate() {
             if let Some((cursor_x, cursor_y)) = cursor_coordinates {
                 if line_index == cursor_y && character_index == cursor_x {
                     snapshot.push('█');
                     continue;
                 }
             }
-            snapshot.push(terminal_character.character);
+            snapshot.push(*character);
         }
         if line_index != output_lines.len() - 1 {
             snapshot.push('\n');
@@ -397,8 +429,6 @@ impl RemoteRunner {
             y: 0,
             rows,
             cols,
-            stacked: None,
-            is_pinned: false,
             logical_position: None,
         };
         setup_remote_environment(&mut channel, win_size);
@@ -435,8 +465,6 @@ impl RemoteRunner {
             y: 0,
             rows,
             cols,
-            stacked: None,
-            is_pinned: false,
             logical_position: None,
         };
         setup_remote_environment(&mut channel, win_size);

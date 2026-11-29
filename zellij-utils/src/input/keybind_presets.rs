@@ -5,10 +5,10 @@ use super::mousebinds::{MouseBinding, Mousebinds};
 use super::options::Options;
 use crate::data::{
     InputMode, KeyWithModifier, KeybindPresetInfo, KeybindPresetSource, KeybindPresetWithError,
-    KeybindsSelectionSnapshot, MouseTrigger,
+    MouseTrigger,
 };
 use crate::home::{find_default_config_dir, get_keybinds_dir};
-use kdl::{KdlDocument, KdlEntry, KdlNode};
+use kdl::{KdlDocument, KdlNode};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::Hash;
@@ -83,9 +83,6 @@ impl<K: Ord, V> ModeBindChanges<K, V> {
     }
 }
 
-pub type ModeKeybindChanges = ModeBindChanges<KeyWithModifier, Vec<Action>>;
-pub type ModeMousebindChanges = ModeBindChanges<MouseTrigger, MouseBinding>;
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BindChanges<K: Ord, V> {
     pub clear_defaults: bool,
@@ -107,12 +104,6 @@ pub type MousebindChanges = BindChanges<MouseTrigger, MouseBinding>;
 impl<K: Ord + Clone + Hash + Eq, V: Clone> BindChanges<K, V> {
     pub fn is_empty(&self) -> bool {
         !self.clear_defaults && self.modes.values().all(|mode| mode.is_empty())
-    }
-    pub fn has_bindings(&self) -> bool {
-        self.modes.values().any(|mode| !mode.is_empty())
-    }
-    pub fn has_keybindings(&self) -> bool {
-        self.has_bindings()
     }
     fn mode_mut(&mut self, mode: InputMode) -> &mut ModeBindChanges<K, V> {
         self.modes.entry(mode).or_default()
@@ -837,120 +828,6 @@ pub fn list_keybind_presets(
     (presets, errors)
 }
 
-pub fn is_usable_keybind_preset_name(name: &str) -> bool {
-    !name.is_empty()
-        && name
-            .chars()
-            .all(|c| c.is_alphanumeric() || c == '-' || c == '_')
-}
-
-fn user_mousebinds_node(
-    file_contents: Option<&str>,
-    mouse_changes: &MousebindChanges,
-) -> Option<KdlNode> {
-    let from_file = file_contents
-        .and_then(|text| text.parse::<KdlDocument>().ok())
-        .and_then(|document| document.get("mousebinds").cloned());
-    let mut node = from_file.or_else(|| mouse_changes.to_kdl())?;
-    node.entries_mut().retain(|entry| entry.name().is_none());
-    node.set_leading("");
-    node.set_trailing("\n");
-    Some(node)
-}
-
-fn user_keybinds_node(file_contents: Option<&str>, selection: &KeybindsSelection) -> KdlNode {
-    let from_file = file_contents
-        .and_then(|text| text.parse::<KdlDocument>().ok())
-        .and_then(|document| document.get("keybinds").cloned());
-    let mut node = match from_file {
-        Some(node) => node,
-        None => selection
-            .to_kdl()
-            .unwrap_or_else(|| KdlNode::new("keybinds")),
-    };
-    node.entries_mut().retain(|entry| entry.name().is_none());
-    node.set_leading("");
-    node.set_trailing("\n");
-    node
-}
-
-pub fn save_keybinds_as_preset(
-    file_contents: Option<&str>,
-    selection: &KeybindsSelection,
-    mouse_changes: &MousebindChanges,
-    default_mode: Option<InputMode>,
-    new_name: &str,
-    keybinds_dir: &Path,
-) -> Result<PathBuf, String> {
-    if !is_usable_keybind_preset_name(new_name) {
-        return Err(format!(
-            "'{}' cannot be used as a preset name; use letters, digits, '-' and '_'",
-            new_name
-        ));
-    }
-    let target = keybinds_dir.join(format!("{}.kdl", new_name));
-    if target.exists() {
-        return Err(format!("{} already exists", target.display()));
-    }
-    let mut header = format!(
-        "preset {{\n    name {}\n    description {}\n",
-        kdl::KdlValue::String(new_name.to_owned()),
-        kdl::KdlValue::String("Saved from your own keybindings".to_owned())
-    );
-    if let Some(mode) = default_mode {
-        header.push_str(&format!(
-            "    default_mode {}\n",
-            kdl::KdlValue::String(format!("{:?}", mode).to_lowercase())
-        ));
-    }
-    header.push_str("}\n");
-    let mut text = format!("{}{}", header, user_keybinds_node(file_contents, selection));
-    if let Some(mousebinds) = user_mousebinds_node(file_contents, mouse_changes) {
-        text.push_str(&mousebinds.to_string());
-    }
-    KeybindPreset::from_kdl(&text)?;
-    std::fs::create_dir_all(keybinds_dir)
-        .map_err(|e| format!("Could not create {}: {}", keybinds_dir.display(), e))?;
-    std::fs::write(&target, text)
-        .map_err(|e| format!("Could not write {}: {}", target.display(), e))?;
-    Ok(target)
-}
-
-pub fn copy_keybind_preset_to_folder(
-    value: &str,
-    new_name: &str,
-    keybinds_dir: &Path,
-    config_dir: Option<&Path>,
-) -> Result<PathBuf, String> {
-    if !is_usable_keybind_preset_name(new_name) {
-        return Err(format!(
-            "'{}' cannot be used as a preset name; use letters, digits, '-' and '_'",
-            new_name
-        ));
-    }
-    let (text, _, _) = find_keybind_preset(value, Some(keybinds_dir), config_dir)?;
-    let target = keybinds_dir.join(format!("{}.kdl", new_name));
-    if target.exists() {
-        return Err(format!("{} already exists", target.display()));
-    }
-    let mut document: KdlDocument = text
-        .parse()
-        .map_err(|e| config_error_text(&ConfigError::KdlDeserializationError(e)))?;
-    if let Some(name_node) = document
-        .get_mut("preset")
-        .and_then(|header| header.children_mut().as_mut())
-        .and_then(|header| header.get_mut("name"))
-    {
-        name_node.clear_entries();
-        name_node.push(KdlEntry::new(new_name.to_owned()));
-    }
-    std::fs::create_dir_all(keybinds_dir)
-        .map_err(|e| format!("Could not create {}: {}", keybinds_dir.display(), e))?;
-    std::fs::write(&target, document.to_string())
-        .map_err(|e| format!("Could not write {}: {}", target.display(), e))?;
-    Ok(target)
-}
-
 impl Config {
     pub fn keybinds_config_dir(&self) -> Option<PathBuf> {
         self.keybinds_layers
@@ -991,9 +868,6 @@ impl Config {
         self.options.keybinds_secondary = options.keybinds_secondary.clone();
         self.options.keybinds_unlock = options.keybinds_unlock.clone();
     }
-    pub fn clear_command_line_keybinds(&mut self) {
-        self.set_command_line_keybinds(&Options::default());
-    }
     pub fn apply_command_line_keybinds(&mut self, options: &Options) -> bool {
         let before = self.command_line_keybinds();
         self.set_command_line_keybinds(options);
@@ -1003,12 +877,6 @@ impl Config {
         } else {
             false
         }
-    }
-    pub fn preset_keybinds(&self) -> Keybinds {
-        self.resolved_keybind_preset().keybinds
-    }
-    pub fn preset_mousebinds(&self) -> Mousebinds {
-        self.resolved_keybind_preset().mousebinds
     }
     fn resolved_keybind_preset(&self) -> ResolvedKeybindPreset {
         let command_line = self.command_line_keybinds();
@@ -1094,24 +962,6 @@ impl Config {
     }
     pub fn apply_keybinds_selection(&mut self, layer: KeybindsLayer, selection: KeybindsSelection) {
         self.keybinds_layers.layer_mut(layer).merge(selection);
-    }
-    pub fn keybinds_selection_snapshot(&self) -> KeybindsSelectionSnapshot {
-        let layers = &self.keybinds_layers;
-        KeybindsSelectionSnapshot {
-            preset: layers.user.preset.clone(),
-            primary: layers.user.primary.clone(),
-            secondary: layers.user.secondary.clone(),
-            unlock: layers.user.unlock.clone(),
-            clears_defaults: layers.user.changes.clear_defaults,
-            has_own_keybindings: layers.user.changes.has_keybindings(),
-            has_own_mousebindings: !layers.user_mouse.is_empty(),
-            active: layers.active.info.clone(),
-            active_values: layers.active.values.clone(),
-            error: layers.active.error.clone(),
-            set_by_layout: layers.layout.preset.is_some() && self.options.keybinds_preset.is_none(),
-            default_mode: self.options.default_mode,
-            set_on_command_line: self.has_command_line_keybinds(),
-        }
     }
 }
 

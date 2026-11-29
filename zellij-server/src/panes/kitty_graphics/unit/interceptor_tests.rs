@@ -259,7 +259,6 @@ fn terminal_pane_grid_shows_ab_around_captured_apc() {
     );
     terminal_pane.handle_pty_bytes(Vec::from(&b"A\x1b_Gq=2,a=d,d=A\x1b\\B"[..]));
     assert_snapshot!(format!("{:?}", terminal_pane.grid));
-    assert_eq!(terminal_pane.grid.kitty_commands_handled(), 1);
 }
 
 fn drain_byte_at_a_time(input: &[u8]) -> (Vec<u8>, Vec<Vec<u8>>) {

@@ -25,7 +25,7 @@ fn a_socket_path_at_the_limit_is_rejected_with_its_length() {
         "the message must report the offending length: {}",
         message
     );
-    assert!(message.contains("ZELLIJ_SOCKET_DIR"));
+    assert!(message.contains("UZELLIJ_SOCKET_DIR"));
 }
 
 #[cfg(windows)]

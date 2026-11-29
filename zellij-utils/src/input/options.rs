@@ -1,12 +1,10 @@
 //! Handles cli and configuration options
 use crate::cli::Command;
-use crate::data::{HiddenBars, InputMode, ThemeHue, WebSharing};
+use crate::data::{InputMode, ThemeHue};
 use clap::{Args, ValueEnum};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::str::FromStr;
-
-use std::net::IpAddr;
 
 pub const DEFAULT_WORD_SEPARATORS: &str = "[]{}<>()";
 
@@ -16,37 +14,6 @@ pub enum OnForceClose {
     Quit,
     #[serde(alias = "detach")]
     Detach,
-}
-
-#[derive(Copy, Clone, Debug, PartialEq, Eq, Deserialize, Serialize, ValueEnum)]
-pub enum NestedSessionHandling {
-    #[serde(alias = "ask")]
-    Ask,
-    #[serde(alias = "fullscreen")]
-    Fullscreen,
-    #[serde(alias = "descend")]
-    Descend,
-    #[serde(alias = "never")]
-    Never,
-}
-
-impl Default for NestedSessionHandling {
-    fn default() -> Self {
-        Self::Ask
-    }
-}
-
-impl FromStr for NestedSessionHandling {
-    type Err = String;
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s {
-            "Ask" | "ask" => Ok(Self::Ask),
-            "Fullscreen" | "fullscreen" => Ok(Self::Fullscreen),
-            "Descend" | "descend" => Ok(Self::Descend),
-            "Never" | "never" => Ok(Self::Never),
-            _ => Err(format!("No such nested_session_handling: {}", s)),
-        }
-    }
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Deserialize, Serialize, ValueEnum)]
@@ -162,39 +129,6 @@ impl FromStr for PaneFrameStyle {
             "none" => Ok(PaneFrameStyle::None),
             e => Err(format!(
                 "Unknown pane frame style: '{}' (expected 'full', 'titles' or 'none')",
-                e
-            )
-            .into()),
-        }
-    }
-}
-
-/// Whether a stack shows its titles in a column (vertical) or in a row (horizontal)
-#[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq, Default, Deserialize, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum StackListOrientation {
-    #[default]
-    Vertical,
-    Horizontal,
-}
-
-impl std::fmt::Display for StackListOrientation {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            StackListOrientation::Vertical => write!(f, "vertical"),
-            StackListOrientation::Horizontal => write!(f, "horizontal"),
-        }
-    }
-}
-
-impl FromStr for StackListOrientation {
-    type Err = Box<dyn std::error::Error>;
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s.trim().to_lowercase().as_str() {
-            "vertical" => Ok(StackListOrientation::Vertical),
-            "horizontal" => Ok(StackListOrientation::Horizontal),
-            e => Err(format!(
-                "Unknown stack list orientation: '{}' (expected 'vertical' or 'horizontal')",
                 e
             )
             .into()),
@@ -349,11 +283,6 @@ pub struct Options {
     #[serde(default)]
     pub attach_to_session: Option<bool>,
 
-    /// Whether to lay out panes in a predefined set of layouts whenever possible
-    #[clap(long, value_parser)]
-    #[serde(default)]
-    pub auto_layout: Option<bool>,
-
     /// Whether sessions should be serialized to the HD so that they can be later resurrected,
     /// default is true
     #[clap(long, value_parser)]
@@ -408,98 +337,6 @@ pub struct Options {
     #[serde(default)]
     pub grapheme_clusters: Option<bool>,
 
-    #[clap(
-        long,
-        value_parser,
-        help = "Whether a focused mirror of a pane may resize that pane's program to the \
-                mirror's size, and whether new mirrors resize their source pane by default \
-                (true or false, default true)"
-    )]
-    #[serde(default)]
-    pub mirror_resizes_source_pane: Option<bool>,
-
-    #[clap(
-        long,
-        value_parser,
-        help = "An extra key that gives typing back to a plugin while a live pane view inside it \
-                is taking the keyboard (default: none, Alt Enter, the inbox key or a click outside \
-                always do it; a key written twice means pressing it twice)"
-    )]
-    #[serde(default)]
-    pub live_view_release_key: Option<String>,
-
-    /// Whether to make sure a local web server is running when a new Zellij session starts.
-    /// This web server will allow creating new sessions and attaching to existing ones that have
-    /// opted in to being shared in the browser.
-    ///
-    /// Note: a local web server can still be manually started from within a Zellij session or from the CLI.
-    /// If this is not desired, one can use a version of Zellij compiled without
-    /// web_server_capability
-    ///
-    /// Possible values:
-    /// - true
-    /// - false
-    /// Default: false
-    #[clap(long, value_parser)]
-    #[serde(default)]
-    pub web_server: Option<bool>,
-
-    /// Whether to allow new sessions to be shared through a local web server, assuming one is
-    /// running (see the `web_server` option for more details).
-    ///
-    /// Note: if Zellij was compiled without web_server_capability, this option will be locked to
-    /// "disabled"
-    ///
-    /// Possible values:
-    /// - "on" (new sessions will allow web sharing through the local web server if it
-    /// is online)
-    /// - "off" (new sessions will not allow web sharing unless they explicitly opt-in to it)
-    /// - "disabled" (new sessions will not allow web sharing and will not be able to opt-in to it)
-    /// Default: "off"
-    #[clap(long, value_parser)]
-    #[serde(default)]
-    pub web_sharing: Option<WebSharing>,
-
-    /// Whether to stack panes when resizing beyond a certain size
-    /// default is true
-    #[clap(long, value_parser)]
-    #[serde(default)]
-    pub stacked_resize: Option<bool>,
-
-    #[clap(long, value_parser)]
-    #[serde(default)]
-    pub stacked_pane_list: Option<bool>,
-
-    /// Whether new stacks show their titles in a column (vertical) or in a row (horizontal)
-    /// default is vertical
-    #[clap(long, value_enum, hide_possible_values = true, value_parser)]
-    #[serde(default)]
-    pub stacked_pane_list_orientation: Option<StackListOrientation>,
-
-    /// Whether to show startup tips when starting a new session
-    /// default is true
-    #[clap(long, value_parser)]
-    #[serde(default)]
-    pub show_startup_tips: Option<bool>,
-
-    /// Whether to show release notes on first run of a new version
-    /// default is true
-    #[clap(long, value_parser)]
-    #[serde(default)]
-    pub show_release_notes: Option<bool>,
-
-    /// Whether to offer the desktop integration setup screen when a new session starts
-    /// default is true
-    #[clap(long, value_parser)]
-    #[serde(default)]
-    pub show_setup_screen: Option<bool>,
-
-    /// Whether to enable mouse hover effects and pane grouping functionality
-    /// default is true
-    #[clap(long, value_parser)]
-    #[serde(default)]
-    pub advanced_mouse_actions: Option<bool>,
-
     /// Whether Ctrl+ScrollWheel resizes panes
     /// default is true
     #[clap(long, value_parser)]
@@ -511,18 +348,6 @@ pub struct Options {
     #[clap(long, value_parser)]
     #[serde(default)]
     pub scroll_mode_sync: Option<bool>,
-
-    /// Whether to enable mouse hover visual effects (frame highlight and help text)
-    /// default is true
-    #[clap(long, value_parser)]
-    #[serde(default)]
-    pub mouse_hover_effects: Option<bool>,
-
-    /// Whether to show mouse hover help-text tips (resize help and group shortcuts)
-    /// default is true
-    #[clap(long, value_parser)]
-    #[serde(default)]
-    pub mouse_hover_tips: Option<bool>,
 
     /// Whether to show visual bell indicators (pane/tab frame flash and [!] suffix)
     /// default is true
@@ -542,14 +367,6 @@ pub struct Options {
     #[serde(default)]
     pub mouse_click_through: Option<bool>,
 
-    #[clap(
-        long,
-        value_parser,
-        help = "Whether a right click opens the right-click menu (true or false), default is true"
-    )]
-    #[serde(default)]
-    pub context_menu_enabled: Option<bool>,
-
     /// Whether triple-clicking inside shell-marked (OSC 133) command output selects the command
     /// and its output rather than the logical line
     /// default is true
@@ -564,57 +381,11 @@ pub struct Options {
     #[serde(default)]
     pub word_separators: Option<String>,
 
-    #[clap(long, value_parser)]
-    #[serde(default)]
-    pub host_notification_protocol: Option<HostNotificationProtocol>,
-
     // these are intentionally excluded from the CLI options as they must be specified in the
     // configuration file
-    pub web_server_ip: Option<IpAddr>,
-    pub web_server_port: Option<u16>,
-    pub web_server_cert: Option<PathBuf>,
-    pub web_server_key: Option<PathBuf>,
-    pub enforce_https_for_localhost: Option<bool>,
-    pub dangerously_allow_web_serving_without_a_certificate: Option<bool>,
-    /// A command to run after the discovery of running commands when serializing, for the purpose
-    /// of manipulating the command (eg. with a regex) before it gets serialized
-    #[clap(long, value_parser)]
-    pub post_command_discovery_hook: Option<String>,
-
-    /// Number of background threads used by `zellij attach <url>` when it connects to a session
-    /// on another machine. One set is made for that program, not one per client; the web server,
-    /// browser clients and local sessions are not affected.
-    ///
-    /// Most of the work runs on the main thread, so these threads are usually idle. Set to 0 to
-    /// use the number of (physical) CPU cores.
-    #[clap(long)]
-    pub client_async_worker_tasks: Option<usize>,
-
-    /// How to handle a nested Zellij session detected inside a pane
-    /// (ask, fullscreen, descend, never)
-    #[clap(long, value_enum, hide_possible_values = true, value_parser)]
-    #[serde(default)]
-    pub nested_session_handling: Option<NestedSessionHandling>,
-
     #[clap(long, value_parser)]
     #[serde(default)]
     pub dangerously_enable_paste_buffer_read: Option<bool>,
-
-    #[clap(
-        long,
-        value_parser,
-        help = "Whether to show the other sessions indicator in the tab bar and compact bar (true or false), default is true"
-    )]
-    #[serde(default)]
-    pub session_indicator: Option<bool>,
-
-    #[clap(
-        long,
-        value_parser,
-        help = "Whether to briefly show the new swap layout name when it is changed (true or false), default is true"
-    )]
-    #[serde(default)]
-    pub swap_layout_notification: Option<bool>,
 
     #[clap(
         long,
@@ -623,30 +394,6 @@ pub struct Options {
     )]
     #[serde(default)]
     pub on_quit: Option<OnQuit>,
-
-    #[clap(
-        long,
-        value_parser,
-        help = "Which bars a new session starts with hidden: bar names separated by commas (eg. tab-bar,status-bar), all or none. Default is none"
-    )]
-    #[serde(default)]
-    pub bars_hidden_on_start: Option<HiddenBars>,
-
-    #[clap(
-        long,
-        value_parser,
-        help = "Whether to briefly show what was hidden and how to show it again when bars are hidden (true or false), default is true"
-    )]
-    #[serde(default)]
-    pub hidden_bars_notification: Option<bool>,
-
-    #[clap(
-        long,
-        value_parser,
-        help = "Whether to show the current mode's keys in a corner while a bar that would show them is hidden (true or false), default is true"
-    )]
-    #[serde(default)]
-    pub mode_hints_when_bars_hidden: Option<bool>,
 }
 
 #[derive(ValueEnum, Deserialize, Serialize, Debug, Clone, Copy, PartialEq)]
@@ -660,52 +407,6 @@ pub enum Clipboard {
 impl Default for Clipboard {
     fn default() -> Self {
         Self::System
-    }
-}
-
-#[derive(Copy, Clone, Debug, PartialEq, Eq, Deserialize, Serialize, ValueEnum)]
-pub enum HostNotificationProtocol {
-    #[serde(alias = "auto")]
-    Auto,
-    #[serde(alias = "osc9")]
-    Osc9,
-    #[serde(alias = "osc99")]
-    Osc99,
-    #[serde(alias = "bell")]
-    Bell,
-    #[serde(alias = "off")]
-    Off,
-}
-
-impl Default for HostNotificationProtocol {
-    fn default() -> Self {
-        Self::Auto
-    }
-}
-
-impl HostNotificationProtocol {
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            Self::Auto => "auto",
-            Self::Osc9 => "osc9",
-            Self::Osc99 => "osc99",
-            Self::Bell => "bell",
-            Self::Off => "off",
-        }
-    }
-}
-
-impl FromStr for HostNotificationProtocol {
-    type Err = String;
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s {
-            "Auto" | "auto" => Ok(Self::Auto),
-            "Osc9" | "osc9" => Ok(Self::Osc9),
-            "Osc99" | "osc99" => Ok(Self::Osc99),
-            "Bell" | "bell" => Ok(Self::Bell),
-            "Off" | "off" => Ok(Self::Off),
-            _ => Err(format!("No such host_notification_protocol: {}", s)),
-        }
     }
 }
 
@@ -735,7 +436,6 @@ impl Options {
         let mouse_mode = other.mouse_mode.or(self.mouse_mode);
         let pane_frames = other.pane_frames.or(self.pane_frames);
         let pane_frame_style = other.pane_frame_style.or(self.pane_frame_style);
-        let auto_layout = other.auto_layout.or(self.auto_layout);
         let mirror_session = other.mirror_session.or(self.mirror_session);
         let simplified_ui = other.simplified_ui.or(self.simplified_ui);
         let default_mode = other.default_mode.or(self.default_mode);
@@ -793,81 +493,23 @@ impl Options {
             .support_kitty_graphics_protocol
             .or(self.support_kitty_graphics_protocol);
         let grapheme_clusters = other.grapheme_clusters.or(self.grapheme_clusters);
-        let mirror_resizes_source_pane = other
-            .mirror_resizes_source_pane
-            .or(self.mirror_resizes_source_pane);
-        let live_view_release_key = other
-            .live_view_release_key
-            .or_else(|| self.live_view_release_key.clone());
-        let web_server = other.web_server.or(self.web_server);
-        let web_sharing = other.web_sharing.or(self.web_sharing);
-        let stacked_resize = other.stacked_resize.or(self.stacked_resize);
-        let stacked_pane_list = other.stacked_pane_list.or(self.stacked_pane_list);
-        let stacked_pane_list_orientation = other
-            .stacked_pane_list_orientation
-            .or(self.stacked_pane_list_orientation);
-        let show_startup_tips = other.show_startup_tips.or(self.show_startup_tips);
-        let show_release_notes = other.show_release_notes.or(self.show_release_notes);
-        let show_setup_screen = other.show_setup_screen.or(self.show_setup_screen);
-        let advanced_mouse_actions = other.advanced_mouse_actions.or(self.advanced_mouse_actions);
         let mouse_scroll_resize = other.mouse_scroll_resize.or(self.mouse_scroll_resize);
         let scroll_mode_sync = other.scroll_mode_sync.or(self.scroll_mode_sync);
-        let mouse_hover_effects = other.mouse_hover_effects.or(self.mouse_hover_effects);
-        let mouse_hover_tips = other.mouse_hover_tips.or(self.mouse_hover_tips);
         let visual_bell = other.visual_bell.or(self.visual_bell);
         let focus_follows_mouse = other.focus_follows_mouse.or(self.focus_follows_mouse);
         let mouse_click_through = other.mouse_click_through.or(self.mouse_click_through);
-        let context_menu_enabled = other.context_menu_enabled.or(self.context_menu_enabled);
         let osc133_command_selection = other
             .osc133_command_selection
             .or(self.osc133_command_selection);
         let word_separators = other
             .word_separators
             .or_else(|| self.word_separators.clone());
-        let host_notification_protocol = other
-            .host_notification_protocol
-            .or(self.host_notification_protocol);
-        let web_server_ip = other.web_server_ip.or(self.web_server_ip);
-        let web_server_port = other.web_server_port.or(self.web_server_port);
-        let web_server_cert = other
-            .web_server_cert
-            .or_else(|| self.web_server_cert.clone());
-        let web_server_key = other.web_server_key.or_else(|| self.web_server_key.clone());
-        let enforce_https_for_localhost = other
-            .enforce_https_for_localhost
-            .or(self.enforce_https_for_localhost);
-        let dangerously_allow_web_serving_without_a_certificate = other
-            .dangerously_allow_web_serving_without_a_certificate
-            .or(self.dangerously_allow_web_serving_without_a_certificate);
-        let post_command_discovery_hook = other
-            .post_command_discovery_hook
-            .or(self.post_command_discovery_hook.clone());
-        let client_async_worker_tasks = other
-            .client_async_worker_tasks
-            .or(self.client_async_worker_tasks);
-        let nested_session_handling = other
-            .nested_session_handling
-            .or(self.nested_session_handling);
         let dangerously_enable_paste_buffer_read = other
             .dangerously_enable_paste_buffer_read
             .or(self.dangerously_enable_paste_buffer_read);
-        let session_indicator = other.session_indicator.or(self.session_indicator);
-        let swap_layout_notification = other
-            .swap_layout_notification
-            .or(self.swap_layout_notification);
         let on_quit = other.on_quit.or(self.on_quit);
-        let bars_hidden_on_start = other
-            .bars_hidden_on_start
-            .or(self.bars_hidden_on_start.clone());
-        let hidden_bars_notification = other
-            .hidden_bars_notification
-            .or(self.hidden_bars_notification);
-        let mode_hints_when_bars_hidden = other
-            .mode_hints_when_bars_hidden
-            .or(self.mode_hints_when_bars_hidden);
 
         Options {
-            stacked_pane_list_orientation,
             simplified_ui,
             theme,
             theme_dark,
@@ -897,7 +539,6 @@ impl Options {
             scrollback_editor,
             session_name,
             attach_to_session,
-            auto_layout,
             session_serialization,
             serialize_pane_viewport,
             scrollback_lines_to_serialize,
@@ -907,43 +548,15 @@ impl Options {
             support_kitty_keyboard_protocol,
             support_kitty_graphics_protocol,
             grapheme_clusters,
-            mirror_resizes_source_pane,
-            live_view_release_key,
-            web_server,
-            web_sharing,
-            stacked_resize,
-            stacked_pane_list,
-            show_startup_tips,
-            show_release_notes,
-            show_setup_screen,
-            advanced_mouse_actions,
             mouse_scroll_resize,
             scroll_mode_sync,
-            mouse_hover_effects,
-            mouse_hover_tips,
             visual_bell,
             focus_follows_mouse,
             mouse_click_through,
-            context_menu_enabled,
             osc133_command_selection,
             word_separators,
-            host_notification_protocol,
-            web_server_ip,
-            web_server_port,
-            web_server_cert,
-            web_server_key,
-            enforce_https_for_localhost,
-            dangerously_allow_web_serving_without_a_certificate,
-            post_command_discovery_hook,
-            client_async_worker_tasks,
-            nested_session_handling,
             dangerously_enable_paste_buffer_read,
-            session_indicator,
-            swap_layout_notification,
             on_quit,
-            bars_hidden_on_start,
-            hidden_bars_notification,
-            mode_hints_when_bars_hidden,
         }
     }
 
@@ -966,7 +579,6 @@ impl Options {
         let mouse_mode = merge_bool(other.mouse_mode, self.mouse_mode);
         let pane_frames = merge_bool(other.pane_frames, self.pane_frames);
         let pane_frame_style = other.pane_frame_style.or(self.pane_frame_style);
-        let auto_layout = merge_bool(other.auto_layout, self.auto_layout);
         let mirror_session = merge_bool(other.mirror_session, self.mirror_session);
         let session_serialization =
             merge_bool(other.session_serialization, self.session_serialization);
@@ -1024,84 +636,23 @@ impl Options {
             .support_kitty_graphics_protocol
             .or(self.support_kitty_graphics_protocol);
         let grapheme_clusters = other.grapheme_clusters.or(self.grapheme_clusters);
-        let mirror_resizes_source_pane = other
-            .mirror_resizes_source_pane
-            .or(self.mirror_resizes_source_pane);
-        let live_view_release_key = other
-            .live_view_release_key
-            .or_else(|| self.live_view_release_key.clone());
-        let web_server = other.web_server.or(self.web_server);
-        let web_sharing = other.web_sharing.or(self.web_sharing);
-        let stacked_resize = other.stacked_resize.or(self.stacked_resize);
-        let stacked_pane_list = other.stacked_pane_list.or(self.stacked_pane_list);
-        let stacked_pane_list_orientation = other
-            .stacked_pane_list_orientation
-            .or(self.stacked_pane_list_orientation);
-        let show_startup_tips = other.show_startup_tips.or(self.show_startup_tips);
-        let show_release_notes = other.show_release_notes.or(self.show_release_notes);
-        let show_setup_screen = other.show_setup_screen.or(self.show_setup_screen);
-        let advanced_mouse_actions = other.advanced_mouse_actions.or(self.advanced_mouse_actions);
         let mouse_scroll_resize = other.mouse_scroll_resize.or(self.mouse_scroll_resize);
         let scroll_mode_sync = other.scroll_mode_sync.or(self.scroll_mode_sync);
-        let mouse_hover_effects = other.mouse_hover_effects.or(self.mouse_hover_effects);
-        let mouse_hover_tips = other.mouse_hover_tips.or(self.mouse_hover_tips);
         let visual_bell = other.visual_bell.or(self.visual_bell);
         let focus_follows_mouse = merge_bool(other.focus_follows_mouse, self.focus_follows_mouse);
         let mouse_click_through = merge_bool(other.mouse_click_through, self.mouse_click_through);
-        let context_menu_enabled = other.context_menu_enabled.or(self.context_menu_enabled);
         let osc133_command_selection = other
             .osc133_command_selection
             .or(self.osc133_command_selection);
         let word_separators = other
             .word_separators
             .or_else(|| self.word_separators.clone());
-        let host_notification_protocol = other
-            .host_notification_protocol
-            .or(self.host_notification_protocol);
-        let web_server_ip = other.web_server_ip.or(self.web_server_ip);
-        let web_server_port = other.web_server_port.or(self.web_server_port);
-        let web_server_cert = other
-            .web_server_cert
-            .or_else(|| self.web_server_cert.clone());
-        let web_server_key = other.web_server_key.or_else(|| self.web_server_key.clone());
-        let enforce_https_for_localhost = other
-            .enforce_https_for_localhost
-            .or(self.enforce_https_for_localhost);
-        let dangerously_allow_web_serving_without_a_certificate = other
-            .dangerously_allow_web_serving_without_a_certificate
-            .or(self.dangerously_allow_web_serving_without_a_certificate);
-        let post_command_discovery_hook = other
-            .post_command_discovery_hook
-            .or_else(|| self.post_command_discovery_hook.clone());
-        let client_async_worker_tasks = other
-            .client_async_worker_tasks
-            .or(self.client_async_worker_tasks);
-        let nested_session_handling = other
-            .nested_session_handling
-            .or(self.nested_session_handling);
         let dangerously_enable_paste_buffer_read = other
             .dangerously_enable_paste_buffer_read
             .or(self.dangerously_enable_paste_buffer_read);
-        let session_indicator = merge_bool(other.session_indicator, self.session_indicator);
-        let swap_layout_notification = merge_bool(
-            other.swap_layout_notification,
-            self.swap_layout_notification,
-        );
         let on_quit = other.on_quit.or(self.on_quit);
-        let bars_hidden_on_start = other
-            .bars_hidden_on_start
-            .or(self.bars_hidden_on_start.clone());
-        let hidden_bars_notification = merge_bool(
-            other.hidden_bars_notification,
-            self.hidden_bars_notification,
-        );
-        let mode_hints_when_bars_hidden = merge_bool(
-            other.mode_hints_when_bars_hidden,
-            self.mode_hints_when_bars_hidden,
-        );
 
         Options {
-            stacked_pane_list_orientation,
             simplified_ui,
             theme,
             theme_dark,
@@ -1131,7 +682,6 @@ impl Options {
             scrollback_editor,
             session_name,
             attach_to_session,
-            auto_layout,
             session_serialization,
             serialize_pane_viewport,
             scrollback_lines_to_serialize,
@@ -1141,43 +691,15 @@ impl Options {
             support_kitty_keyboard_protocol,
             support_kitty_graphics_protocol,
             grapheme_clusters,
-            mirror_resizes_source_pane,
-            live_view_release_key,
-            web_server,
-            web_sharing,
-            stacked_resize,
-            stacked_pane_list,
-            show_startup_tips,
-            show_release_notes,
-            show_setup_screen,
-            advanced_mouse_actions,
             mouse_scroll_resize,
             scroll_mode_sync,
-            mouse_hover_effects,
-            mouse_hover_tips,
             visual_bell,
             focus_follows_mouse,
             mouse_click_through,
-            context_menu_enabled,
             osc133_command_selection,
             word_separators,
-            host_notification_protocol,
-            web_server_ip,
-            web_server_port,
-            web_server_cert,
-            web_server_key,
-            enforce_https_for_localhost,
-            dangerously_allow_web_serving_without_a_certificate,
-            post_command_discovery_hook,
-            client_async_worker_tasks,
-            nested_session_handling,
             dangerously_enable_paste_buffer_read,
-            session_indicator,
-            swap_layout_notification,
             on_quit,
-            bars_hidden_on_start,
-            hidden_bars_notification,
-            mode_hints_when_bars_hidden,
         }
     }
 
@@ -1213,132 +735,5 @@ mod tests {
             PaneFrameStyle::None
         );
         assert!("bogus".parse::<PaneFrameStyle>().is_err());
-    }
-
-    #[test]
-    fn host_notification_protocol_from_str_accepts_all_variants() {
-        assert_eq!(
-            "auto".parse::<HostNotificationProtocol>().unwrap(),
-            HostNotificationProtocol::Auto
-        );
-        assert_eq!(
-            "osc9".parse::<HostNotificationProtocol>().unwrap(),
-            HostNotificationProtocol::Osc9
-        );
-        assert_eq!(
-            "osc99".parse::<HostNotificationProtocol>().unwrap(),
-            HostNotificationProtocol::Osc99
-        );
-        assert_eq!(
-            "bell".parse::<HostNotificationProtocol>().unwrap(),
-            HostNotificationProtocol::Bell
-        );
-        assert_eq!(
-            "off".parse::<HostNotificationProtocol>().unwrap(),
-            HostNotificationProtocol::Off
-        );
-        assert!("bogus".parse::<HostNotificationProtocol>().is_err());
-    }
-
-    #[test]
-    fn every_host_notification_protocol_variant_stringifies_back_to_itself() {
-        for variant in [
-            HostNotificationProtocol::Auto,
-            HostNotificationProtocol::Osc9,
-            HostNotificationProtocol::Osc99,
-            HostNotificationProtocol::Bell,
-            HostNotificationProtocol::Off,
-        ] {
-            assert_eq!(
-                variant
-                    .as_str()
-                    .parse::<HostNotificationProtocol>()
-                    .unwrap(),
-                variant
-            );
-        }
-    }
-
-    #[test]
-    fn the_host_notification_protocol_defaults_to_auto() {
-        assert_eq!(
-            HostNotificationProtocol::default(),
-            HostNotificationProtocol::Auto
-        );
-    }
-
-    #[test]
-    fn a_configured_host_notification_protocol_is_overridden_by_the_merged_in_one() {
-        let config = Options {
-            host_notification_protocol: Some(HostNotificationProtocol::Osc9),
-            ..Default::default()
-        };
-        let layout = Options {
-            host_notification_protocol: Some(HostNotificationProtocol::Bell),
-            ..Default::default()
-        };
-        assert_eq!(
-            config.merge(layout).host_notification_protocol,
-            Some(HostNotificationProtocol::Bell)
-        );
-    }
-
-    #[test]
-    fn an_unset_host_notification_protocol_does_not_clobber_the_configured_one() {
-        let config = Options {
-            host_notification_protocol: Some(HostNotificationProtocol::Osc9),
-            ..Default::default()
-        };
-        assert_eq!(
-            config.merge(Options::default()).host_notification_protocol,
-            Some(HostNotificationProtocol::Osc9)
-        );
-    }
-
-    #[test]
-    fn a_host_notification_protocol_unset_everywhere_stays_unset() {
-        assert_eq!(
-            Options::default()
-                .merge(Options::default())
-                .host_notification_protocol,
-            None
-        );
-        assert_eq!(
-            Options::default()
-                .merge_from_cli(Options::default())
-                .host_notification_protocol,
-            None
-        );
-    }
-
-    #[test]
-    fn a_host_notification_protocol_given_on_the_command_line_wins() {
-        let config = Options {
-            host_notification_protocol: Some(HostNotificationProtocol::Osc9),
-            ..Default::default()
-        };
-        let cli = Options {
-            host_notification_protocol: Some(HostNotificationProtocol::Off),
-            ..Default::default()
-        };
-        assert_eq!(
-            config.merge_from_cli(cli).host_notification_protocol,
-            Some(HostNotificationProtocol::Off)
-        );
-    }
-
-    #[test]
-    fn a_host_notification_protocol_absent_from_the_command_line_keeps_the_configured_one() {
-        let config = Options {
-            host_notification_protocol: Some(HostNotificationProtocol::Osc99),
-            ..Default::default()
-        };
-        assert_eq!(
-            config
-                .merge_from_cli(Options::default())
-                .host_notification_protocol,
-            Some(HostNotificationProtocol::Osc99),
-            "the option is carried over verbatim, not toggled like the boolean options are"
-        );
     }
 }

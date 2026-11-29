@@ -1,5 +1,6 @@
 ---
 source: zellij-server/src/./unit/screen_tests.rs
+assertion_line: 4081
 expression: "format!(\"{:#?}\", spawn_in_place_instruction)"
 ---
 Some(
@@ -14,7 +15,6 @@ Some(
                     ),
                     hold_on_close: true,
                     hold_on_start: false,
-                    originating_plugin: None,
                     use_terminal_title: false,
                     notify: false,
                 },

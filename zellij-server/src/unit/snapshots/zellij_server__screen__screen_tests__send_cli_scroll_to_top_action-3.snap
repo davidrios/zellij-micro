@@ -1,8 +1,9 @@
 ---
 source: zellij-server/src/./unit/screen_tests.rs
+assertion_line: 2414
 expression: "format!(\"{}\", snapshot)"
 ---
-00 (C): ┌ Pane #1 ───────────── SCROLL:  13/13 ┐┌ Pane #2 ─────────────────────────────┐
+00 (C): ┌ Pane #1 ───────────── SCROLL:  14/14 ┐┌ Pane #2 ─────────────────────────────┐
 01 (C): │fill pane up with something 0         ││                                      │
 02 (C): │fill pane up with something 1         ││                                      │
 03 (C): │fill pane up with something 2         ││                                      │
@@ -10,5 +11,5 @@ expression: "format!(\"{}\", snapshot)"
 05 (C): │fill pane up with something 4         ││                                      │
 06 (C): │fill pane up with something 5         ││                                      │
 07 (C): │fill pane up with something 6         ││                                      │
-08 (C): │fill pane up with something 7         ││                                      │
-09 (C): └──────────────────────────────────────┘└──────────────────────────────────────┘
+08 (C): └──────────────────────────────────────┘└──────────────────────────────────────┘
+09 (C):  zellij-test  NORMAL   1 Tab #1

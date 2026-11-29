@@ -1,4 +1,3 @@
-use super::stacked_panes::StackedPanes;
 use crate::{panes::PaneId, tab::Pane};
 use kasuari::{Expression, Solver, Strength, Variable, WeightedRelation::EQ};
 use std::cell::RefCell;
@@ -130,95 +129,40 @@ impl<'a> PaneResizer<'a> {
     // HACK: This whole function is a bit of a hack — it's here to stop us from breaking the layout if we've been given
     // a bad state to start with. If this function returns false, nothing is resized.
     fn is_layout_valid(&self, spans: &[Span]) -> bool {
-        // If pane stacks are too tall to fit on the screen, abandon ship before the status bar gets caught up in
-        // any erroneous resizing...
-        for span in spans {
-            let Some(pane_is_stacked) = self
-                .panes
-                .borrow()
-                .get(&span.pid)
-                .map(|p| p.current_geom().is_stacked())
-            else {
-                return false;
-            };
-            if pane_is_stacked && span.direction == SplitDirection::Vertical {
-                let Ok(min_stack_height) =
-                    StackedPanes::new(self.panes.clone()).min_stack_height(&span.pid)
-                else {
-                    return false;
-                };
-                if span.size.as_usize() < min_stack_height {
-                    return false;
-                }
-            }
-        }
-        true
+        let panes = self.panes.borrow();
+        spans.iter().all(|span| panes.contains_key(&span.pid))
     }
 
     fn apply_spans(&mut self, spans: Vec<Span>) -> Result<()> {
         let err_context = || format!("Failed to apply spans");
         let mut geoms_changed = false;
         for span in spans {
-            let Some(pane_is_stacked) = self
-                .panes
-                .borrow()
-                .get(&span.pid)
-                .map(|p| p.current_geom().is_stacked())
-            else {
+            let mut panes = self.panes.borrow_mut();
+            let Some(pane) = panes.get_mut(&span.pid) else {
                 continue;
             };
-            if pane_is_stacked {
-                let Some(current_geom) =
-                    StackedPanes::new(self.panes.clone()).position_and_size_of_stack(&span.pid)
-                else {
-                    continue;
-                };
-                let new_geom = match span.direction {
-                    SplitDirection::Horizontal => PaneGeom {
-                        x: span.pos,
-                        cols: span.size,
-                        ..current_geom
-                    },
-                    SplitDirection::Vertical => PaneGeom {
-                        y: span.pos,
-                        rows: span.size,
-                        ..current_geom
-                    },
-                };
-                StackedPanes::new(self.panes.clone()).resize_panes_in_stack(&span.pid, new_geom)?;
-                if new_geom.rows.as_usize() != current_geom.rows.as_usize()
-                    || new_geom.cols.as_usize() != current_geom.cols.as_usize()
-                {
-                    geoms_changed = true;
-                }
+            let current_geom = pane.position_and_size();
+            let new_geom = match span.direction {
+                SplitDirection::Horizontal => PaneGeom {
+                    x: span.pos,
+                    cols: span.size,
+                    ..pane.current_geom()
+                },
+                SplitDirection::Vertical => PaneGeom {
+                    y: span.pos,
+                    rows: span.size,
+                    ..pane.current_geom()
+                },
+            };
+            if new_geom.rows.as_usize() != current_geom.rows.as_usize()
+                || new_geom.cols.as_usize() != current_geom.cols.as_usize()
+            {
+                geoms_changed = true;
+            }
+            if pane.geom_override().is_some() {
+                pane.set_geom_override(new_geom);
             } else {
-                let mut panes = self.panes.borrow_mut();
-                let Some(pane) = panes.get_mut(&span.pid) else {
-                    continue;
-                };
-                let current_geom = pane.position_and_size();
-                let new_geom = match span.direction {
-                    SplitDirection::Horizontal => PaneGeom {
-                        x: span.pos,
-                        cols: span.size,
-                        ..pane.current_geom()
-                    },
-                    SplitDirection::Vertical => PaneGeom {
-                        y: span.pos,
-                        rows: span.size,
-                        ..pane.current_geom()
-                    },
-                };
-                if new_geom.rows.as_usize() != current_geom.rows.as_usize()
-                    || new_geom.cols.as_usize() != current_geom.cols.as_usize()
-                {
-                    geoms_changed = true;
-                }
-                if pane.geom_override().is_some() {
-                    pane.set_geom_override(new_geom);
-                } else {
-                    pane.set_geom(new_geom);
-                }
+                pane.set_geom(new_geom);
             }
         }
         if geoms_changed {
@@ -277,20 +221,7 @@ impl<'a> PaneResizer<'a> {
     }
 
     fn get_span(&self, direction: SplitDirection, pane: &dyn Pane) -> Option<Span> {
-        let position_and_size = {
-            let pas = pane.current_geom();
-            if pas.is_stacked() && pas.rows.is_percent() {
-                // this is the main pane of the stack
-                StackedPanes::new(self.panes.clone()).position_and_size_of_stack(&pane.pid())
-            } else if pas.is_stacked() {
-                // this is a one-liner stacked pane and should be handled as the same rect with
-                // the rest of the stack, represented by the main pane in the if branch above
-                None
-            } else {
-                // non-stacked pane, treat normally
-                Some(pas)
-            }
-        }?;
+        let position_and_size = pane.current_geom();
         let size_var = *self.vars.get(&pane.pid())?;
         match direction {
             SplitDirection::Horizontal => Some(Span {

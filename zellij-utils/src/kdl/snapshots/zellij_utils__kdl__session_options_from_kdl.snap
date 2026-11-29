@@ -1,7 +1,6 @@
 ---
 source: zellij-utils/src/kdl/mod.rs
+assertion_line: 7021
 expression: fake_document.to_string()
 ---
-session_indicator true
-swap_layout_notification false
 on_quit "ask_detach"

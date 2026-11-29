@@ -9,7 +9,6 @@
 //  If plugins should be able to depend on the layout system
 //  then [`zellij-utils`] could be a proper place.
 #[cfg(not(target_family = "wasm"))]
-use crate::downloader::Downloader;
 use crate::{
     data::{
         BorderStyleOverride, Direction, LayoutInfo, LayoutMetadata, LayoutParsingError,
@@ -19,27 +18,23 @@ use crate::{
     input::{
         command::RunCommand,
         config::{Config, ConfigError},
-        options::StackListOrientation,
     },
     pane_size::{Constraint, Dimension, PaneGeom},
     setup::{self},
 };
 
 use std::cmp::Ordering;
-use std::fmt::{Display, Formatter};
+use std::fmt::Formatter;
 use std::str::FromStr;
 
-use super::plugins::{canonical_run_plugin, PluginAliases, PluginTag, PluginsConfigError};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
+
 use std::vec::Vec;
+use std::{fs::File, io::prelude::*};
 use std::{
-    fmt,
     ops::Not,
     path::{Path, PathBuf},
 };
-use std::{fs::File, io::prelude::*};
-use url::Url;
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize, Clone, Copy)]
 pub enum SplitDirection {
@@ -104,149 +99,8 @@ impl SplitSize {
     }
 }
 
-#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq, Hash)]
-pub enum RunPluginOrAlias {
-    RunPlugin(RunPlugin),
-    Alias(PluginAlias),
-}
-
-impl Default for RunPluginOrAlias {
-    fn default() -> Self {
-        RunPluginOrAlias::RunPlugin(Default::default())
-    }
-}
-
-impl RunPluginOrAlias {
-    pub fn location_string(&self) -> String {
-        match self {
-            RunPluginOrAlias::RunPlugin(run_plugin) => run_plugin.location.display(),
-            RunPluginOrAlias::Alias(plugin_alias) => plugin_alias.name.clone(),
-        }
-    }
-    pub fn populate_run_plugin_if_needed(&mut self, plugin_aliases: &PluginAliases) {
-        if let RunPluginOrAlias::Alias(run_plugin_alias) = self {
-            let merged_run_plugin = plugin_aliases
-                .aliases
-                .get(run_plugin_alias.name.as_str())
-                .map(|r| {
-                    let mut merged_run_plugin = r.clone().merge_configuration(
-                        &run_plugin_alias
-                            .configuration
-                            .as_ref()
-                            .map(|c| c.inner().clone()),
-                    );
-                    // if the alias has its own cwd, it should always override the alias
-                    // value's cwd
-                    if run_plugin_alias.initial_cwd.is_some() {
-                        merged_run_plugin.initial_cwd = run_plugin_alias.initial_cwd.clone();
-                    }
-                    merged_run_plugin
-                });
-            if run_plugin_alias.run_plugin.is_some()
-                && run_plugin_alias.run_plugin != merged_run_plugin
-            {
-                log::warn!("Overriding plugin alias");
-            }
-            run_plugin_alias.run_plugin = merged_run_plugin;
-        }
-    }
-    pub fn get_run_plugin(&self) -> Option<RunPlugin> {
-        match self {
-            RunPluginOrAlias::RunPlugin(run_plugin) => Some(run_plugin.clone()),
-            RunPluginOrAlias::Alias(plugin_alias) => plugin_alias.run_plugin.clone(),
-        }
-    }
-    pub fn get_configuration(&self) -> Option<PluginUserConfiguration> {
-        self.get_run_plugin().map(|r| r.configuration.clone())
-    }
-    pub fn get_initial_cwd(&self) -> Option<PathBuf> {
-        self.get_run_plugin().and_then(|r| r.initial_cwd.clone())
-    }
-    pub fn from_url(
-        url: &str,
-        configuration: &Option<BTreeMap<String, String>>,
-        alias_dict: Option<&PluginAliases>,
-        cwd: Option<PathBuf>,
-    ) -> Result<Self, String> {
-        match RunPluginLocation::parse(&url, cwd) {
-            Ok(location) => Ok(RunPluginOrAlias::RunPlugin(RunPlugin {
-                _allow_exec_host_cmd: false,
-                location,
-                configuration: configuration
-                    .as_ref()
-                    .map(|c| PluginUserConfiguration::new(c.clone()))
-                    .unwrap_or_default(),
-                ..Default::default()
-            })),
-            Err(PluginsConfigError::InvalidUrlScheme(_))
-            | Err(PluginsConfigError::InvalidUrl(..)) => {
-                let mut plugin_alias = PluginAlias::new(&url, configuration, None);
-                if let Some(alias_dict) = alias_dict {
-                    plugin_alias.run_plugin = alias_dict
-                        .aliases
-                        .get(url)
-                        .map(|r| r.clone().merge_configuration(configuration));
-                }
-                Ok(RunPluginOrAlias::Alias(plugin_alias))
-            },
-            Err(e) => {
-                return Err(format!("Failed to parse plugin location {url}: {}", e));
-            },
-        }
-    }
-    pub fn is_equivalent_to_run(&self, run: &Option<Run>) -> bool {
-        match (self, run) {
-            (
-                RunPluginOrAlias::Alias(self_alias),
-                Some(Run::Plugin(RunPluginOrAlias::Alias(run_alias))),
-            ) => {
-                self_alias.name == run_alias.name
-                    && self_alias.configuration_without_caller_cwd()
-                        == run_alias.configuration_without_caller_cwd()
-            },
-            (
-                RunPluginOrAlias::Alias(self_alias),
-                Some(Run::Plugin(RunPluginOrAlias::RunPlugin(other_run_plugin))),
-            ) => self_alias.run_plugin.as_ref() == Some(other_run_plugin),
-            (
-                RunPluginOrAlias::RunPlugin(self_run_plugin),
-                Some(Run::Plugin(RunPluginOrAlias::RunPlugin(other_run_plugin))),
-            ) => self_run_plugin == other_run_plugin,
-            _ => false,
-        }
-    }
-    pub fn with_initial_cwd(mut self, initial_cwd: Option<PathBuf>) -> Self {
-        match self {
-            RunPluginOrAlias::RunPlugin(ref mut run_plugin) => {
-                run_plugin.initial_cwd = initial_cwd;
-            },
-            RunPluginOrAlias::Alias(ref mut alias) => {
-                alias.initial_cwd = initial_cwd;
-            },
-        }
-        self
-    }
-    pub fn add_initial_cwd(&mut self, initial_cwd: &PathBuf) {
-        match self {
-            RunPluginOrAlias::RunPlugin(ref mut run_plugin) => {
-                run_plugin.initial_cwd = Some(initial_cwd.clone());
-            },
-            RunPluginOrAlias::Alias(ref mut alias) => {
-                alias.initial_cwd = Some(initial_cwd.clone());
-            },
-        }
-    }
-    pub fn is_builtin_plugin(&self) -> bool {
-        self.get_run_plugin()
-            .map(|r| matches!(r.location, RunPluginLocation::Zellij(_)))
-            .unwrap_or(false)
-    }
-}
-
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
 pub enum Run {
-    #[serde(rename = "plugin")]
-    Plugin(RunPluginOrAlias),
     #[serde(rename = "command")]
     Command(RunCommand),
     EditFile(PathBuf, Option<usize>, Option<PathBuf>),
@@ -258,7 +112,6 @@ impl Run {
         // This method is necessary to merge between pane_templates and their consumers
         // TODO: reconsider the way we parse command/edit/plugin pane_templates from layouts to prevent this
         // madness
-        // TODO: handle Plugin variants once there's a need
         match (base, other) {
             (Some(Run::Command(base_run_command)), Some(Run::Command(other_run_command))) => {
                 let mut merged = other_run_command.clone();
@@ -335,9 +188,6 @@ impl Run {
             Run::Cwd(path) => {
                 *path = cwd.join(&path);
             },
-            Run::Plugin(run_plugin_or_alias) => {
-                run_plugin_or_alias.add_initial_cwd(&cwd);
-            },
         }
     }
     pub fn add_args(&mut self, args: Option<Vec<String>>) {
@@ -369,383 +219,23 @@ impl Run {
             }
         }
     }
-    pub fn is_same_category(first: &Option<Run>, second: &Option<Run>) -> bool {
-        match (first, second) {
-            (Some(Run::Plugin(..)), Some(Run::Plugin(..))) => true,
-            (Some(Run::Command(..)), Some(Run::Command(..))) => true,
-            (Some(Run::EditFile(..)), Some(Run::EditFile(..))) => true,
-            (Some(Run::Cwd(..)), Some(Run::Cwd(..))) => true,
-            _ => false,
-        }
-    }
-    pub fn is_terminal(run: &Option<Run>) -> bool {
-        match run {
-            Some(Run::Command(..)) | Some(Run::EditFile(..)) | Some(Run::Cwd(..)) | None => true,
-            _ => false,
-        }
-    }
     pub fn get_cwd(&self) -> Option<PathBuf> {
         match self {
-            Run::Plugin(_) => None, // TBD
             Run::Command(run_command) => run_command.cwd.clone(),
             Run::EditFile(_file, _line_num, cwd) => cwd.clone(),
             Run::Cwd(cwd) => Some(cwd.clone()),
         }
     }
-    pub fn get_run_plugin(&self) -> Option<RunPlugin> {
-        match self {
-            Run::Plugin(RunPluginOrAlias::RunPlugin(run_plugin)) => Some(run_plugin.clone()),
-            Run::Plugin(RunPluginOrAlias::Alias(plugin_alias)) => {
-                plugin_alias.run_plugin.as_ref().map(|r| r.clone())
-            },
-            _ => None,
-        }
-    }
-    pub fn bar_names(&self) -> Vec<String> {
-        let mut names = vec![];
-        let Run::Plugin(run_plugin_or_alias) = self else {
-            return names;
-        };
-        if let RunPluginOrAlias::Alias(alias) = run_plugin_or_alias {
-            names.push(alias.name.clone());
-        }
-        if let Some(run_plugin) = self.get_run_plugin() {
-            let canonical = canonical_run_plugin(&run_plugin);
-            if canonical.location
-                == RunPluginLocation::Zellij(PluginTag::new(super::plugins::BARS_PLUGIN_NAME))
-            {
-                let role = canonical
-                    .configuration
-                    .inner()
-                    .get("role")
-                    .cloned()
-                    .unwrap_or_else(|| crate::data::TAB_BAR.to_owned());
-                names.push(role);
-            }
-            names.push(run_plugin.location.display());
-        }
-        names.dedup();
-        names
-    }
     pub fn fills_same_layout_slot(this: &Option<Run>, other: &Option<Run>) -> bool {
-        if this == other {
-            return true;
-        }
-        match (this, other) {
-            (Some(this @ Run::Plugin(_)), Some(other @ Run::Plugin(_))) => {
-                match (this.get_run_plugin(), other.get_run_plugin()) {
-                    (Some(this), Some(other)) => {
-                        canonical_run_plugin(&this) == canonical_run_plugin(&other)
-                    },
-                    _ => false,
-                }
-            },
-            _ => false,
-        }
-    }
-    pub fn populate_run_plugin_if_needed(&mut self, alias_dict: &PluginAliases) {
-        match self {
-            Run::Plugin(run_plugin_alias) => {
-                run_plugin_alias.populate_run_plugin_if_needed(alias_dict)
-            },
-            _ => {},
-        }
+        this == other
     }
 }
-
-#[allow(clippy::derive_hash_xor_eq)]
-#[derive(Debug, Serialize, Deserialize, Clone, Hash, Default)]
-pub struct RunPlugin {
-    #[serde(default)]
-    pub _allow_exec_host_cmd: bool,
-    pub location: RunPluginLocation,
-    pub configuration: PluginUserConfiguration,
-    pub initial_cwd: Option<PathBuf>,
-}
-
-impl RunPlugin {
-    pub fn from_url(url: &str) -> Result<Self, PluginsConfigError> {
-        let location = RunPluginLocation::parse(url, None)?;
-        Ok(RunPlugin {
-            location,
-            ..Default::default()
-        })
-    }
-    pub fn with_configuration(mut self, configuration: BTreeMap<String, String>) -> Self {
-        self.configuration = PluginUserConfiguration::new(configuration);
-        self
-    }
-    pub fn with_initial_cwd(mut self, initial_cwd: Option<PathBuf>) -> Self {
-        self.initial_cwd = initial_cwd;
-        self
-    }
-    pub fn merge_configuration(mut self, configuration: &Option<BTreeMap<String, String>>) -> Self {
-        if let Some(configuration) = configuration {
-            self.configuration.merge(configuration);
-        }
-        self
-    }
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone, Default, Eq)]
-pub struct PluginAlias {
-    pub name: String,
-    pub configuration: Option<PluginUserConfiguration>,
-    pub initial_cwd: Option<PathBuf>,
-    pub run_plugin: Option<RunPlugin>,
-}
-
-impl PartialEq for PluginAlias {
-    fn eq(&self, other: &Self) -> bool {
-        // NOTE: Keep this in sync with what the `Hash` trait impl does.
-        self.name == other.name && self.configuration == other.configuration
-    }
-}
-
-impl std::hash::Hash for PluginAlias {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        // NOTE: Keep this in sync with what the `PartiqlEq` trait impl does.
-        self.name.hash(state);
-        self.configuration.hash(state);
-    }
-}
-
-impl PluginAlias {
-    pub fn new(
-        name: &str,
-        configuration: &Option<BTreeMap<String, String>>,
-        initial_cwd: Option<PathBuf>,
-    ) -> Self {
-        PluginAlias {
-            name: name.to_owned(),
-            configuration: configuration
-                .as_ref()
-                .map(|c| PluginUserConfiguration::new(c.clone())),
-            initial_cwd,
-            ..Default::default()
-        }
-    }
-    fn configuration_without_caller_cwd(&self) -> Option<BTreeMap<String, String>> {
-        self.configuration.as_ref().and_then(|configuration| {
-            let mut configuration = configuration.inner().clone();
-            configuration.remove("caller_cwd");
-            if configuration.is_empty() {
-                None
-            } else {
-                Some(configuration)
-            }
-        })
-    }
-    pub fn set_caller_cwd_if_not_set(&mut self, caller_cwd: Option<PathBuf>) {
-        // we do this only for an alias because in all other cases this will be handled by the
-        // "cwd" configuration key above
-        // for an alias we might have cases where the cwd is defined on the alias but we still
-        // want to pass the "caller" cwd for the plugin the alias resolves into (eg. a
-        // filepicker that has access to the whole filesystem but wants to start in a specific
-        // folder)
-        if let Some(caller_cwd) = caller_cwd {
-            if self
-                .configuration
-                .as_ref()
-                .map(|c| c.inner().get("caller_cwd").is_none())
-                .unwrap_or(true)
-            {
-                let configuration = self
-                    .configuration
-                    .get_or_insert_with(|| PluginUserConfiguration::new(BTreeMap::new()));
-                configuration.insert("caller_cwd", caller_cwd.display().to_string());
-            }
-        }
-    }
-}
-
-#[allow(clippy::derive_hash_xor_eq)]
-impl PartialEq for RunPlugin {
-    fn eq(&self, other: &Self) -> bool {
-        // TODO: normalize paths here if the location is a file so that relative/absolute paths
-        // will work properly
-        (&self.location, &self.configuration) == (&other.location, &other.configuration)
-    }
-}
-impl Eq for RunPlugin {}
-
-#[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
-pub struct PluginUserConfiguration(BTreeMap<String, String>);
-
-impl PluginUserConfiguration {
-    pub fn new(mut configuration: BTreeMap<String, String>) -> Self {
-        // reserved words
-        configuration.remove("hold_on_close");
-        configuration.remove("hold_on_start");
-        configuration.remove("cwd");
-        configuration.remove("name");
-        configuration.remove("direction");
-        configuration.remove("floating");
-        configuration.remove("move_to_focused_tab");
-        configuration.remove("launch_new");
-        configuration.remove("payload");
-        configuration.remove("skip_cache");
-        configuration.remove("title");
-        configuration.remove("in_place");
-        configuration.remove("skip_plugin_cache");
-
-        PluginUserConfiguration(configuration)
-    }
-    pub fn inner(&self) -> &BTreeMap<String, String> {
-        &self.0
-    }
-    pub fn insert(&mut self, config_key: impl Into<String>, config_value: impl Into<String>) {
-        self.0.insert(config_key.into(), config_value.into());
-    }
-    pub fn merge(&mut self, other_config: &BTreeMap<String, String>) {
-        for (key, value) in other_config {
-            self.0.insert(key.to_owned(), value.clone());
-        }
-    }
-}
-
-impl FromStr for PluginUserConfiguration {
-    type Err = &'static str;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let mut ret = BTreeMap::new();
-        let configs = s.split(',');
-        for config in configs {
-            let mut config = config.split('=');
-            let key = config.next().ok_or("invalid configuration key")?.to_owned();
-            let value = config.map(|c| c.to_owned()).collect::<Vec<_>>().join("=");
-            ret.insert(key, value);
-        }
-        Ok(PluginUserConfiguration(ret))
-    }
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq, Hash)]
-pub enum RunPluginLocation {
-    File(PathBuf),
-    Zellij(PluginTag),
-    Remote(String),
-}
-
-impl Default for RunPluginLocation {
-    fn default() -> Self {
-        RunPluginLocation::File(Default::default())
-    }
-}
-
-impl RunPluginLocation {
-    pub fn parse(location: &str, cwd: Option<PathBuf>) -> Result<Self, PluginsConfigError> {
-        let url = Url::parse(location)?;
-
-        let decoded_path = percent_encoding::percent_decode_str(url.path()).decode_utf8_lossy();
-
-        match url.scheme() {
-            "zellij" => Ok(Self::Zellij(PluginTag::new(decoded_path))),
-            "file" => {
-                let path = if location.starts_with("file:/") {
-                    // Path is absolute, its safe to use URL path.
-                    //
-                    // This is the case if the scheme and : delimiter are followed by a / slash
-                    PathBuf::from(decoded_path.as_ref())
-                } else if location.starts_with("file:~") {
-                    // Unwrap is safe here since location is a valid URL
-                    PathBuf::from(location.strip_prefix("file:").unwrap())
-                } else {
-                    // URL dep doesn't handle relative paths with `file` schema properly,
-                    // it always makes them absolute. Use raw location string instead.
-                    //
-                    // Unwrap is safe here since location is a valid URL
-                    let stripped = location.strip_prefix("file:").unwrap();
-                    match cwd {
-                        Some(cwd) => cwd.join(stripped),
-                        None => PathBuf::from(stripped),
-                    }
-                };
-                let path = match shellexpand::full(&path.to_string_lossy().to_string()) {
-                    Ok(s) => PathBuf::from(s.as_ref()),
-                    Err(e) => {
-                        log::error!("Failed to shell expand plugin path: {}", e);
-                        path
-                    },
-                };
-                Ok(Self::File(path))
-            },
-            "https" | "http" => Ok(Self::Remote(url.as_str().to_owned())),
-            _ => Err(PluginsConfigError::InvalidUrlScheme(url)),
-        }
-    }
-    pub fn display(&self) -> String {
-        match self {
-            RunPluginLocation::File(pathbuf) => format!("file:{}", pathbuf.display()),
-            RunPluginLocation::Zellij(plugin_tag) => format!("zellij:{}", plugin_tag),
-            RunPluginLocation::Remote(url) => String::from(url),
-        }
-    }
-}
-
-impl From<&RunPluginLocation> for Url {
-    fn from(location: &RunPluginLocation) -> Self {
-        let url = match location {
-            RunPluginLocation::File(path) => format!(
-                "file:{}",
-                path.clone().into_os_string().into_string().unwrap()
-            ),
-            RunPluginLocation::Zellij(tag) => format!("zellij:{}", tag),
-            RunPluginLocation::Remote(url) => String::from(url),
-        };
-        Self::parse(&url).unwrap()
-    }
-}
-
-impl fmt::Display for RunPluginLocation {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> Result<(), fmt::Error> {
-        match self {
-            Self::File(path) => write!(
-                f,
-                "{}",
-                path.clone().into_os_string().into_string().unwrap()
-            ),
-            Self::Zellij(tag) => write!(f, "{}", tag),
-            Self::Remote(url) => write!(f, "{}", url),
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Ord, PartialOrd, Serialize, Deserialize)]
-pub enum LayoutConstraint {
-    MaxPanes(usize),
-    MinPanes(usize),
-    ExactPanes(usize),
-    NoConstraint,
-}
-
-impl Display for LayoutConstraint {
-    fn fmt(&self, f: &mut Formatter) -> std::fmt::Result {
-        match self {
-            LayoutConstraint::MaxPanes(max_panes) => write!(f, "max_panes={}", max_panes),
-            LayoutConstraint::MinPanes(min_panes) => write!(f, "min_panes={}", min_panes),
-            LayoutConstraint::ExactPanes(exact_panes) => write!(f, "exact_panes={}", exact_panes),
-            LayoutConstraint::NoConstraint => write!(f, ""),
-        }
-    }
-}
-
-pub type SwapTiledLayout = (BTreeMap<LayoutConstraint, TiledPaneLayout>, Option<String>); // Option<String> is the swap layout name
-pub type SwapFloatingLayout = (
-    BTreeMap<LayoutConstraint, Vec<FloatingPaneLayout>>,
-    Option<String>,
-); // Option<String> is the swap layout name
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Default)]
 pub struct Layout {
-    pub tabs: Vec<(Option<String>, TiledPaneLayout, Vec<FloatingPaneLayout>)>,
+    pub tabs: Vec<(Option<String>, TiledPaneLayout)>,
     pub focused_tab_index: Option<usize>,
-    pub template: Option<(TiledPaneLayout, Vec<FloatingPaneLayout>)>,
-    pub swap_layouts: Vec<(TiledPaneLayout, Vec<FloatingPaneLayout>)>,
-    pub swap_tiled_layouts: Vec<SwapTiledLayout>,
-    pub swap_floating_layouts: Vec<SwapFloatingLayout>,
-    #[serde(default)]
-    pub session_attention_muted: bool,
+    pub template: Option<TiledPaneLayout>,
 }
 
 impl std::fmt::Debug for Layout {
@@ -754,13 +244,7 @@ impl std::fmt::Debug for Layout {
         debug_struct
             .field("tabs", &self.tabs)
             .field("focused_tab_index", &self.focused_tab_index)
-            .field("template", &self.template)
-            .field("swap_layouts", &self.swap_layouts)
-            .field("swap_tiled_layouts", &self.swap_tiled_layouts)
-            .field("swap_floating_layouts", &self.swap_floating_layouts);
-        if self.session_attention_muted {
-            debug_struct.field("session_attention_muted", &self.session_attention_muted);
-        }
+            .field("template", &self.template);
         debug_struct.finish()
     }
 }
@@ -771,9 +255,6 @@ pub struct TabLayoutInfo {
     pub tab_index: usize,
     pub tab_name: Option<String>,
     pub tiled_layout: TiledPaneLayout,
-    pub floating_layouts: Vec<FloatingPaneLayout>,
-    pub swap_tiled_layouts: Option<Vec<SwapTiledLayout>>,
-    pub swap_floating_layouts: Option<Vec<SwapFloatingLayout>>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
@@ -792,20 +273,6 @@ impl From<Dimension> for PercentOrFixed {
 }
 
 impl PercentOrFixed {
-    pub fn to_position(&self, whole: usize) -> usize {
-        match self {
-            PercentOrFixed::Percent(percent) => {
-                (whole as f64 / 100.0 * *percent as f64).ceil() as usize
-            },
-            PercentOrFixed::Fixed(fixed) => {
-                if *fixed > whole {
-                    whole
-                } else {
-                    *fixed
-                }
-            },
-        }
-    }
     pub fn to_fixed(&self, whole: usize) -> usize {
         match self {
             PercentOrFixed::Percent(percent) => {
@@ -816,14 +283,7 @@ impl PercentOrFixed {
     }
 }
 
-impl PercentOrFixed {
-    pub fn is_zero(&self) -> bool {
-        match self {
-            PercentOrFixed::Percent(percent) => *percent == 0,
-            PercentOrFixed::Fixed(fixed) => *fixed == 0,
-        }
-    }
-}
+impl PercentOrFixed {}
 
 impl FromStr for PercentOrFixed {
     type Err = Box<dyn std::error::Error>;
@@ -844,81 +304,6 @@ impl FromStr for PercentOrFixed {
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq, Default)]
-pub struct FloatingPaneLayout {
-    pub name: Option<String>,
-    pub height: Option<PercentOrFixed>,
-    pub width: Option<PercentOrFixed>,
-    pub x: Option<PercentOrFixed>,
-    pub y: Option<PercentOrFixed>,
-    pub pinned: Option<bool>,
-    pub borderless: Option<bool>,
-    #[serde(default)]
-    pub border_style: Option<BorderStyleOverride>,
-    pub run: Option<Run>,
-    pub focus: Option<bool>,
-    pub already_running: bool,
-    pub pane_initial_contents: Option<String>,
-    pub logical_position: Option<usize>,
-    pub default_fg: Option<String>,
-    pub default_bg: Option<String>,
-    #[serde(default)]
-    pub attention_muted: Option<bool>,
-    #[serde(default)]
-    pub ignore_output: Option<bool>,
-}
-
-impl FloatingPaneLayout {
-    pub fn new() -> Self {
-        FloatingPaneLayout {
-            name: None,
-            height: None,
-            width: None,
-            x: None,
-            y: None,
-            pinned: None,
-            borderless: None,
-            border_style: None,
-            run: None,
-            focus: None,
-            already_running: false,
-            pane_initial_contents: None,
-            logical_position: None,
-            default_fg: None,
-            default_bg: None,
-            attention_muted: None,
-            ignore_output: None,
-        }
-    }
-    pub fn add_cwd_to_layout(&mut self, cwd: &PathBuf) {
-        match self.run.as_mut() {
-            Some(run) => run.add_cwd(cwd),
-            None => {
-                self.run = Some(Run::Cwd(cwd.clone()));
-            },
-        }
-    }
-    pub fn add_start_suspended(&mut self, start_suspended: Option<bool>) {
-        if let Some(run) = self.run.as_mut() {
-            run.add_start_suspended(start_suspended);
-        }
-    }
-}
-
-impl From<&TiledPaneLayout> for FloatingPaneLayout {
-    fn from(pane_layout: &TiledPaneLayout) -> Self {
-        FloatingPaneLayout {
-            name: pane_layout.name.clone(),
-            run: pane_layout.run.clone(),
-            focus: pane_layout.focus,
-            border_style: pane_layout.border_style,
-            attention_muted: pane_layout.attention_muted,
-            ignore_output: pane_layout.ignore_output,
-            ..Default::default()
-        }
-    }
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq, Default)]
 pub struct TiledPaneLayout {
     pub children_split_direction: SplitDirection,
     pub name: Option<String>,
@@ -930,19 +315,11 @@ pub struct TiledPaneLayout {
     pub border_style: Option<BorderStyleOverride>,
     pub focus: Option<bool>,
     pub external_children_index: Option<usize>,
-    pub children_are_stacked: bool,
-    pub is_expanded_in_stack: bool,
-    pub stack_orientation: Option<StackListOrientation>,
     pub exclude_from_sync: Option<bool>,
     pub run_instructions_to_ignore: Vec<Option<Run>>,
-    pub hide_floating_panes: bool, // only relevant if this is the base layout
     pub pane_initial_contents: Option<String>,
     pub default_fg: Option<String>,
     pub default_bg: Option<String>,
-    #[serde(default)]
-    pub attention_muted: Option<bool>,
-    #[serde(default)]
-    pub ignore_output: Option<bool>,
 }
 
 impl TiledPaneLayout {
@@ -1019,7 +396,6 @@ impl TiledPaneLayout {
         max_panes: Option<usize>,
         ignore_percent_split_sizes: bool,
         focus_layout_if_not_focused: bool,
-        stack_orientations: &mut HashMap<usize, StackListOrientation>,
     ) -> Result<Vec<(TiledPaneLayout, PaneGeom)>, &'static str> {
         let layouts = match max_panes {
             Some(max_panes) => {
@@ -1045,27 +421,9 @@ impl TiledPaneLayout {
                     layout_to_split.focus_deepest_pane();
                 }
 
-                let mut stack_id = 0;
-                split_space(
-                    space,
-                    &layout_to_split,
-                    space,
-                    ignore_percent_split_sizes,
-                    &mut stack_id,
-                    stack_orientations,
-                )?
+                split_space(space, &layout_to_split, space, ignore_percent_split_sizes)?
             },
-            None => {
-                let mut stack_id = 0;
-                split_space(
-                    space,
-                    self,
-                    space,
-                    ignore_percent_split_sizes,
-                    &mut stack_id,
-                    stack_orientations,
-                )?
-            },
+            None => split_space(space, self, space, ignore_percent_split_sizes)?,
         };
         for (_pane_layout, pane_geom) in layouts.iter() {
             if !pane_geom.is_at_least_minimum_size() {
@@ -1169,11 +527,6 @@ impl TiledPaneLayout {
     pub fn ignore_run_instruction(&mut self, run_instruction: Option<Run>) {
         self.run_instructions_to_ignore.push(run_instruction);
     }
-    pub fn with_one_pane() -> Self {
-        let mut default_layout = TiledPaneLayout::default();
-        default_layout.children = vec![TiledPaneLayout::default()];
-        default_layout
-    }
     pub fn add_cwd_to_layout(&mut self, cwd: &PathBuf) {
         match self.run.as_mut() {
             Some(run) => run.add_cwd(cwd),
@@ -1183,15 +536,6 @@ impl TiledPaneLayout {
         }
         for child in self.children.iter_mut() {
             child.add_cwd_to_layout(cwd);
-        }
-    }
-    pub fn populate_plugin_aliases_in_layout(&mut self, plugin_aliases: &PluginAliases) {
-        match self.run.as_mut() {
-            Some(run) => run.populate_run_plugin_if_needed(plugin_aliases),
-            _ => {},
-        }
-        for child in self.children.iter_mut() {
-            child.populate_plugin_aliases_in_layout(plugin_aliases);
         }
     }
     pub fn deepest_depth(&self) -> usize {
@@ -1389,10 +733,7 @@ impl Layout {
             .map(|d| d.as_str())
             .unwrap_or("default");
         available_layouts.push(LayoutInfo::BuiltIn("default".to_owned()));
-        available_layouts.push(LayoutInfo::BuiltIn("strider".to_owned()));
-        available_layouts.push(LayoutInfo::BuiltIn("disable-status-bar".to_owned()));
         available_layouts.push(LayoutInfo::BuiltIn("compact".to_owned()));
-        available_layouts.push(LayoutInfo::BuiltIn("classic".to_owned()));
         available_layouts.sort_by(|a, b| {
             let a_name = a.name();
             let b_name = b.name();
@@ -1406,97 +747,35 @@ impl Layout {
         });
         (available_layouts, layouts_with_errors)
     }
-    pub fn from_layout_info(
-        layout_dir: &Option<PathBuf>,
-        layout_info: LayoutInfo,
-    ) -> Result<Layout, ConfigError> {
-        let mut should_start_layout_commands_suspended = false;
-        let (path_to_raw_layout, raw_layout, raw_swap_layouts) = match layout_info {
-            LayoutInfo::File(layout_name_without_extension, _layout_metadata) => {
-                let layout_dir = layout_dir.clone().or_else(|| default_layout_dir());
-                let (path_to_layout, stringified_layout, swap_layouts) =
-                    Self::stringified_from_dir(
-                        &PathBuf::from(layout_name_without_extension),
-                        layout_dir.as_ref(),
-                    )?;
-                (Some(path_to_layout), stringified_layout, swap_layouts)
-            },
-            LayoutInfo::BuiltIn(layout_name) => {
-                let (path_to_layout, stringified_layout, swap_layouts) =
-                    Self::stringified_from_default_assets(&PathBuf::from(layout_name))?;
-                (Some(path_to_layout), stringified_layout, swap_layouts)
-            },
-            LayoutInfo::Url(url) => {
-                should_start_layout_commands_suspended = true;
-                (Some(url.clone()), Self::stringified_from_url(&url)?, None)
-            },
-            LayoutInfo::Stringified(stringified_layout) => (None, stringified_layout, None),
-        };
-        let mut layout = Layout::from_kdl(
-            &raw_layout,
-            path_to_raw_layout,
-            raw_swap_layouts
-                .as_ref()
-                .map(|(r, f)| (r.as_str(), f.as_str())),
-            None,
-        );
-        if should_start_layout_commands_suspended {
-            layout
-                .iter_mut()
-                .next()
-                .map(|l| l.recursively_add_start_suspended_including_template(Some(true)));
-        }
-        layout
-    }
     pub fn from_layout_info_with_config(
         layout_dir: &Option<PathBuf>,
         layout_info: &LayoutInfo,
         config: Option<Config>,
     ) -> Result<(Layout, Config), ConfigError> {
-        let mut should_start_layout_commands_suspended = false;
-        let (path_to_raw_layout, raw_layout, raw_swap_layouts) = match layout_info {
+        let (path_to_raw_layout, raw_layout) = match layout_info {
             LayoutInfo::File(layout_name_without_extension, _layout_metadata) => {
                 let layout_dir = layout_dir.clone().or_else(|| default_layout_dir());
-                let (path_to_layout, stringified_layout, swap_layouts) =
-                    Self::stringified_from_dir(
-                        &PathBuf::from(layout_name_without_extension),
-                        layout_dir.as_ref(),
-                    )?;
-                (Some(path_to_layout), stringified_layout, swap_layouts)
+                let (path_to_layout, stringified_layout) = Self::stringified_from_dir(
+                    &PathBuf::from(layout_name_without_extension),
+                    layout_dir.as_ref(),
+                )?;
+                (Some(path_to_layout), stringified_layout)
             },
             LayoutInfo::BuiltIn(layout_name) => {
-                let (path_to_layout, stringified_layout, swap_layouts) =
+                let (path_to_layout, stringified_layout) =
                     Self::stringified_from_default_assets(&PathBuf::from(layout_name))?;
-                (Some(path_to_layout), stringified_layout, swap_layouts)
+                (Some(path_to_layout), stringified_layout)
             },
-            LayoutInfo::Url(url) => {
-                should_start_layout_commands_suspended = true;
-                (Some(url.clone()), Self::stringified_from_url(&url)?, None)
-            },
-            LayoutInfo::Stringified(stringified_layout) => (None, stringified_layout.clone(), None),
+            LayoutInfo::Stringified(stringified_layout) => (None, stringified_layout.clone()),
         };
-        let mut layout = Layout::from_kdl(
-            &raw_layout,
-            path_to_raw_layout,
-            raw_swap_layouts
-                .as_ref()
-                .map(|(r, f)| (r.as_str(), f.as_str())),
-            None,
-        );
-        if should_start_layout_commands_suspended {
-            layout
-                .iter_mut()
-                .next()
-                .map(|l| l.recursively_add_start_suspended_including_template(Some(true)));
-        }
+        let layout = Layout::from_kdl(&raw_layout, path_to_raw_layout, None);
         let config = Config::from_layout_kdl(&raw_layout, config)?; // this merges the two config, with
         layout.map(|l| (l, config))
     }
     pub fn stringified_from_path_or_default(
         layout_path: Option<&PathBuf>,
         layout_dir: Option<PathBuf>,
-    ) -> Result<(String, String, Option<(String, String)>), ConfigError> {
-        // (path_to_layout as String, stringified_layout, Option<path_to_swap_layout as String, stringified_swap_layout>)
+    ) -> Result<(String, String), ConfigError> {
         match layout_path {
             Some(layout_path) => {
                 // The way we determine where to look for the layout is similar to
@@ -1516,54 +795,14 @@ impl Layout {
             ),
         }
     }
-    #[cfg(not(target_family = "wasm"))]
-    pub fn stringified_from_url(url: &str) -> Result<String, ConfigError> {
-        Downloader::download_without_cache_blocking(url)
-            .map_err(|e| ConfigError::DownloadError(format!("{}", e)))
-    }
-    #[cfg(target_family = "wasm")]
-    pub fn stringified_from_url(_url: &str) -> Result<String, ConfigError> {
-        // silently fail - this should not happen in plugins and legacy architecture is hard
-        let raw_layout = String::new();
-        Ok(raw_layout)
-    }
-    pub fn from_path_without_config(layout_path: &PathBuf) -> Result<Layout, ConfigError> {
-        // (path_to_layout as String, stringified_layout, Option<path_to_swap_layout as String, stringified_swap_layout>)
-        let (path_to_layout, raw_layout, raw_swap_layouts) =
-            Layout::stringified_from_path(layout_path)?;
-        Layout::from_kdl(
-            &raw_layout,
-            Some(path_to_layout),
-            raw_swap_layouts
-                .as_ref()
-                .map(|(r, f)| (r.as_str(), f.as_str())),
-            None,
-        )
-    }
     pub fn from_path_or_default(
         layout_path: Option<&PathBuf>,
         layout_dir: Option<PathBuf>,
         config: Config,
     ) -> Result<(Layout, Config), ConfigError> {
-        let (path_to_raw_layout, raw_layout, raw_swap_layouts) =
+        let (path_to_raw_layout, raw_layout) =
             Layout::stringified_from_path_or_default(layout_path, layout_dir)?;
-        let layout = Layout::from_kdl(
-            &raw_layout,
-            Some(path_to_raw_layout),
-            raw_swap_layouts
-                .as_ref()
-                .map(|(r, f)| (r.as_str(), f.as_str())),
-            None,
-        )?;
-        let config = Config::from_layout_kdl(&raw_layout, Some(config))?; // this merges the two config, with
-        Ok((layout, config))
-    }
-    #[cfg(not(target_family = "wasm"))]
-    pub fn from_url(url: &str, config: Config) -> Result<(Layout, Config), ConfigError> {
-        let raw_layout = Downloader::download_without_cache_blocking(url)
-            .map_err(|e| ConfigError::DownloadError(format!("{}", e)))?;
-        let mut layout = Layout::from_kdl(&raw_layout, Some(url.into()), None, None)?;
-        layout.recursively_add_start_suspended_including_template(Some(true));
+        let layout = Layout::from_kdl(&raw_layout, Some(path_to_raw_layout), None)?;
         let config = Config::from_layout_kdl(&raw_layout, Some(config))?; // this merges the two config, with
         Ok((layout, config))
     }
@@ -1571,30 +810,17 @@ impl Layout {
         stringified_layout: &str,
         config: Config,
     ) -> Result<(Layout, Config), ConfigError> {
-        let layout = Layout::from_kdl(&stringified_layout, None, None, None)?;
+        let layout = Layout::from_kdl(&stringified_layout, None, None)?;
         let config = Config::from_layout_kdl(&stringified_layout, Some(config))?; // this merges the two config, with
         Ok((layout, config))
-    }
-    #[cfg(target_family = "wasm")]
-    pub fn from_url(_url: &str, _config: Config) -> Result<(Layout, Config), ConfigError> {
-        Err(ConfigError::DownloadError(format!(
-            "Unsupported platform, cannot download layout from the web"
-        )))
     }
     pub fn from_path_or_default_without_config(
         layout_path: Option<&PathBuf>,
         layout_dir: Option<PathBuf>,
     ) -> Result<Layout, ConfigError> {
-        let (path_to_raw_layout, raw_layout, raw_swap_layouts) =
+        let (path_to_raw_layout, raw_layout) =
             Layout::stringified_from_path_or_default(layout_path, layout_dir)?;
-        let layout = Layout::from_kdl(
-            &raw_layout,
-            Some(path_to_raw_layout),
-            raw_swap_layouts
-                .as_ref()
-                .map(|(r, f)| (r.as_str(), f.as_str())),
-            None,
-        )?;
+        let layout = Layout::from_kdl(&raw_layout, Some(path_to_raw_layout), None)?;
         Ok(layout)
     }
     pub fn from_default_assets(
@@ -1602,16 +828,9 @@ impl Layout {
         _layout_dir: Option<PathBuf>,
         config: Config,
     ) -> Result<(Layout, Config), ConfigError> {
-        let (path_to_raw_layout, raw_layout, raw_swap_layouts) =
+        let (path_to_raw_layout, raw_layout) =
             Layout::stringified_from_default_assets(layout_name)?;
-        let layout = Layout::from_kdl(
-            &raw_layout,
-            Some(path_to_raw_layout),
-            raw_swap_layouts
-                .as_ref()
-                .map(|(r, f)| (r.as_str(), f.as_str())),
-            None,
-        )?;
+        let layout = Layout::from_kdl(&raw_layout, Some(path_to_raw_layout), None)?;
         let config = Config::from_layout_kdl(&raw_layout, Some(config))?; // this merges the two config, with
         Ok((layout, config))
     }
@@ -1619,12 +838,6 @@ impl Layout {
         Layout::from_kdl(
             &Self::stringified_default_from_assets().unwrap(),
             None,
-            Some((
-                "",
-                Self::stringified_default_swap_from_assets()
-                    .unwrap()
-                    .as_str(),
-            )),
             None,
         )
         .unwrap()
@@ -1632,16 +845,14 @@ impl Layout {
     pub fn from_str(
         raw: &str,
         path_to_raw_layout: String,
-        swap_layouts: Option<(&str, &str)>, // Option<path_to_swap_layout, stringified_swap_layout>
         cwd: Option<PathBuf>,
     ) -> Result<Layout, ConfigError> {
-        Layout::from_kdl(raw, Some(path_to_raw_layout), swap_layouts, cwd)
+        Layout::from_kdl(raw, Some(path_to_raw_layout), cwd)
     }
     pub fn stringified_from_dir(
         layout: &PathBuf,
         layout_dir: Option<&PathBuf>,
-    ) -> Result<(String, String, Option<(String, String)>), ConfigError> {
-        // (path_to_layout as String, stringified_layout, Option<path_to_swap_layout as String, stringified_swap_layout>)
+    ) -> Result<(String, String), ConfigError> {
         match layout_dir {
             Some(dir) => {
                 let layout_path = &dir.join(layout);
@@ -1662,30 +873,18 @@ impl Layout {
             },
         }
     }
-    pub fn stringified_from_path(
-        layout_path: &Path,
-    ) -> Result<(String, String, Option<(String, String)>), ConfigError> {
-        // (path_to_layout as String, stringified_layout, Option<path_to_swap_layout as String, stringified_swap_layout>)
+    pub fn stringified_from_path(layout_path: &Path) -> Result<(String, String), ConfigError> {
         let mut layout_file = File::open(&layout_path)
             .or_else(|_| File::open(&layout_path.with_extension("kdl")))
             .map_err(|e| ConfigError::IoPath(e, layout_path.into()))?;
-
-        let swap_layout_and_path = Layout::swap_layout_and_path(&layout_path);
 
         let mut kdl_layout = String::new();
         layout_file
             .read_to_string(&mut kdl_layout)
             .map_err(|e| ConfigError::IoPath(e, layout_path.into()))?;
-        Ok((
-            layout_path.as_os_str().to_string_lossy().into(),
-            kdl_layout,
-            swap_layout_and_path,
-        ))
+        Ok((layout_path.as_os_str().to_string_lossy().into(), kdl_layout))
     }
-    pub fn stringified_from_default_assets(
-        path: &Path,
-    ) -> Result<(String, String, Option<(String, String)>), ConfigError> {
-        // (path_to_layout as String, stringified_layout, Option<path_to_swap_layout as String, stringified_swap_layout>)
+    pub fn stringified_from_default_assets(path: &Path) -> Result<(String, String), ConfigError> {
         // TODO: ideally these should not be hard-coded
         // we should load layouts by name from the config
         // and load them from a hashmap or some such
@@ -1693,59 +892,12 @@ impl Layout {
             .to_str()
             .and_then(|name| crate::distribution::builtin_layout(name))
         {
-            return Ok((
-                format!("{} layout", layout.name),
-                layout.layout.to_owned(),
-                layout.swap_layout.map(|swap_layout| {
-                    (
-                        format!("{} swap layout", layout.name),
-                        swap_layout.to_owned(),
-                    )
-                }),
-            ));
+            return Ok((format!("{} layout", layout.name), layout.layout.to_owned()));
         }
         match path.to_str() {
-            Some("default") => Ok((
+            Some("default") | Some("compact") => Ok((
                 "Default layout".into(),
                 Self::stringified_default_from_assets()?,
-                Some((
-                    "Default swap layout".into(),
-                    Self::stringified_default_swap_from_assets()?,
-                )),
-            )),
-            Some("strider") => Ok((
-                "Strider layout".into(),
-                Self::stringified_strider_from_assets()?,
-                Some((
-                    "Strider swap layout".into(),
-                    Self::stringified_strider_swap_from_assets()?,
-                )),
-            )),
-            Some("disable-status-bar") => Ok((
-                "Disable Status Bar layout".into(),
-                Self::stringified_disable_status_from_assets()?,
-                None,
-            )),
-            Some("compact") => Ok((
-                "Compact layout".into(),
-                Self::stringified_compact_from_assets()?,
-                Some((
-                    "Compact layout swap".into(),
-                    Self::stringified_compact_swap_from_assets()?,
-                )),
-            )),
-            Some("classic") => Ok((
-                "Classic layout".into(),
-                Self::stringified_classic_from_assets()?,
-                Some((
-                    "Classiclayout swap".into(),
-                    Self::stringified_classic_swap_from_assets()?,
-                )),
-            )),
-            Some("welcome") => Ok((
-                "Welcome screen layout".into(),
-                Self::stringified_welcome_from_assets()?,
-                None,
             )),
             None | Some(_) => Err(ConfigError::IoPath(
                 std::io::Error::new(std::io::ErrorKind::Other, "The layout was not found"),
@@ -1756,41 +908,8 @@ impl Layout {
     pub fn stringified_default_from_assets() -> Result<String, ConfigError> {
         Ok(String::from_utf8(setup::DEFAULT_LAYOUT.to_vec())?)
     }
-    pub fn stringified_default_swap_from_assets() -> Result<String, ConfigError> {
-        Ok(String::from_utf8(setup::DEFAULT_SWAP_LAYOUT.to_vec())?)
-    }
-    pub fn stringified_strider_from_assets() -> Result<String, ConfigError> {
-        Ok(String::from_utf8(setup::STRIDER_LAYOUT.to_vec())?)
-    }
-    pub fn stringified_strider_swap_from_assets() -> Result<String, ConfigError> {
-        Ok(String::from_utf8(setup::STRIDER_SWAP_LAYOUT.to_vec())?)
-    }
 
-    pub fn stringified_disable_status_from_assets() -> Result<String, ConfigError> {
-        Ok(String::from_utf8(setup::NO_STATUS_LAYOUT.to_vec())?)
-    }
-
-    pub fn stringified_compact_from_assets() -> Result<String, ConfigError> {
-        Ok(String::from_utf8(setup::COMPACT_BAR_LAYOUT.to_vec())?)
-    }
-
-    pub fn stringified_compact_swap_from_assets() -> Result<String, ConfigError> {
-        Ok(String::from_utf8(setup::COMPACT_BAR_SWAP_LAYOUT.to_vec())?)
-    }
-
-    pub fn stringified_classic_from_assets() -> Result<String, ConfigError> {
-        Ok(String::from_utf8(setup::CLASSIC_LAYOUT.to_vec())?)
-    }
-
-    pub fn stringified_classic_swap_from_assets() -> Result<String, ConfigError> {
-        Ok(String::from_utf8(setup::CLASSIC_SWAP_LAYOUT.to_vec())?)
-    }
-
-    pub fn stringified_welcome_from_assets() -> Result<String, ConfigError> {
-        Ok(String::from_utf8(setup::WELCOME_LAYOUT.to_vec())?)
-    }
-
-    pub fn new_tab(&self) -> (TiledPaneLayout, Vec<FloatingPaneLayout>) {
+    pub fn new_tab(&self) -> TiledPaneLayout {
         self.template.clone().unwrap_or_default()
     }
 
@@ -1802,7 +921,7 @@ impl Layout {
         !self.tabs.is_empty()
     }
 
-    pub fn tabs(&self) -> Vec<(Option<String>, TiledPaneLayout, Vec<FloatingPaneLayout>)> {
+    pub fn tabs(&self) -> Vec<(Option<String>, TiledPaneLayout)> {
         // String is the tab name
         self.tabs.clone()
     }
@@ -1812,113 +931,25 @@ impl Layout {
     }
 
     pub fn recursively_add_start_suspended(&mut self, start_suspended: Option<bool>) {
-        for (_tab_name, tiled_panes, floating_panes) in self.tabs.iter_mut() {
+        for (_tab_name, tiled_panes) in self.tabs.iter_mut() {
             tiled_panes.recursively_add_start_suspended(start_suspended);
-            for floating_pane in floating_panes.iter_mut() {
-                floating_pane.add_start_suspended(start_suspended);
-            }
         }
-    }
-    pub fn recursively_add_start_suspended_including_template(
-        &mut self,
-        start_suspended: Option<bool>,
-    ) {
-        if let Some((tiled_panes_template, floating_panes_template)) = self.template.as_mut() {
-            tiled_panes_template.recursively_add_start_suspended(start_suspended);
-            for floating_pane in floating_panes_template.iter_mut() {
-                floating_pane.add_start_suspended(start_suspended);
-            }
-        }
-        for (_tab_name, tiled_panes, floating_panes) in self.tabs.iter_mut() {
-            tiled_panes.recursively_add_start_suspended(start_suspended);
-            for floating_pane in floating_panes.iter_mut() {
-                floating_pane.add_start_suspended(start_suspended);
-            }
-        }
-    }
-    fn swap_layout_and_path(path: &Path) -> Option<(String, String)> {
-        // Option<path, stringified_swap_layout>
-        let mut swap_layout_path = PathBuf::from(path);
-        swap_layout_path.set_extension("swap.kdl");
-        match File::open(&swap_layout_path) {
-            Ok(mut stringified_swap_layout_file) => {
-                let mut swap_kdl_layout = String::new();
-                match stringified_swap_layout_file.read_to_string(&mut swap_kdl_layout) {
-                    Ok(..) => Some((
-                        swap_layout_path.as_os_str().to_string_lossy().into(),
-                        swap_kdl_layout,
-                    )),
-                    Err(_e) => None,
-                }
-            },
-            Err(_e) => None,
-        }
-    }
-    pub fn populate_plugin_aliases_in_swap_layouts(&mut self, plugin_aliases: &PluginAliases) {
-        for swap_tiled_layout in &mut self.swap_tiled_layouts {
-            for (_constraint, tiled_pane_layout) in &mut swap_tiled_layout.0 {
-                tiled_pane_layout.populate_plugin_aliases_in_layout(plugin_aliases);
-            }
-        }
-        for swap_floating_layout in &mut self.swap_floating_layouts {
-            for (_constraint, floating_pane_layouts) in &mut swap_floating_layout.0 {
-                for floating_pane_layout in floating_pane_layouts {
-                    floating_pane_layout
-                        .run
-                        .as_mut()
-                        .map(|f| f.populate_run_plugin_if_needed(plugin_aliases));
-                }
-            }
-        }
-    }
-    pub fn populate_plugin_aliases_in_layout(&mut self, plugin_aliases: &PluginAliases) {
-        for tab in self.tabs.iter_mut() {
-            tab.1.populate_plugin_aliases_in_layout(plugin_aliases);
-            for floating_pane_layout in tab.2.iter_mut() {
-                floating_pane_layout
-                    .run
-                    .as_mut()
-                    .map(|f| f.populate_run_plugin_if_needed(&plugin_aliases));
-            }
-        }
-        if let Some(template) = self.template.as_mut() {
-            template.0.populate_plugin_aliases_in_layout(plugin_aliases);
-            for floating_pane_layout in template.1.iter_mut() {
-                floating_pane_layout
-                    .run
-                    .as_mut()
-                    .map(|f| f.populate_run_plugin_if_needed(&plugin_aliases));
-            }
-        }
-        self.populate_plugin_aliases_in_swap_layouts(plugin_aliases);
     }
     pub fn add_cwd_to_layout(&mut self, cwd: &PathBuf) {
-        for (_, tiled_pane_layout, floating_panes) in self.tabs.iter_mut() {
+        for (_, tiled_pane_layout) in self.tabs.iter_mut() {
             tiled_pane_layout.add_cwd_to_layout(&cwd);
-            for floating_pane in floating_panes {
-                floating_pane.add_cwd_to_layout(&cwd);
-            }
         }
-        if let Some((tiled_pane_layout, floating_panes)) = self.template.as_mut() {
+        if let Some(tiled_pane_layout) = self.template.as_mut() {
             tiled_pane_layout.add_cwd_to_layout(&cwd);
-            for floating_pane in floating_panes {
-                floating_pane.add_cwd_to_layout(&cwd);
-            }
         }
     }
     pub fn pane_count(&self) -> usize {
         let mut pane_count = 0;
-        if let Some((tiled_pane_layout, floating_panes)) = self.template.as_ref() {
+        if let Some(tiled_pane_layout) = self.template.as_ref() {
             pane_count += tiled_pane_layout.pane_count();
-            for _ in floating_panes {
-                pane_count += 1;
-            }
         }
-        for (_, tiled_pane_layout, floating_panes) in &self.tabs {
+        for (_, tiled_pane_layout) in &self.tabs {
             pane_count += tiled_pane_layout.pane_count();
-            for _ in floating_panes {
-                pane_count += 1;
-            }
         }
         pane_count
     }
@@ -1929,28 +960,8 @@ fn split_space(
     layout: &TiledPaneLayout,
     total_space_to_split: &PaneGeom,
     ignore_percent_split_sizes: bool,
-    next_stack_id: &mut usize,
-    stack_orientations: &mut HashMap<usize, StackListOrientation>,
 ) -> Result<Vec<(TiledPaneLayout, PaneGeom)>, &'static str> {
-    let sizes: Vec<Option<SplitSize>> = if layout.children_are_stacked {
-        let index_of_expanded_pane = layout.children.iter().position(|p| p.is_expanded_in_stack);
-        let mut sizes: Vec<Option<SplitSize>> = layout
-            .children
-            .iter()
-            .map(|_part| Some(SplitSize::Fixed(1)))
-            .collect();
-        if let Some(index_of_expanded_pane) = index_of_expanded_pane {
-            *sizes.get_mut(index_of_expanded_pane).unwrap() = None;
-        } else if let Some(last_size) = sizes.last_mut() {
-            *last_size = None;
-        }
-        if sizes.len() > space_to_split.rows.as_usize().saturating_sub(3) {
-            // 4 is MIN_TERMINAL_HEIGHT, minus 1 because sizes also includes the expanded pane in
-            // the stack
-            return Err("Not enough room for stacked panes in this layout");
-        }
-        sizes
-    } else if ignore_percent_split_sizes {
+    let sizes: Vec<Option<SplitSize>> = if ignore_percent_split_sizes {
         layout
             .children
             .iter()
@@ -2000,17 +1011,6 @@ fn split_space(
             acc
         }
     });
-    let stacked = if layout.children_are_stacked {
-        let stack_id = *next_stack_id;
-        *next_stack_id += 1;
-        if let Some(stack_orientation) = layout.stack_orientation {
-            stack_orientations.insert(stack_id, stack_orientation);
-        }
-        Some(stack_id)
-    } else {
-        None
-    };
-
     let mut total_pane_size = 0;
     for (&size, _part) in sizes.iter().zip(&*layout.children) {
         let mut split_dimension = match size {
@@ -2045,8 +1045,6 @@ fn split_space(
                 y: space_to_split.y,
                 cols: split_dimension,
                 rows: inherited_dimension,
-                stacked,
-                is_pinned: false,
                 logical_position: None,
             },
             SplitDirection::Horizontal => PaneGeom {
@@ -2054,8 +1052,6 @@ fn split_space(
                 y: current_position,
                 cols: inherited_dimension,
                 rows: split_dimension,
-                stacked,
-                is_pinned: false,
                 logical_position: None,
             },
         };
@@ -2078,8 +1074,6 @@ fn split_space(
                 part,
                 total_space_to_split,
                 ignore_percent_split_sizes,
-                next_stack_id,
-                stack_orientations,
             )?;
             // add the only first child to pane_positions only adding the others after all the
             // childfree panes have been added so that the returned vec will be sorted breadth-first

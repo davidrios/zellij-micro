@@ -30,7 +30,7 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
 pub(crate) fn check(name: &str, lines: &[String]) {
     let path = PathBuf::from("src/unit/goldens").join(format!("{}.txt", name));
     let actual: String = lines.iter().map(|line| format!("{}\n", line)).collect();
-    if std::env::var_os("ZELLIJ_UPDATE_GOLDENS").is_some() {
+    if std::env::var_os("UZELLIJ_UPDATE_GOLDENS").is_some() {
         std::fs::create_dir_all(path.parent().expect("golden dir")).expect("create golden dir");
         std::fs::write(&path, &actual).expect("write golden");
         return;

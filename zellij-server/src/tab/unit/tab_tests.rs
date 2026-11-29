@@ -1,9 +1,7 @@
 use super::{Pane, PaneNotCreatedReason, Tab};
 use crate::background_jobs::BackgroundJob;
-use crate::pane_groups::PaneGroups;
 use crate::panes::kitty_graphics::KittyImageStore;
 use crate::panes::sixel::SixelImageStore;
-use crate::plugins::PluginInstruction;
 use crate::pty::PtyInstruction;
 use crate::pty_writer::PtyWriteInstruction;
 use crate::route::{ActionCompletionResult, NotificationEnd};
@@ -11,22 +9,20 @@ use crate::screen::CopyOptions;
 use crate::screen::ScreenInstruction;
 use crate::ServerInstruction;
 use crate::{os_input_output::ServerOsApi, panes::PaneId, thread_bus::ThreadSenders, ClientId};
-use std::net::{IpAddr, Ipv4Addr};
 use std::path::PathBuf;
 use tokio::sync::oneshot;
 use zellij_utils::channels::{unbounded, ChannelWithContext, Receiver, SenderWithContext};
-use zellij_utils::data::{Direction, Event, NewPanePlacement, Resize, ResizeStrategy, WebSharing};
+use zellij_utils::data::{Direction, NewPanePlacement, Resize, ResizeStrategy};
 use zellij_utils::errors::prelude::*;
 use zellij_utils::errors::ErrorContext;
 use zellij_utils::input::layout::{SplitDirection, SplitSize, TiledPaneLayout};
-use zellij_utils::input::options::{PaneFrameStyle, StackListOrientation};
+use zellij_utils::input::options::PaneFrameStyle;
 use zellij_utils::ipc::IpcReceiverWithContext;
 use zellij_utils::pane_size::{PaneGeom, Size, SizeInPixels};
-use zellij_utils::position::Position;
 
 use crate::os_input_output::AsyncReader;
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use interprocess::local_socket::Stream as LocalSocketStream;
@@ -159,202 +155,69 @@ fn tab_resize_right(tab: &mut Tab, id: ClientId) {
     .unwrap();
 }
 
-fn create_new_tab(size: Size, stacked_resize: bool) -> Tab {
-    create_new_tab_with_plugin_receiver(size, stacked_resize).0
-}
-
-fn create_new_tab_with_plugin_receiver(
+fn new_test_tab(
     size: Size,
-    stacked_resize: bool,
-) -> (Tab, Receiver<(PluginInstruction, ErrorContext)>) {
-    let index = 0;
-    let position = 0;
-    let name = String::new();
-    let os_api = Box::new(FakeInputOutput {});
-    let mut senders = ThreadSenders::default().silently_fail_on_send();
-    let (to_plugin, plugin_receiver): ChannelWithContext<PluginInstruction> = unbounded();
-    senders.replace_to_plugin(SenderWithContext::new(to_plugin));
-    let max_panes = None;
-    let mode_info = ModeInfo::default();
-    let style = Style::default();
-    let draw_pane_frames = PaneFrameStyle::Full;
-    let auto_layout = true;
+    character_cell_size: Rc<RefCell<Option<SizeInPixels>>>,
+    senders: ThreadSenders,
+) -> Tab {
     let client_id = 1;
-    let session_is_mirrored = true;
-    let mut connected_clients = HashMap::new();
-    let character_cell_info = Rc::new(RefCell::new(None));
-    let stacked_resize = Rc::new(RefCell::new(stacked_resize));
-    connected_clients.insert(client_id, false);
-    let connected_clients = Rc::new(RefCell::new(connected_clients));
-    let terminal_emulator_colors = Rc::new(RefCell::new(Palette::default()));
-    let copy_options = CopyOptions::default();
-    let sixel_image_store = Rc::new(RefCell::new(SixelImageStore::default()));
-    let terminal_emulator_color_codes = Rc::new(RefCell::new(HashMap::new()));
-    let current_pane_group = Rc::new(RefCell::new(PaneGroups::new(ThreadSenders::default())));
-    let currently_marking_pane_group = Rc::new(RefCell::new(HashMap::new()));
-    let debug = false;
-    let arrow_fonts = true;
-    let styled_underlines = true;
-    let osc8_hyperlinks = true;
-    let explicitly_disable_kitty_keyboard_protocol = false;
-    let advanced_mouse_actions = true;
-    let mouse_scroll_resize = true;
-    let web_sharing = WebSharing::Off;
-    let web_server_ip = IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1));
-    let web_server_port = 8080;
-    let mut tab = Tab::new(
-        index,
-        position,
-        name,
+    let mut connected_clients = HashSet::new();
+    connected_clients.insert(client_id);
+    Tab::new(
+        0, // index
+        0, // position
+        String::new(),
         size,
-        character_cell_info,
-        stacked_resize,
-        Rc::new(RefCell::new(false)),
-        StackListOrientation::default(),
-        sixel_image_store,
+        character_cell_size,
+        Rc::new(RefCell::new(SixelImageStore::default())),
         Rc::new(RefCell::new(KittyImageStore::default())),
-        os_api,
+        Box::new(FakeInputOutput {}),
         senders,
-        max_panes,
-        style,
-        mode_info,
-        draw_pane_frames,
-        auto_layout,
-        connected_clients,
+        None, // max_panes
+        Style::default(),
+        ModeInfo::default(),
+        PaneFrameStyle::Full,
+        Rc::new(RefCell::new(connected_clients)),
         Rc::new(RefCell::new(HashMap::new())),
-        session_is_mirrored,
+        true, // session_is_mirrored
         Some(client_id),
-        copy_options,
-        terminal_emulator_colors,
-        terminal_emulator_color_codes,
-        (vec![], vec![]), // swap layouts
+        CopyOptions::default(),
+        Rc::new(RefCell::new(Palette::default())),
+        Rc::new(RefCell::new(HashMap::new())),
         PathBuf::from("my_default_shell"),
-        debug,
-        arrow_fonts,
-        styled_underlines,
-        osc8_hyperlinks,
-        explicitly_disable_kitty_keyboard_protocol,
-        None,
-        false,
-        web_sharing,
-        current_pane_group,
-        currently_marking_pane_group,
-        advanced_mouse_actions,
-        mouse_scroll_resize,
-        true, // mouse_hover_effects
-        true,
+        false, // debug
+        true,  // arrow_fonts
+        true,  // styled_underlines
+        true,  // osc8_hyperlinks
+        false, // explicitly_disable_kitty_keyboard_protocol
+        None,  // default_editor
+        true,  // mouse_scroll_resize
         false, // focus_follows_mouse
         false, // mouse_click_through
-        web_server_ip,
-        web_server_port,
-    );
-    tab.apply_layout(
-        TiledPaneLayout::default(),
-        vec![],
-        vec![(1, None)],
-        vec![],
-        HashMap::new(),
-        client_id,
-        None,
     )
-    .unwrap();
-    (tab, plugin_receiver)
+}
+
+fn silent_senders() -> ThreadSenders {
+    ThreadSenders {
+        should_silently_fail: true,
+        ..Default::default()
+    }
+}
+
+fn create_new_tab(size: Size) -> Tab {
+    let mut tab = new_test_tab(size, Rc::new(RefCell::new(None)), silent_senders());
+    tab.apply_layout(TiledPaneLayout::default(), vec![(1, None)], 1, None)
+        .unwrap();
+    tab
 }
 
 fn create_new_tab_with_layout(size: Size, layout: TiledPaneLayout) -> Tab {
-    let index = 0;
-    let position = 0;
-    let name = String::new();
-    let os_api = Box::new(FakeInputOutput {});
-    let senders = ThreadSenders::default().silently_fail_on_send();
-    let max_panes = None;
-    let mode_info = ModeInfo::default();
-    let style = Style::default();
-    let draw_pane_frames = PaneFrameStyle::Full;
-    let auto_layout = true;
-    let client_id = 1;
-    let session_is_mirrored = true;
-    let mut connected_clients = HashMap::new();
-    let character_cell_info = Rc::new(RefCell::new(None));
-    let stacked_resize = Rc::new(RefCell::new(true));
-    connected_clients.insert(client_id, false);
-    let connected_clients = Rc::new(RefCell::new(connected_clients));
-    let terminal_emulator_colors = Rc::new(RefCell::new(Palette::default()));
-    let copy_options = CopyOptions::default();
-    let sixel_image_store = Rc::new(RefCell::new(SixelImageStore::default()));
-    let terminal_emulator_color_codes = Rc::new(RefCell::new(HashMap::new()));
-    let current_pane_group = Rc::new(RefCell::new(PaneGroups::new(ThreadSenders::default())));
-    let currently_marking_pane_group = Rc::new(RefCell::new(HashMap::new()));
-    let debug = false;
-    let arrow_fonts = true;
-    let styled_underlines = true;
-    let osc8_hyperlinks = true;
-    let explicitly_disable_kitty_keyboard_protocol = false;
-    let advanced_mouse_actions = true;
-    let mouse_scroll_resize = true;
-    let web_sharing = WebSharing::Off;
-    let web_server_ip = IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1));
-    let web_server_port = 8080;
-    let mut tab = Tab::new(
-        index,
-        position,
-        name,
-        size,
-        character_cell_info,
-        stacked_resize,
-        Rc::new(RefCell::new(false)),
-        StackListOrientation::default(),
-        sixel_image_store,
-        Rc::new(RefCell::new(KittyImageStore::default())),
-        os_api,
-        senders,
-        max_panes,
-        style,
-        mode_info,
-        draw_pane_frames,
-        auto_layout,
-        connected_clients,
-        Rc::new(RefCell::new(HashMap::new())),
-        session_is_mirrored,
-        Some(client_id),
-        copy_options,
-        terminal_emulator_colors,
-        terminal_emulator_color_codes,
-        (vec![], vec![]), // swap layouts
-        PathBuf::from("my_default_shell"),
-        debug,
-        arrow_fonts,
-        styled_underlines,
-        osc8_hyperlinks,
-        explicitly_disable_kitty_keyboard_protocol,
-        None,
-        false,
-        web_sharing,
-        current_pane_group,
-        currently_marking_pane_group,
-        advanced_mouse_actions,
-        mouse_scroll_resize,
-        true, // mouse_hover_effects
-        true,
-        false, // focus_follows_mouse
-        false, // mouse_click_through
-        web_server_ip,
-        web_server_port,
-    );
+    let mut tab = new_test_tab(size, Rc::new(RefCell::new(None)), silent_senders());
     let mut new_terminal_ids = vec![];
     for i in 0..layout.extract_run_instructions().len() {
         new_terminal_ids.push((i as u32, None));
     }
-    tab.apply_layout(
-        layout,
-        vec![],
-        new_terminal_ids,
-        vec![],
-        HashMap::new(),
-        client_id,
-        None,
-    )
-    .unwrap();
+    tab.apply_layout(layout, new_terminal_ids, 1, None).unwrap();
     tab
 }
 
@@ -362,94 +225,9 @@ fn create_new_tab_with_cell_size(
     size: Size,
     character_cell_size: Rc<RefCell<Option<SizeInPixels>>>,
 ) -> Tab {
-    let index = 0;
-    let position = 0;
-    let name = String::new();
-    let os_api = Box::new(FakeInputOutput {});
-    let senders = ThreadSenders::default().silently_fail_on_send();
-    let max_panes = None;
-    let mode_info = ModeInfo::default();
-    let style = Style::default();
-    let draw_pane_frames = PaneFrameStyle::Full;
-    let auto_layout = true;
-    let client_id = 1;
-    let session_is_mirrored = true;
-    let mut connected_clients = HashMap::new();
-    connected_clients.insert(client_id, false);
-    let connected_clients = Rc::new(RefCell::new(connected_clients));
-    let terminal_emulator_colors = Rc::new(RefCell::new(Palette::default()));
-    let copy_options = CopyOptions::default();
-    let sixel_image_store = Rc::new(RefCell::new(SixelImageStore::default()));
-    let terminal_emulator_color_codes = Rc::new(RefCell::new(HashMap::new()));
-    let stacked_resize = Rc::new(RefCell::new(true));
-    let current_pane_group = Rc::new(RefCell::new(PaneGroups::new(ThreadSenders::default())));
-    let currently_marking_pane_group = Rc::new(RefCell::new(HashMap::new()));
-    let debug = false;
-    let arrow_fonts = true;
-    let styled_underlines = true;
-    let osc8_hyperlinks = true;
-    let explicitly_disable_kitty_keyboard_protocol = false;
-    let advanced_mouse_actions = true;
-    let mouse_scroll_resize = true;
-    let web_sharing = WebSharing::Off;
-    let web_server_ip = IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1));
-    let web_server_port = 8080;
-    let mut tab = Tab::new(
-        index,
-        position,
-        name,
-        size,
-        character_cell_size,
-        stacked_resize,
-        Rc::new(RefCell::new(false)),
-        StackListOrientation::default(),
-        sixel_image_store,
-        Rc::new(RefCell::new(KittyImageStore::default())),
-        os_api,
-        senders,
-        max_panes,
-        style,
-        mode_info,
-        draw_pane_frames,
-        auto_layout,
-        connected_clients,
-        Rc::new(RefCell::new(HashMap::new())),
-        session_is_mirrored,
-        Some(client_id),
-        copy_options,
-        terminal_emulator_colors,
-        terminal_emulator_color_codes,
-        (vec![], vec![]), // swap layouts
-        PathBuf::from("my_default_shell"),
-        debug,
-        arrow_fonts,
-        styled_underlines,
-        osc8_hyperlinks,
-        explicitly_disable_kitty_keyboard_protocol,
-        None,
-        false,
-        web_sharing,
-        current_pane_group,
-        currently_marking_pane_group,
-        advanced_mouse_actions,
-        mouse_scroll_resize,
-        true, // mouse_hover_effects
-        true,
-        false, // focus_follows_mouse
-        false, // mouse_click_through
-        web_server_ip,
-        web_server_port,
-    );
-    tab.apply_layout(
-        TiledPaneLayout::default(),
-        vec![],
-        vec![(1, None)],
-        vec![],
-        HashMap::new(),
-        client_id,
-        None,
-    )
-    .unwrap();
+    let mut tab = new_test_tab(size, character_cell_size, silent_senders());
+    tab.apply_layout(TiledPaneLayout::default(), vec![(1, None)], 1, None)
+        .unwrap();
     tab
 }
 
@@ -459,8 +237,7 @@ fn write_to_suppressed_pane() {
         cols: 121,
         rows: 20,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     tab.vertical_split(PaneId::Terminal(2), None, 1, None, None)
         .unwrap();
 
@@ -489,8 +266,7 @@ fn split_panes_vertically() {
         cols: 121,
         rows: 20,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     let new_pane_id = PaneId::Terminal(2);
     tab.vertical_split(new_pane_id, None, 1, None, None)
         .unwrap();
@@ -587,8 +363,7 @@ fn split_panes_horizontally() {
         cols: 121,
         rows: 20,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     let new_pane_id = PaneId::Terminal(2);
     tab.horizontal_split(new_pane_id, None, 1, None, None)
         .unwrap();
@@ -687,8 +462,7 @@ fn split_largest_pane() {
         cols: 121,
         rows: 20,
     };
-    let stacked_resize = false; // note - this is not the default
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     for i in 2..5 {
         let new_pane_id = PaneId::Terminal(i);
         tab.new_pane(
@@ -881,8 +655,7 @@ fn split_largest_pane() {
 #[test]
 pub fn cannot_split_panes_vertically_when_active_pane_is_too_small() {
     let size = Size { cols: 8, rows: 20 };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     tab.vertical_split(PaneId::Terminal(2), None, 1, None, None)
         .unwrap();
     assert_eq!(
@@ -895,8 +668,7 @@ pub fn cannot_split_panes_vertically_when_active_pane_is_too_small() {
 #[test]
 pub fn cannot_split_panes_horizontally_when_active_pane_is_too_small() {
     let size = Size { cols: 121, rows: 4 };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     tab.horizontal_split(PaneId::Terminal(2), None, 1, None, None)
         .unwrap();
     assert_eq!(
@@ -912,8 +684,7 @@ pub fn removing_a_client_not_connected_to_the_tab_does_not_force_render() {
         cols: 121,
         rows: 20,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     for pane in tab.tiled_panes.panes.values_mut() {
         pane.set_should_render(false);
     }
@@ -930,8 +701,7 @@ pub fn removing_a_client_not_connected_to_the_tab_clears_its_dimming() {
         cols: 121,
         rows: 20,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     tab.set_client_dimmed(99, true);
     for pane in tab.tiled_panes.panes.values_mut() {
         pane.set_should_render(false);
@@ -950,8 +720,7 @@ pub fn removing_a_client_connected_to_the_tab_forces_render() {
         cols: 121,
         rows: 20,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     for pane in tab.tiled_panes.panes.values_mut() {
         pane.set_should_render(false);
     }
@@ -968,8 +737,7 @@ pub fn split_in_direction_without_a_connected_client_still_creates_the_pane() {
         cols: 121,
         rows: 20,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     tab.remove_client(1);
     tab.new_pane(
         PaneId::Terminal(2),
@@ -999,8 +767,7 @@ pub fn default_shell_started_in_a_folder_is_not_recorded_as_a_command() {
         cols: 121,
         rows: 20,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     let run = |command: &str| {
         Some(zellij_utils::input::layout::Run::Command(
             zellij_utils::input::command::RunCommand {
@@ -1046,8 +813,7 @@ pub fn split_in_direction_without_a_connected_client_splits_the_existing_pane() 
         cols: 121,
         rows: 20,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     tab.remove_client(1);
     tab.new_pane(
         PaneId::Terminal(2),
@@ -1090,8 +856,7 @@ pub fn split_in_direction_without_a_connected_client_splits_the_existing_pane() 
 #[test]
 pub fn cannot_split_largest_pane_when_there_is_no_room() {
     let size = Size { cols: 8, rows: 4 };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     tab.new_pane(
         PaneId::Terminal(2),
         None,
@@ -1138,106 +903,13 @@ pub fn cannot_split_panes_horizontally_when_active_pane_has_fixed_rows() {
     assert_eq!(tab.tiled_panes.panes.len(), 2, "Tab still has two panes");
 }
 
-fn create_tab_with_small_fixed_top_left_pane() -> Tab {
-    let size = Size {
-        cols: 120,
-        rows: 40,
-    };
-    let mut fixed_cols_child = TiledPaneLayout::default();
-    fixed_cols_child.split_size = Some(SplitSize::Fixed(24));
-    let mut top_row = TiledPaneLayout::default();
-    top_row.split_size = Some(SplitSize::Fixed(7));
-    top_row.children_split_direction = SplitDirection::Vertical;
-    top_row.children = vec![fixed_cols_child, TiledPaneLayout::default()];
-    let mut initial_layout = TiledPaneLayout::default();
-    initial_layout.children_split_direction = SplitDirection::Horizontal;
-    initial_layout.children = vec![top_row, TiledPaneLayout::default()];
-    let mut tab = create_new_tab_with_layout(size, initial_layout);
-    tab.focus_pane_with_id(PaneId::Terminal(0), false, false, 1)
-        .unwrap();
-    tab
-}
-
-fn tiled_pane_is_stacked(tab: &Tab, pane_id: PaneId) -> bool {
-    tab.tiled_panes
-        .panes
-        .get(&pane_id)
-        .unwrap()
-        .position_and_size()
-        .is_stacked()
-}
-
-#[test]
-pub fn new_pane_next_to_small_fixed_pane_keeps_it_unstacked() {
-    let mut tab = create_tab_with_small_fixed_top_left_pane();
-    tab.new_pane(
-        PaneId::Terminal(3),
-        None,
-        None,
-        false,
-        true,
-        NewPanePlacement::default(),
-        Some(1),
-        None,
-    )
-    .unwrap();
-    assert!(
-        tab.tiled_panes.panes.contains_key(&PaneId::Terminal(3)),
-        "new pane was added"
-    );
-    assert!(
-        !tiled_pane_is_stacked(&tab, PaneId::Terminal(0)),
-        "small fixed pane is not left in a stack"
-    );
-    tab.close_pane(PaneId::Terminal(3), false, None);
-    assert!(
-        !tab.tiled_panes.panes.contains_key(&PaneId::Terminal(3)),
-        "new pane was closed"
-    );
-    assert_eq!(tab.tiled_panes.panes.len(), 3, "original panes remain");
-}
-
-#[test]
-pub fn failed_stacked_pane_on_small_fixed_pane_keeps_it_unstacked() {
-    let mut tab = create_tab_with_small_fixed_top_left_pane();
-    tab.new_pane(
-        PaneId::Terminal(3),
-        None,
-        None,
-        false,
-        true,
-        NewPanePlacement::Stacked {
-            pane_id_to_stack_under: None,
-            borderless: None,
-            border_style: None,
-        },
-        Some(1),
-        None,
-    )
-    .unwrap();
-    assert!(
-        !tiled_pane_is_stacked(&tab, PaneId::Terminal(0)),
-        "small fixed pane is not left in a stack"
-    );
-    tab.close_pane(PaneId::Terminal(1), false, None);
-    assert!(
-        tab.tiled_panes.panes.contains_key(&PaneId::Terminal(0)),
-        "small fixed pane remains"
-    );
-    assert!(
-        !tab.tiled_panes.panes.contains_key(&PaneId::Terminal(1)),
-        "neighbouring pane was closed"
-    );
-}
-
 #[test]
 pub fn moving_suppressed_pane_leaves_tiled_panes_in_place() {
     let size = Size {
         cols: 121,
         rows: 20,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     tab.vertical_split(PaneId::Terminal(2), None, 1, None, None)
         .unwrap();
     tab.replace_active_pane_with_editor_pane(PaneId::Terminal(3), 1)
@@ -1258,7 +930,7 @@ pub fn moving_suppressed_pane_leaves_tiled_panes_in_place() {
         .iter()
         .map(|(id, p)| (*id, p.position_and_size()))
         .collect();
-    tab.move_pane(PaneId::Terminal(2));
+    tab.move_pane_by_pane_id(PaneId::Terminal(2), None);
     let geoms_after: Vec<_> = tab
         .tiled_panes
         .panes
@@ -1274,8 +946,7 @@ pub fn moving_pane_hidden_by_fullscreen_keeps_both_panes() {
         cols: 121,
         rows: 20,
     };
-    let stacked_resize = false;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     tab.vertical_split(PaneId::Terminal(2), None, 1, None, None)
         .unwrap();
     tab.toggle_active_pane_fullscreen(1);
@@ -1288,43 +959,12 @@ pub fn moving_pane_hidden_by_fullscreen_keeps_both_panes() {
 }
 
 #[test]
-pub fn closing_pane_next_to_stack_without_flexible_pane_removes_it() {
-    let mut tab = create_tab_with_small_fixed_top_left_pane();
-    tab.focus_pane_with_id(PaneId::Terminal(2), false, false, 1)
-        .unwrap();
-    tab.new_pane(
-        PaneId::Terminal(3),
-        None,
-        None,
-        false,
-        true,
-        NewPanePlacement::default(),
-        Some(1),
-        None,
-    )
-    .unwrap();
-    {
-        let small_fixed_pane = tab.tiled_panes.panes.get_mut(&PaneId::Terminal(0)).unwrap();
-        let mut geom = small_fixed_pane.position_and_size();
-        geom.stacked = Some(999);
-        small_fixed_pane.set_geom(geom);
-    }
-    tab.close_pane(PaneId::Terminal(3), false, None);
-    assert!(
-        !tab.tiled_panes.panes.contains_key(&PaneId::Terminal(3)),
-        "pane was closed"
-    );
-    assert_eq!(tab.tiled_panes.panes.len(), 3, "original panes remain");
-}
-
-#[test]
 pub fn toggle_focused_pane_fullscreen() {
     let size = Size {
         cols: 121,
         rows: 20,
     };
-    let stacked_resize = false; // note - this is not the default
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     for i in 2..5 {
         let new_pane_id = PaneId::Terminal(i);
         tab.new_pane(
@@ -1396,91 +1036,6 @@ pub fn toggle_focused_pane_fullscreen() {
             .rows(),
         10,
         "Pane rows match fullscreen rows"
-    );
-    // we don't test if all other panes are hidden because this logic is done in the render
-    // function and we already test that in the e2e tests
-}
-
-#[test]
-pub fn toggle_focused_pane_fullscreen_with_stacked_resizes() {
-    // note - this is the default
-    let size = Size {
-        cols: 121,
-        rows: 20,
-    };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
-    for i in 2..5 {
-        let new_pane_id = PaneId::Terminal(i);
-        tab.new_pane(
-            new_pane_id,
-            None,
-            None,
-            false,
-            true,
-            NewPanePlacement::default(),
-            Some(1),
-            None,
-        )
-        .unwrap();
-    }
-    tab.toggle_active_pane_fullscreen(1);
-    assert_eq!(
-        tab.tiled_panes.panes.get(&PaneId::Terminal(4)).unwrap().x(),
-        0,
-        "Pane x is on screen edge"
-    );
-    assert_eq!(
-        tab.tiled_panes.panes.get(&PaneId::Terminal(4)).unwrap().y(),
-        0,
-        "Pane y is on screen edge"
-    );
-    assert_eq!(
-        tab.tiled_panes
-            .panes
-            .get(&PaneId::Terminal(4))
-            .unwrap()
-            .cols(),
-        121,
-        "Pane cols match fullscreen cols"
-    );
-    assert_eq!(
-        tab.tiled_panes
-            .panes
-            .get(&PaneId::Terminal(4))
-            .unwrap()
-            .rows(),
-        20,
-        "Pane rows match fullscreen rows"
-    );
-    tab.toggle_active_pane_fullscreen(1);
-    assert_eq!(
-        tab.tiled_panes.panes.get(&PaneId::Terminal(4)).unwrap().x(),
-        61,
-        "Pane x is back to its original position"
-    );
-    assert_eq!(
-        tab.tiled_panes.panes.get(&PaneId::Terminal(4)).unwrap().y(),
-        2,
-        "Pane y is back to its original position"
-    );
-    assert_eq!(
-        tab.tiled_panes
-            .panes
-            .get(&PaneId::Terminal(4))
-            .unwrap()
-            .cols(),
-        60,
-        "Pane cols are back at their original position"
-    );
-    assert_eq!(
-        tab.tiled_panes
-            .panes
-            .get(&PaneId::Terminal(4))
-            .unwrap()
-            .rows(),
-        18,
-        "Pane rows are back at their original position"
     );
     // we don't test if all other panes are hidden because this logic is done in the render
     // function and we already test that in the e2e tests
@@ -1495,8 +1050,7 @@ pub fn resize_whole_tab_while_fullscreen_preserves_fullscreen() {
         cols: 121,
         rows: 20,
     };
-    let stacked_resize = false;
-    let mut tab = create_new_tab(initial_size, stacked_resize);
+    let mut tab = create_new_tab(initial_size);
     for i in 2..5 {
         let new_pane_id = PaneId::Terminal(i);
         tab.new_pane(
@@ -1560,8 +1114,7 @@ pub fn resize_while_fullscreen_updates_hidden_pane_geometry() {
         rows: 60,
     };
     let new_size = Size { cols: 60, rows: 18 };
-    let stacked_resize = false;
-    let mut tab = create_new_tab(initial_size, stacked_resize);
+    let mut tab = create_new_tab(initial_size);
     for i in 2..6 {
         tab.new_pane(
             PaneId::Terminal(i),
@@ -1626,8 +1179,7 @@ pub fn toggle_no_ui_fullscreen_covers_whole_display_and_restores() {
         cols: 121,
         rows: 20,
     };
-    let stacked_resize = false;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     for i in 2..5 {
         let new_pane_id = PaneId::Terminal(i);
         tab.new_pane(
@@ -1645,7 +1197,7 @@ pub fn toggle_no_ui_fullscreen_covers_whole_display_and_restores() {
     tab.toggle_active_pane_no_ui_fullscreen(1);
     assert!(tab.is_fullscreen_active(), "NoUi fullscreen is active");
     assert!(
-        tab.fullscreen_covers_ui(),
+        tab.tiled_panes.fullscreen_covers_ui(),
         "NoUi fullscreen covers the UI rows"
     );
     let active_pane = tab.tiled_panes.panes.get(&PaneId::Terminal(4)).unwrap();
@@ -1656,7 +1208,7 @@ pub fn toggle_no_ui_fullscreen_covers_whole_display_and_restores() {
     tab.toggle_active_pane_no_ui_fullscreen(1);
     assert!(!tab.is_fullscreen_active(), "NoUi fullscreen toggled off");
     assert!(
-        !tab.fullscreen_covers_ui(),
+        !tab.tiled_panes.fullscreen_covers_ui(),
         "NoUi flag cleared after toggle off"
     );
     let active_pane = tab.tiled_panes.panes.get(&PaneId::Terminal(4)).unwrap();
@@ -1672,8 +1224,7 @@ pub fn regular_fullscreen_switches_to_no_ui_fullscreen() {
         cols: 121,
         rows: 20,
     };
-    let stacked_resize = false;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     for i in 2..5 {
         let new_pane_id = PaneId::Terminal(i);
         tab.new_pane(
@@ -1691,7 +1242,7 @@ pub fn regular_fullscreen_switches_to_no_ui_fullscreen() {
     tab.toggle_active_pane_fullscreen(1);
     assert!(tab.is_fullscreen_active(), "Regular fullscreen is active");
     assert!(
-        !tab.fullscreen_covers_ui(),
+        !tab.tiled_panes.fullscreen_covers_ui(),
         "Regular fullscreen leaves the UI rows"
     );
     tab.toggle_active_pane_no_ui_fullscreen(1);
@@ -1700,7 +1251,7 @@ pub fn regular_fullscreen_switches_to_no_ui_fullscreen() {
         "Fullscreen stays active after switching kinds"
     );
     assert!(
-        tab.fullscreen_covers_ui(),
+        tab.tiled_panes.fullscreen_covers_ui(),
         "Fullscreen switched to covering the UI rows"
     );
     tab.toggle_active_pane_no_ui_fullscreen(1);
@@ -1716,8 +1267,7 @@ pub fn no_ui_fullscreen_downgrades_to_regular_fullscreen() {
         cols: 121,
         rows: 20,
     };
-    let stacked_resize = false;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     for i in 2..5 {
         let new_pane_id = PaneId::Terminal(i);
         tab.new_pane(
@@ -1735,7 +1285,7 @@ pub fn no_ui_fullscreen_downgrades_to_regular_fullscreen() {
     let viewport = *tab.viewport.borrow();
     tab.toggle_active_pane_no_ui_fullscreen(1);
     assert!(
-        tab.is_fullscreen_active() && tab.fullscreen_covers_ui(),
+        tab.is_fullscreen_active() && tab.tiled_panes.fullscreen_covers_ui(),
         "NoUi fullscreen is active"
     );
 
@@ -1746,11 +1296,11 @@ pub fn no_ui_fullscreen_downgrades_to_regular_fullscreen() {
         "Fullscreen stays active after the downgrade"
     );
     assert!(
-        !tab.fullscreen_covers_ui(),
+        !tab.tiled_panes.fullscreen_covers_ui(),
         "The downgrade restores the UI rows"
     );
     assert_eq!(
-        tab.fullscreen_pane_id(),
+        tab.tiled_panes.fullscreen_pane_id(),
         Some(PaneId::Terminal(4)),
         "The same pane remains fullscreen"
     );
@@ -1781,8 +1331,7 @@ pub fn resize_whole_tab_while_no_ui_fullscreen_preserves_no_ui() {
         cols: 121,
         rows: 20,
     };
-    let stacked_resize = false;
-    let mut tab = create_new_tab(initial_size, stacked_resize);
+    let mut tab = create_new_tab(initial_size);
     for i in 2..5 {
         let new_pane_id = PaneId::Terminal(i);
         tab.new_pane(
@@ -1799,7 +1348,7 @@ pub fn resize_whole_tab_while_no_ui_fullscreen_preserves_no_ui() {
     }
     tab.toggle_active_pane_no_ui_fullscreen(1);
     assert!(
-        tab.fullscreen_covers_ui(),
+        tab.tiled_panes.fullscreen_covers_ui(),
         "NoUi fullscreen is active before the resize"
     );
 
@@ -1811,7 +1360,7 @@ pub fn resize_whole_tab_while_no_ui_fullscreen_preserves_no_ui() {
         "Fullscreen is preserved across a host-terminal resize"
     );
     assert!(
-        tab.fullscreen_covers_ui(),
+        tab.tiled_panes.fullscreen_covers_ui(),
         "NoUi kind is preserved across a host-terminal resize"
     );
     let active_pane = tab
@@ -1841,530 +1390,12 @@ pub fn resize_whole_tab_while_no_ui_fullscreen_preserves_no_ui() {
     );
 }
 
-fn create_tab_with_two_floating_panes() -> Tab {
-    let size = Size {
-        cols: 121,
-        rows: 20,
-    };
-    let stacked_resize = false;
-    let mut tab = create_new_tab(size, stacked_resize);
-    tab.new_floating_pane(PaneId::Terminal(2), None, None, false, true, None, None)
-        .unwrap();
-    tab.new_floating_pane(PaneId::Terminal(3), None, None, false, true, None, None)
-        .unwrap();
-    tab
-}
-
-fn floating_pane_geom(tab: &Tab, pane_id: PaneId) -> PaneGeom {
-    tab.floating_panes
-        .get(&pane_id)
-        .expect("floating pane exists")
-        .current_geom()
-}
-
-#[test]
-pub fn toggle_floating_pane_fullscreen_expands_over_viewport() {
-    let mut tab = create_tab_with_two_floating_panes();
-    let viewport = *tab.viewport.borrow();
-    let active_pane_id = tab
-        .floating_panes
-        .active_pane_id(1)
-        .expect("a floating pane is focused");
-
-    tab.toggle_active_pane_fullscreen(1);
-
-    assert!(tab.is_fullscreen_active(), "Floating fullscreen is active");
-    assert!(
-        !tab.fullscreen_covers_ui(),
-        "Regular floating fullscreen leaves the UI rows"
-    );
-    assert_eq!(
-        tab.fullscreen_pane_id(),
-        Some(active_pane_id),
-        "Fullscreen tracks the active floating pane"
-    );
-    let geom = floating_pane_geom(&tab, active_pane_id);
-    assert_eq!(geom.x, viewport.x, "Fullscreen pane x matches viewport");
-    assert_eq!(geom.y, viewport.y, "Fullscreen pane y matches viewport");
-    assert_eq!(
-        geom.cols.as_usize(),
-        viewport.cols,
-        "Fullscreen pane cols match viewport cols"
-    );
-    assert_eq!(
-        geom.rows.as_usize(),
-        viewport.rows,
-        "Fullscreen pane rows match viewport rows"
-    );
-}
-
-#[test]
-pub fn toggle_floating_pane_no_ui_fullscreen_covers_whole_display() {
-    let mut tab = create_tab_with_two_floating_panes();
-    let display_area = *tab.display_area.borrow();
-    let active_pane_id = tab
-        .floating_panes
-        .active_pane_id(1)
-        .expect("a floating pane is focused");
-
-    tab.toggle_active_pane_no_ui_fullscreen(1);
-
-    assert!(
-        tab.is_fullscreen_active(),
-        "Floating no-ui fullscreen is active"
-    );
-    assert!(
-        tab.fullscreen_covers_ui(),
-        "Floating no-ui fullscreen covers the UI rows"
-    );
-    let geom = floating_pane_geom(&tab, active_pane_id);
-    assert_eq!(geom.x, 0, "No-ui fullscreen pane x is on display edge");
-    assert_eq!(geom.y, 0, "No-ui fullscreen pane y is on display edge");
-    assert_eq!(
-        geom.cols.as_usize(),
-        display_area.cols,
-        "No-ui fullscreen pane cols match display cols"
-    );
-    assert_eq!(
-        geom.rows.as_usize(),
-        display_area.rows,
-        "No-ui fullscreen pane rows match display rows"
-    );
-}
-
-#[test]
-pub fn toggle_floating_pane_fullscreen_off_restores_geometry() {
-    let mut tab = create_tab_with_two_floating_panes();
-    let active_pane_id = tab
-        .floating_panes
-        .active_pane_id(1)
-        .expect("a floating pane is focused");
-    let geom_before = floating_pane_geom(&tab, active_pane_id);
-
-    tab.toggle_active_pane_fullscreen(1);
-    assert!(tab.is_fullscreen_active(), "Fullscreen active after toggle");
-    tab.toggle_active_pane_fullscreen(1);
-
-    assert!(
-        !tab.is_fullscreen_active(),
-        "Fullscreen cleared after toggling off"
-    );
-    assert_eq!(
-        floating_pane_geom(&tab, active_pane_id),
-        geom_before,
-        "Floating pane geometry restored after fullscreen off"
-    );
-}
-
-#[test]
-pub fn regular_floating_fullscreen_switches_to_no_ui() {
-    let mut tab = create_tab_with_two_floating_panes();
-    tab.toggle_active_pane_fullscreen(1);
-    assert!(
-        tab.is_fullscreen_active() && !tab.fullscreen_covers_ui(),
-        "Regular floating fullscreen active"
-    );
-
-    tab.toggle_active_pane_no_ui_fullscreen(1);
-    assert!(
-        tab.is_fullscreen_active(),
-        "Fullscreen stays active when switching kinds"
-    );
-    assert!(
-        tab.fullscreen_covers_ui(),
-        "Fullscreen switched to covering the UI rows"
-    );
-
-    tab.toggle_active_pane_no_ui_fullscreen(1);
-    assert!(
-        !tab.is_fullscreen_active(),
-        "Fullscreen toggled off entirely"
-    );
-}
-
-#[test]
-pub fn floating_no_ui_fullscreen_downgrades_to_regular_fullscreen() {
-    let mut tab = create_tab_with_two_floating_panes();
-    let viewport = *tab.viewport.borrow();
-    let active_pane_id = tab
-        .floating_panes
-        .active_pane_id(1)
-        .expect("a floating pane is focused");
-    tab.toggle_active_pane_no_ui_fullscreen(1);
-    assert!(
-        tab.is_fullscreen_active() && tab.fullscreen_covers_ui(),
-        "Floating no-ui fullscreen is active"
-    );
-
-    tab.toggle_active_pane_fullscreen(1);
-
-    assert!(
-        tab.is_fullscreen_active(),
-        "Fullscreen stays active after the downgrade"
-    );
-    assert!(
-        !tab.fullscreen_covers_ui(),
-        "The downgrade restores the UI rows"
-    );
-    let geom = floating_pane_geom(&tab, active_pane_id);
-    assert_eq!(geom.x, viewport.x, "Pane x matches the viewport");
-    assert_eq!(geom.y, viewport.y, "Pane y matches the viewport");
-    assert_eq!(
-        geom.cols.as_usize(),
-        viewport.cols,
-        "Pane cols match the viewport cols"
-    );
-    assert_eq!(
-        geom.rows.as_usize(),
-        viewport.rows,
-        "Pane rows match the viewport rows"
-    );
-
-    tab.toggle_active_pane_fullscreen(1);
-    assert!(
-        !tab.is_fullscreen_active(),
-        "The next regular toggle leaves fullscreen entirely"
-    );
-}
-
-#[test]
-pub fn floating_fullscreen_on_lone_floating_pane() {
-    let size = Size {
-        cols: 121,
-        rows: 20,
-    };
-    let stacked_resize = false;
-    let mut tab = create_new_tab(size, stacked_resize);
-    tab.new_floating_pane(PaneId::Terminal(2), None, None, false, true, None, None)
-        .unwrap();
-    let viewport = *tab.viewport.borrow();
-
-    tab.toggle_active_pane_fullscreen(1);
-
-    assert!(
-        tab.is_fullscreen_active(),
-        "A lone floating pane still enters fullscreen"
-    );
-    let geom = floating_pane_geom(&tab, PaneId::Terminal(2));
-    assert_eq!(
-        geom.cols.as_usize(),
-        viewport.cols,
-        "Lone floating fullscreen pane covers the viewport cols"
-    );
-    assert_eq!(
-        geom.rows.as_usize(),
-        viewport.rows,
-        "Lone floating fullscreen pane covers the viewport rows"
-    );
-}
-
-#[test]
-pub fn floating_and_tiled_fullscreen_are_mutually_exclusive() {
-    let size = Size {
-        cols: 121,
-        rows: 20,
-    };
-    let stacked_resize = false;
-    let mut tab = create_new_tab(size, stacked_resize);
-    tab.new_pane(
-        PaneId::Terminal(2),
-        None,
-        None,
-        false,
-        true,
-        NewPanePlacement::default(),
-        Some(1),
-        None,
-    )
-    .unwrap();
-    tab.new_floating_pane(PaneId::Terminal(3), None, None, false, true, None, None)
-        .unwrap();
-
-    tab.toggle_active_pane_fullscreen(1);
-    assert_eq!(
-        tab.fullscreen_pane_id(),
-        Some(PaneId::Terminal(3)),
-        "The focused floating pane is fullscreen"
-    );
-    assert!(
-        !tab.tiled_panes.fullscreen_is_active(),
-        "No tiled fullscreen while a floating pane is fullscreen"
-    );
-
-    tab.hide_floating_panes();
-    tab.toggle_active_pane_fullscreen(1);
-    assert!(
-        tab.tiled_panes.fullscreen_is_active(),
-        "A tiled pane can be fullscreen after floating is hidden"
-    );
-    assert!(
-        !tab.floating_panes.fullscreen_is_active(),
-        "No floating fullscreen while a tiled pane is fullscreen"
-    );
-}
-
-#[test]
-pub fn move_focus_while_floating_fullscreen_transfers_fullscreen() {
-    let mut tab = create_tab_with_two_floating_panes();
-    let first = tab
-        .floating_panes
-        .active_pane_id(1)
-        .expect("a floating pane is focused");
-
-    tab.toggle_active_pane_fullscreen(1);
-    assert_eq!(
-        tab.fullscreen_pane_id(),
-        Some(first),
-        "Fullscreen starts on the focused floating pane"
-    );
-
-    let _ = tab.move_focus_left(1);
-
-    assert!(
-        tab.is_fullscreen_active(),
-        "Fullscreen stays active after moving focus"
-    );
-    let new_active = tab
-        .floating_panes
-        .active_pane_id(1)
-        .expect("a floating pane is focused after the move");
-    assert_eq!(
-        tab.fullscreen_pane_id(),
-        Some(new_active),
-        "Fullscreen transferred to the newly focused floating pane"
-    );
-}
-
-#[test]
-pub fn resize_while_floating_fullscreen_is_noop() {
-    let mut tab = create_tab_with_two_floating_panes();
-    let active_pane_id = tab
-        .floating_panes
-        .active_pane_id(1)
-        .expect("a floating pane is focused");
-    tab.toggle_active_pane_fullscreen(1);
-    let geom_before = floating_pane_geom(&tab, active_pane_id);
-
-    tab.resize(1, ResizeStrategy::new(Resize::Increase, None))
-        .unwrap();
-
-    assert_eq!(
-        floating_pane_geom(&tab, active_pane_id),
-        geom_before,
-        "Resizing a floating fullscreen pane does not change its geometry"
-    );
-}
-
-#[test]
-pub fn move_pane_while_floating_fullscreen_is_noop() {
-    let mut tab = create_tab_with_two_floating_panes();
-    let active_pane_id = tab
-        .floating_panes
-        .active_pane_id(1)
-        .expect("a floating pane is focused");
-    tab.toggle_active_pane_fullscreen(1);
-    let geom_before = floating_pane_geom(&tab, active_pane_id);
-
-    tab.move_active_pane_down(1);
-    tab.move_active_pane_up(1);
-    tab.move_active_pane_left(1);
-    tab.move_active_pane_right(1);
-
-    assert_eq!(
-        floating_pane_geom(&tab, active_pane_id),
-        geom_before,
-        "Moving a floating fullscreen pane does not change its geometry"
-    );
-}
-
-#[test]
-pub fn closing_floating_fullscreen_pane_clears_state() {
-    let mut tab = create_tab_with_two_floating_panes();
-    let active_pane_id = tab
-        .floating_panes
-        .active_pane_id(1)
-        .expect("a floating pane is focused");
-    tab.toggle_active_pane_fullscreen(1);
-    assert!(tab.is_fullscreen_active(), "Fullscreen active before close");
-
-    tab.close_pane(active_pane_id, false, None);
-
-    assert!(
-        !tab.floating_panes.fullscreen_is_active(),
-        "Closing the fullscreen floating pane clears fullscreen state"
-    );
-}
-
-#[test]
-pub fn adding_floating_pane_while_fullscreen_unsets_fullscreen() {
-    let mut tab = create_tab_with_two_floating_panes();
-    tab.toggle_active_pane_fullscreen(1);
-    assert!(tab.is_fullscreen_active(), "Fullscreen active before add");
-
-    tab.new_floating_pane(PaneId::Terminal(4), None, None, false, true, None, None)
-        .unwrap();
-
-    assert!(
-        !tab.floating_panes.fullscreen_is_active(),
-        "Adding a floating pane breaks out of floating fullscreen"
-    );
-}
-
-#[test]
-pub fn hiding_floating_layer_while_fullscreen_unsets_fullscreen() {
-    let mut tab = create_tab_with_two_floating_panes();
-    tab.toggle_active_pane_fullscreen(1);
-    assert!(tab.is_fullscreen_active(), "Fullscreen active before hide");
-
-    tab.hide_floating_panes();
-
-    assert!(
-        !tab.floating_panes.fullscreen_is_active(),
-        "Hiding the floating layer clears floating fullscreen"
-    );
-}
-
-#[test]
-pub fn embed_floating_fullscreen_pane_unsets_and_embeds() {
-    let mut tab = create_tab_with_two_floating_panes();
-    let active_pane_id = tab
-        .floating_panes
-        .active_pane_id(1)
-        .expect("a floating pane is focused");
-    tab.toggle_active_pane_fullscreen(1);
-    assert!(tab.is_fullscreen_active(), "Fullscreen active before embed");
-
-    tab.toggle_pane_embed_or_floating(1).unwrap();
-
-    assert!(
-        !tab.floating_panes.fullscreen_is_active(),
-        "Embedding clears floating fullscreen state"
-    );
-    assert!(
-        tab.tiled_panes.panes_contain(&active_pane_id),
-        "The embedded pane is now a tiled pane"
-    );
-}
-
-#[test]
-pub fn resize_whole_tab_while_floating_fullscreen_preserves_regular() {
-    let mut tab = create_tab_with_two_floating_panes();
-    let active_pane_id = tab
-        .floating_panes
-        .active_pane_id(1)
-        .expect("a floating pane is focused");
-    tab.toggle_active_pane_fullscreen(1);
-
-    let new_size = Size { cols: 80, rows: 30 };
-    tab.resize_whole_tab(new_size).unwrap();
-
-    assert!(
-        tab.is_fullscreen_active() && !tab.fullscreen_covers_ui(),
-        "Regular floating fullscreen preserved across resize"
-    );
-    let viewport = *tab.viewport.borrow();
-    let geom = floating_pane_geom(&tab, active_pane_id);
-    assert_eq!(
-        geom.cols.as_usize(),
-        viewport.cols,
-        "Floating fullscreen pane re-expands to the new viewport cols"
-    );
-    assert_eq!(
-        geom.rows.as_usize(),
-        viewport.rows,
-        "Floating fullscreen pane re-expands to the new viewport rows"
-    );
-}
-
-#[test]
-pub fn resize_whole_tab_while_floating_no_ui_fullscreen_preserves_no_ui() {
-    let mut tab = create_tab_with_two_floating_panes();
-    let active_pane_id = tab
-        .floating_panes
-        .active_pane_id(1)
-        .expect("a floating pane is focused");
-    tab.toggle_active_pane_no_ui_fullscreen(1);
-
-    let new_size = Size { cols: 80, rows: 30 };
-    tab.resize_whole_tab(new_size).unwrap();
-
-    assert!(
-        tab.fullscreen_covers_ui(),
-        "Floating no-ui fullscreen preserved across resize"
-    );
-    let geom = floating_pane_geom(&tab, active_pane_id);
-    assert_eq!(
-        geom.cols.as_usize(),
-        new_size.cols,
-        "Floating no-ui fullscreen pane re-expands to the new display cols"
-    );
-    assert_eq!(
-        geom.rows.as_usize(),
-        new_size.rows,
-        "Floating no-ui fullscreen pane re-expands to the new display rows"
-    );
-}
-
-#[test]
-pub fn pane_info_reports_floating_fullscreen() {
-    let mut tab = create_tab_with_two_floating_panes();
-    let active_pane_id = tab
-        .floating_panes
-        .active_pane_id(1)
-        .expect("a floating pane is focused");
-    tab.toggle_active_pane_fullscreen(1);
-
-    let fullscreen_info = tab
-        .get_pane_info(active_pane_id)
-        .expect("pane info for the fullscreen floating pane");
-    assert!(
-        fullscreen_info.is_fullscreen,
-        "The fullscreen floating pane reports is_fullscreen"
-    );
-    assert!(
-        fullscreen_info.is_floating,
-        "The fullscreen pane still reports is_floating"
-    );
-
-    let other_pane_id = if active_pane_id == PaneId::Terminal(2) {
-        PaneId::Terminal(3)
-    } else {
-        PaneId::Terminal(2)
-    };
-    let other_info = tab
-        .get_pane_info(other_pane_id)
-        .expect("pane info for the other floating pane");
-    assert!(
-        !other_info.is_fullscreen,
-        "A non-fullscreen floating pane does not report is_fullscreen"
-    );
-}
-
-#[test]
-pub fn toggle_floating_fullscreen_by_pane_id() {
-    let mut tab = create_tab_with_two_floating_panes();
-
-    tab.toggle_pane_fullscreen(PaneId::Terminal(2));
-    assert_eq!(
-        tab.fullscreen_pane_id(),
-        Some(PaneId::Terminal(2)),
-        "By-id fullscreen targets the requested floating pane"
-    );
-
-    tab.toggle_pane_fullscreen(PaneId::Terminal(2));
-    assert!(
-        !tab.is_fullscreen_active(),
-        "By-id toggle off clears floating fullscreen"
-    );
-}
-
 fn create_tab_with_four_panes() -> Tab {
     let size = Size {
         cols: 121,
         rows: 20,
     };
-    let stacked_resize = false;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     for i in 2..5 {
         let new_pane_id = PaneId::Terminal(i);
         tab.new_pane(
@@ -2468,7 +1499,7 @@ pub fn opening_new_pane_while_no_ui_fullscreen_unsets_fullscreen() {
     let mut tab = create_tab_with_four_panes();
     tab.toggle_active_pane_no_ui_fullscreen(1);
     assert!(
-        tab.fullscreen_covers_ui(),
+        tab.tiled_panes.fullscreen_covers_ui(),
         "NoUi fullscreen active before split"
     );
     open_pane_five(&mut tab);
@@ -2478,7 +1509,7 @@ pub fn opening_new_pane_while_no_ui_fullscreen_unsets_fullscreen() {
         "Opening a new pane breaks out of no-ui fullscreen"
     );
     assert!(
-        !tab.fullscreen_covers_ui(),
+        !tab.tiled_panes.fullscreen_covers_ui(),
         "NoUi flag cleared after breaking out"
     );
     assert_eq!(
@@ -2524,7 +1555,7 @@ pub fn closing_the_no_ui_fullscreen_pane_restores_remaining_layout() {
     let mut tab = create_tab_with_four_panes();
     tab.toggle_active_pane_no_ui_fullscreen(1);
     assert!(
-        tab.fullscreen_covers_ui(),
+        tab.tiled_panes.fullscreen_covers_ui(),
         "NoUi fullscreen active before close"
     );
     tab.close_pane(PaneId::Terminal(4), false, None);
@@ -2534,7 +1565,7 @@ pub fn closing_the_no_ui_fullscreen_pane_restores_remaining_layout() {
         "Closing the no-ui fullscreen pane leaves fullscreen"
     );
     assert!(
-        !tab.fullscreen_covers_ui(),
+        !tab.tiled_panes.fullscreen_covers_ui(),
         "NoUi flag cleared after the close"
     );
     assert_eq!(
@@ -2557,9 +1588,8 @@ pub fn closing_fullscreen_scrollback_editor_restores_consistent_layout() {
         cols: 121,
         rows: 20,
     };
-    let stacked_resize = false;
     let client_id = 1;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     for i in 2..5 {
         tab.new_pane(
             PaneId::Terminal(i),
@@ -2662,9 +1692,8 @@ pub fn opening_scrollback_editor_on_fullscreen_pane_retargets_fullscreen() {
         cols: 121,
         rows: 20,
     };
-    let stacked_resize = false;
     let client_id = 1;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     for i in 2..5 {
         tab.new_pane(
             PaneId::Terminal(i),
@@ -2739,127 +1768,12 @@ pub fn opening_scrollback_editor_on_fullscreen_pane_retargets_fullscreen() {
 }
 
 #[test]
-pub fn opening_scrollback_editor_on_fullscreen_floating_pane_retargets_fullscreen() {
-    let client_id = 1;
-    let mut tab = create_tab_with_two_floating_panes();
-    let viewport = *tab.viewport.borrow();
-    let active_pane_id = tab
-        .floating_panes
-        .active_pane_id(client_id)
-        .expect("a floating pane is focused");
-    let original_geom = tab
-        .floating_panes
-        .get(&active_pane_id)
-        .expect("focused floating pane exists")
-        .position_and_size();
-
-    tab.toggle_active_pane_fullscreen(client_id);
-    assert_eq!(
-        tab.floating_panes.fullscreen_pane_id(),
-        Some(active_pane_id),
-        "fullscreen tracks the original floating pane",
-    );
-
-    let editor_pane_id = PaneId::Terminal(99);
-    tab.replace_active_pane_with_editor_pane(editor_pane_id, client_id)
-        .unwrap();
-    assert_eq!(
-        tab.floating_panes.fullscreen_pane_id(),
-        Some(editor_pane_id),
-        "fullscreen now tracks the editor pane id, not the suppressed one",
-    );
-    let editor_geom = floating_pane_geom(&tab, editor_pane_id);
-    assert_eq!(
-        editor_geom.cols.as_usize(),
-        viewport.cols,
-        "the editor pane covers the viewport cols",
-    );
-    assert_eq!(
-        editor_geom.rows.as_usize(),
-        viewport.rows,
-        "the editor pane covers the viewport rows",
-    );
-
-    tab.toggle_active_pane_fullscreen(client_id);
-    assert!(
-        !tab.floating_panes.fullscreen_is_active(),
-        "fullscreen is cleared after the second toggle",
-    );
-    let editor_pane = tab
-        .floating_panes
-        .get(&editor_pane_id)
-        .expect("editor pane is present in floating panes");
-    assert!(
-        editor_pane.geom_override().is_none(),
-        "editor pane no longer carries the fullscreen geom_override",
-    );
-    assert_eq!(
-        editor_pane.position_and_size(),
-        original_geom,
-        "editor pane falls back to the replaced pane's original geometry",
-    );
-}
-
-#[test]
-pub fn closing_fullscreen_floating_scrollback_editor_restores_geometry() {
-    let client_id = 1;
-    let mut tab = create_tab_with_two_floating_panes();
-    let active_pane_id = tab
-        .floating_panes
-        .active_pane_id(client_id)
-        .expect("a floating pane is focused");
-    let original_geom = tab
-        .floating_panes
-        .get(&active_pane_id)
-        .expect("focused floating pane exists")
-        .position_and_size();
-
-    let editor_pane_id = PaneId::Terminal(99);
-    tab.replace_active_pane_with_editor_pane(editor_pane_id, client_id)
-        .unwrap();
-    tab.toggle_active_pane_fullscreen(client_id);
-    assert_eq!(
-        tab.floating_panes.fullscreen_pane_id(),
-        Some(editor_pane_id),
-        "fullscreen tracks the editor pane",
-    );
-
-    tab.close_pane(editor_pane_id, false, None);
-    assert_eq!(
-        tab.floating_panes.fullscreen_pane_id(),
-        Some(active_pane_id),
-        "fullscreen now tracks the restored suppressed pane",
-    );
-
-    tab.toggle_active_pane_fullscreen(client_id);
-    assert!(
-        !tab.floating_panes.fullscreen_is_active(),
-        "fullscreen is cleared after the second toggle",
-    );
-    let restored_pane = tab
-        .floating_panes
-        .get(&active_pane_id)
-        .expect("restored pane is present");
-    assert!(
-        restored_pane.geom_override().is_none(),
-        "restored pane no longer carries the fullscreen geom_override",
-    );
-    assert_eq!(
-        restored_pane.position_and_size(),
-        original_geom,
-        "restored pane is back to its original geometry",
-    );
-}
-
-#[test]
 fn switch_to_next_pane_fullscreen() {
     let size = Size {
         cols: 121,
         rows: 20,
     };
-
-    let stacked_resize = true;
-    let mut active_tab = create_new_tab(size, stacked_resize);
+    let mut active_tab = create_new_tab(size);
 
     active_tab
         .new_pane(
@@ -2933,8 +1847,7 @@ fn switch_to_prev_pane_fullscreen() {
         cols: 121,
         rows: 20,
     };
-    let stacked_resize = true;
-    let mut active_tab = create_new_tab(size, stacked_resize);
+    let mut active_tab = create_new_tab(size);
 
     //testing four consecutive switches in fullscreen mode
 
@@ -3009,8 +1922,7 @@ fn switch_to_last_pane_fullscreen() {
         cols: 121,
         rows: 20,
     };
-    let stacked_resize = true;
-    let mut active_tab = create_new_tab(size, stacked_resize);
+    let mut active_tab = create_new_tab(size);
 
     //testing four consecutive switches in fullscreen mode
 
@@ -3102,8 +2014,7 @@ pub fn close_pane_with_another_pane_above_it() {
         cols: 121,
         rows: 20,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     let new_pane_id = PaneId::Terminal(2);
     tab.horizontal_split(new_pane_id, None, 1, None, None)
         .unwrap();
@@ -3169,8 +2080,7 @@ pub fn close_pane_with_another_pane_below_it() {
         cols: 121,
         rows: 20,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     let new_pane_id = PaneId::Terminal(2);
     tab.horizontal_split(new_pane_id, None, 1, None, None)
         .unwrap();
@@ -3234,8 +2144,7 @@ pub fn close_pane_with_another_pane_to_the_left() {
         cols: 121,
         rows: 20,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     let new_pane_id = PaneId::Terminal(2);
     tab.vertical_split(new_pane_id, None, 1, None, None)
         .unwrap();
@@ -3298,8 +2207,7 @@ pub fn close_pane_with_another_pane_to_the_right() {
         cols: 121,
         rows: 20,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     let new_pane_id = PaneId::Terminal(2);
     tab.vertical_split(new_pane_id, None, 1, None, None)
         .unwrap();
@@ -3365,8 +2273,7 @@ pub fn close_pane_with_multiple_panes_above_it() {
         cols: 121,
         rows: 20,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     let new_pane_id_1 = PaneId::Terminal(2);
     let new_pane_id_2 = PaneId::Terminal(3);
     tab.horizontal_split(new_pane_id_1, None, 1, None, None)
@@ -3479,8 +2386,7 @@ pub fn close_pane_with_multiple_panes_below_it() {
         cols: 121,
         rows: 20,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     let new_pane_id_1 = PaneId::Terminal(2);
     let new_pane_id_2 = PaneId::Terminal(3);
     tab.horizontal_split(new_pane_id_1, None, 1, None, None)
@@ -3592,8 +2498,7 @@ pub fn close_pane_with_multiple_panes_to_the_left() {
         cols: 121,
         rows: 20,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     let new_pane_id_1 = PaneId::Terminal(2);
     let new_pane_id_2 = PaneId::Terminal(3);
     tab.vertical_split(new_pane_id_1, None, 1, None, None)
@@ -3706,8 +2611,7 @@ pub fn close_pane_with_multiple_panes_to_the_right() {
         cols: 121,
         rows: 20,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     let new_pane_id_1 = PaneId::Terminal(2);
     let new_pane_id_2 = PaneId::Terminal(3);
     tab.vertical_split(new_pane_id_1, None, 1, None, None)
@@ -3819,8 +2723,7 @@ pub fn close_pane_with_multiple_panes_above_it_away_from_screen_edges() {
         cols: 121,
         rows: 20,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     let new_pane_id_1 = PaneId::Terminal(2);
     let new_pane_id_2 = PaneId::Terminal(3);
     let new_pane_id_3 = PaneId::Terminal(4);
@@ -4126,8 +3029,7 @@ pub fn close_pane_with_multiple_panes_below_it_away_from_screen_edges() {
         cols: 121,
         rows: 20,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     let new_pane_id_1 = PaneId::Terminal(2);
     let new_pane_id_2 = PaneId::Terminal(3);
     let new_pane_id_3 = PaneId::Terminal(4);
@@ -4434,8 +3336,7 @@ pub fn close_pane_with_multiple_panes_to_the_left_away_from_screen_edges() {
         cols: 121,
         rows: 30,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     let new_pane_id_1 = PaneId::Terminal(2);
     let new_pane_id_2 = PaneId::Terminal(3);
     let new_pane_id_3 = PaneId::Terminal(4);
@@ -4745,8 +3646,7 @@ pub fn close_pane_with_multiple_panes_to_the_right_away_from_screen_edges() {
         cols: 121,
         rows: 30,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     let new_pane_id_1 = PaneId::Terminal(2);
     let new_pane_id_2 = PaneId::Terminal(3);
     let new_pane_id_3 = PaneId::Terminal(4);
@@ -5044,8 +3944,7 @@ pub fn move_focus_down() {
         cols: 121,
         rows: 20,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     let new_pane_id = PaneId::Terminal(2);
 
     tab.horizontal_split(new_pane_id, None, 1, None, None)
@@ -5066,8 +3965,7 @@ pub fn move_focus_down_to_the_most_recently_used_pane() {
         cols: 121,
         rows: 20,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     let new_pane_id_1 = PaneId::Terminal(2);
     let new_pane_id_2 = PaneId::Terminal(3);
     let new_pane_id_3 = PaneId::Terminal(4);
@@ -5099,8 +3997,7 @@ pub fn move_focus_up() {
         cols: 121,
         rows: 20,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     let new_pane_id = PaneId::Terminal(2);
 
     tab.horizontal_split(new_pane_id, None, 1, None, None)
@@ -5120,8 +4017,7 @@ pub fn move_focus_up_to_the_most_recently_used_pane() {
         cols: 121,
         rows: 20,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     let new_pane_id_1 = PaneId::Terminal(2);
     let new_pane_id_2 = PaneId::Terminal(3);
     let new_pane_id_3 = PaneId::Terminal(4);
@@ -5154,8 +4050,7 @@ pub fn move_focus_left() {
         cols: 121,
         rows: 20,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     let new_pane_id = PaneId::Terminal(2);
 
     tab.vertical_split(new_pane_id, None, 1, None, None)
@@ -5175,8 +4070,7 @@ pub fn move_focus_left_to_the_most_recently_used_pane() {
         cols: 121,
         rows: 20,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     let new_pane_id_1 = PaneId::Terminal(2);
     let new_pane_id_2 = PaneId::Terminal(3);
     let new_pane_id_3 = PaneId::Terminal(4);
@@ -5209,8 +4103,7 @@ pub fn move_focus_right() {
         cols: 121,
         rows: 20,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     let new_pane_id = PaneId::Terminal(2);
 
     tab.vertical_split(new_pane_id, None, 1, None, None)
@@ -5231,8 +4124,7 @@ pub fn move_focus_right_to_the_most_recently_used_pane() {
         cols: 121,
         rows: 20,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     let new_pane_id_1 = PaneId::Terminal(2);
     let new_pane_id_2 = PaneId::Terminal(3);
     let new_pane_id_3 = PaneId::Terminal(4);
@@ -5264,8 +4156,7 @@ pub fn move_active_pane_down() {
         cols: 121,
         rows: 20,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     let new_pane_id = PaneId::Terminal(2);
 
     tab.horizontal_split(new_pane_id, None, 1, None, None)
@@ -5291,8 +4182,7 @@ pub fn move_active_pane_down_to_the_most_recently_used_position() {
         cols: 121,
         rows: 20,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     let new_pane_id_1 = PaneId::Terminal(2);
     let new_pane_id_2 = PaneId::Terminal(3);
     let new_pane_id_3 = PaneId::Terminal(4);
@@ -5329,8 +4219,7 @@ pub fn move_active_pane_up() {
         cols: 121,
         rows: 20,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     let new_pane_id = PaneId::Terminal(2);
 
     tab.horizontal_split(new_pane_id, None, 1, None, None)
@@ -5355,8 +4244,7 @@ pub fn move_active_pane_up_to_the_most_recently_used_position() {
         cols: 121,
         rows: 20,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     let new_pane_id_1 = PaneId::Terminal(2);
     let new_pane_id_2 = PaneId::Terminal(3);
     let new_pane_id_3 = PaneId::Terminal(4);
@@ -5395,8 +4283,7 @@ pub fn move_active_pane_left() {
         cols: 121,
         rows: 20,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     let new_pane_id = PaneId::Terminal(2);
 
     tab.vertical_split(new_pane_id, None, 1, None, None)
@@ -5421,8 +4308,7 @@ pub fn move_active_pane_left_to_the_most_recently_used_position() {
         cols: 121,
         rows: 20,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     let new_pane_id_1 = PaneId::Terminal(2);
     let new_pane_id_2 = PaneId::Terminal(3);
     let new_pane_id_3 = PaneId::Terminal(4);
@@ -5461,8 +4347,7 @@ pub fn move_active_pane_right() {
         cols: 121,
         rows: 20,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     let new_pane_id = PaneId::Terminal(2);
 
     tab.vertical_split(new_pane_id, None, 1, None, None)
@@ -5488,8 +4373,7 @@ pub fn move_active_pane_right_to_the_most_recently_used_position() {
         cols: 121,
         rows: 20,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     let new_pane_id_1 = PaneId::Terminal(2);
     let new_pane_id_2 = PaneId::Terminal(3);
     let new_pane_id_3 = PaneId::Terminal(4);
@@ -5535,8 +4419,7 @@ pub fn resize_down_with_pane_above() {
         cols: 121,
         rows: 20,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     let new_pane_id = PaneId::Terminal(2);
     tab.horizontal_split(new_pane_id, None, 1, None, None)
         .unwrap();
@@ -5643,8 +4526,7 @@ pub fn resize_down_with_pane_below() {
         cols: 121,
         rows: 20,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     let new_pane_id = PaneId::Terminal(2);
     tab.horizontal_split(new_pane_id, None, 1, None, None)
         .unwrap();
@@ -5756,8 +4638,7 @@ pub fn resize_down_with_panes_above_and_below() {
         cols: 121,
         rows: 30,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     let first_pane_id = PaneId::Terminal(1);
     let new_pane_id_1 = PaneId::Terminal(2);
     let new_pane_id_2 = PaneId::Terminal(3);
@@ -5912,8 +4793,7 @@ pub fn resize_down_with_multiple_panes_above() {
         cols: 121,
         rows: 30,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     let first_pane_id = PaneId::Terminal(1);
     let new_pane_id_1 = PaneId::Terminal(2);
     let new_pane_id_2 = PaneId::Terminal(3);
@@ -6069,8 +4949,7 @@ pub fn resize_down_with_panes_above_aligned_left_with_current_pane() {
         cols: 121,
         rows: 30,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     let pane_above_and_left = PaneId::Terminal(1);
     let pane_to_the_left = PaneId::Terminal(2);
     let focused_pane = PaneId::Terminal(3);
@@ -6272,8 +5151,7 @@ pub fn resize_down_with_panes_below_aligned_left_with_current_pane() {
         cols: 121,
         rows: 30,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     let pane_to_the_left = PaneId::Terminal(1);
     let pane_below_and_left = PaneId::Terminal(2);
     let pane_below = PaneId::Terminal(3);
@@ -6474,8 +5352,7 @@ pub fn resize_down_with_panes_above_aligned_right_with_current_pane() {
         cols: 121,
         rows: 30,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     let pane_above = PaneId::Terminal(1);
     let focused_pane = PaneId::Terminal(2);
     let pane_to_the_right = PaneId::Terminal(3);
@@ -6679,8 +5556,7 @@ pub fn resize_down_with_panes_below_aligned_right_with_current_pane() {
         cols: 121,
         rows: 30,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     let focused_pane = PaneId::Terminal(1);
     let pane_below = PaneId::Terminal(2);
     let pane_below_and_right = PaneId::Terminal(3);
@@ -6883,8 +5759,7 @@ pub fn resize_down_with_panes_above_aligned_left_and_right_with_current_pane() {
         cols: 121,
         rows: 30,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     tab.horizontal_split(PaneId::Terminal(2), None, 1, None, None)
         .unwrap();
     tab.vertical_split(PaneId::Terminal(3), None, 1, None, None)
@@ -7174,8 +6049,7 @@ pub fn resize_down_with_panes_below_aligned_left_and_right_with_current_pane() {
         cols: 121,
         rows: 30,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     tab.horizontal_split(PaneId::Terminal(2), None, 1, None, None)
         .unwrap();
     tab.vertical_split(PaneId::Terminal(3), None, 1, None, None)
@@ -7464,8 +6338,7 @@ pub fn resize_down_with_panes_above_aligned_left_and_right_with_panes_to_the_lef
         cols: 122,
         rows: 30,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     tab.horizontal_split(PaneId::Terminal(2), None, 1, None, None)
         .unwrap();
     tab.move_focus_up(1).unwrap();
@@ -7846,8 +6719,7 @@ pub fn resize_down_with_panes_below_aligned_left_and_right_with_to_the_left_and_
         cols: 122,
         rows: 30,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     tab.horizontal_split(PaneId::Terminal(2), None, 1, None, None)
         .unwrap();
     tab.move_focus_up(1).unwrap();
@@ -8228,8 +7100,7 @@ pub fn cannot_resize_down_when_pane_below_is_at_minimum_height() {
         cols: 121,
         rows: 10,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     tab.horizontal_split(PaneId::Terminal(2), None, 1, None, None)
         .unwrap();
     tab.move_focus_up(1).unwrap();
@@ -8410,8 +7281,7 @@ pub fn resize_left_with_pane_to_the_left() {
         cols: 121,
         rows: 20,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     tab.vertical_split(PaneId::Terminal(2), None, 1, None, None)
         .unwrap();
     tab_resize_left(&mut tab, 1);
@@ -8515,8 +7385,7 @@ pub fn resize_left_with_pane_to_the_right() {
         cols: 121,
         rows: 20,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     tab.vertical_split(PaneId::Terminal(2), None, 1, None, None)
         .unwrap();
     tab.move_focus_left(1).unwrap();
@@ -8622,8 +7491,7 @@ pub fn resize_left_with_panes_to_the_left_and_right() {
         cols: 121,
         rows: 20,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     tab.vertical_split(PaneId::Terminal(2), None, 1, None, None)
         .unwrap();
     tab.vertical_split(PaneId::Terminal(3), None, 1, None, None)
@@ -8773,8 +7641,7 @@ pub fn resize_left_with_multiple_panes_to_the_left() {
         cols: 121,
         rows: 20,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     tab.vertical_split(PaneId::Terminal(2), None, 1, None, None)
         .unwrap();
     tab.move_focus_left(1).unwrap();
@@ -8926,8 +7793,7 @@ pub fn resize_left_with_panes_to_the_left_aligned_top_with_current_pane() {
         cols: 121,
         rows: 30,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     tab.horizontal_split(PaneId::Terminal(2), None, 1, None, None)
         .unwrap();
     tab.vertical_split(PaneId::Terminal(3), None, 1, None, None)
@@ -9124,8 +7990,7 @@ pub fn resize_left_with_panes_to_the_right_aligned_top_with_current_pane() {
         cols: 121,
         rows: 30,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     tab.horizontal_split(PaneId::Terminal(2), None, 1, None, None)
         .unwrap();
     tab.vertical_split(PaneId::Terminal(3), None, 1, None, None)
@@ -9323,8 +8188,7 @@ pub fn resize_left_with_panes_to_the_left_aligned_bottom_with_current_pane() {
         cols: 121,
         rows: 30,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     tab.horizontal_split(PaneId::Terminal(2), None, 1, None, None)
         .unwrap();
     tab.vertical_split(PaneId::Terminal(3), None, 1, None, None)
@@ -9520,8 +8384,7 @@ pub fn resize_left_with_panes_to_the_right_aligned_bottom_with_current_pane() {
         cols: 121,
         rows: 30,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     tab.horizontal_split(PaneId::Terminal(2), None, 1, None, None)
         .unwrap();
     tab.vertical_split(PaneId::Terminal(3), None, 1, None, None)
@@ -9720,8 +8583,7 @@ pub fn resize_left_with_panes_to_the_left_aligned_top_and_bottom_with_current_pa
         cols: 121,
         rows: 30,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     tab.horizontal_split(PaneId::Terminal(2), None, 1, None, None)
         .unwrap();
     tab.horizontal_split(PaneId::Terminal(3), None, 1, None, None)
@@ -10011,8 +8873,7 @@ pub fn resize_left_with_panes_to_the_right_aligned_top_and_bottom_with_current_p
         cols: 121,
         rows: 30,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     tab.horizontal_split(PaneId::Terminal(2), None, 1, None, None)
         .unwrap();
     tab.horizontal_split(PaneId::Terminal(3), None, 1, None, None)
@@ -10303,8 +9164,7 @@ pub fn resize_left_with_panes_to_the_left_aligned_top_and_bottom_with_panes_abov
         cols: 121,
         rows: 70,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     tab.horizontal_split(PaneId::Terminal(2), None, 1, None, None)
         .unwrap();
     tab.horizontal_split(PaneId::Terminal(3), None, 1, None, None)
@@ -10686,8 +9546,7 @@ pub fn resize_left_with_panes_to_the_right_aligned_top_and_bottom_with_panes_abo
         cols: 121,
         rows: 70,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     tab.horizontal_split(PaneId::Terminal(2), None, 1, None, None)
         .unwrap();
     tab.horizontal_split(PaneId::Terminal(3), None, 1, None, None)
@@ -11065,8 +9924,7 @@ pub fn cannot_resize_left_when_pane_to_the_left_is_at_minimum_width() {
     // █ == focused pane
 
     let size = Size { cols: 10, rows: 20 };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     tab.vertical_split(PaneId::Terminal(2), None, 1, None, None)
         .unwrap();
     tab_resize_left(&mut tab, 1);
@@ -11108,8 +9966,7 @@ pub fn resize_right_with_pane_to_the_left() {
         cols: 121,
         rows: 20,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     tab.vertical_split(PaneId::Terminal(2), None, 1, None, None)
         .unwrap();
     tab_resize_right(&mut tab, 1);
@@ -11214,8 +10071,7 @@ pub fn resize_right_with_pane_to_the_right() {
         cols: 121,
         rows: 20,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     tab.vertical_split(PaneId::Terminal(2), None, 1, None, None)
         .unwrap();
     tab.move_focus_left(1).unwrap();
@@ -11321,8 +10177,7 @@ pub fn resize_right_with_panes_to_the_left_and_right() {
         cols: 121,
         rows: 20,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     tab.vertical_split(PaneId::Terminal(2), None, 1, None, None)
         .unwrap();
     tab.vertical_split(PaneId::Terminal(3), None, 1, None, None)
@@ -11473,8 +10328,7 @@ pub fn resize_right_with_multiple_panes_to_the_left() {
         cols: 121,
         rows: 20,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     tab.vertical_split(PaneId::Terminal(2), None, 1, None, None)
         .unwrap();
     tab.move_focus_left(1).unwrap();
@@ -11626,8 +10480,7 @@ pub fn resize_right_with_panes_to_the_left_aligned_top_with_current_pane() {
         cols: 121,
         rows: 20,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     tab.vertical_split(PaneId::Terminal(2), None, 1, None, None)
         .unwrap();
     tab.move_focus_left(1).unwrap();
@@ -11823,8 +10676,7 @@ pub fn resize_right_with_panes_to_the_right_aligned_top_with_current_pane() {
         cols: 121,
         rows: 20,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     tab.vertical_split(PaneId::Terminal(2), None, 1, None, None)
         .unwrap();
     tab.move_focus_left(1).unwrap();
@@ -12022,8 +10874,7 @@ pub fn resize_right_with_panes_to_the_left_aligned_bottom_with_current_pane() {
         cols: 121,
         rows: 20,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     tab.vertical_split(PaneId::Terminal(2), None, 1, None, None)
         .unwrap();
     tab.move_focus_left(1).unwrap();
@@ -12221,8 +11072,7 @@ pub fn resize_right_with_panes_to_the_right_aligned_bottom_with_current_pane() {
         cols: 121,
         rows: 20,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     tab.vertical_split(PaneId::Terminal(2), None, 1, None, None)
         .unwrap();
     tab.move_focus_left(1).unwrap();
@@ -12423,8 +11273,7 @@ pub fn resize_right_with_panes_to_the_left_aligned_top_and_bottom_with_current_p
         cols: 121,
         rows: 20,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     tab.horizontal_split(PaneId::Terminal(2), None, 1, None, None)
         .unwrap();
     tab.horizontal_split(PaneId::Terminal(3), None, 1, None, None)
@@ -12713,8 +11562,7 @@ pub fn resize_right_with_panes_to_the_right_aligned_top_and_bottom_with_current_
         cols: 121,
         rows: 20,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     tab.horizontal_split(PaneId::Terminal(2), None, 1, None, None)
         .unwrap();
     tab.horizontal_split(PaneId::Terminal(3), None, 1, None, None)
@@ -13004,8 +11852,7 @@ pub fn resize_right_with_panes_to_the_left_aligned_top_and_bottom_with_panes_abo
         cols: 121,
         rows: 70,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     tab.horizontal_split(PaneId::Terminal(2), None, 1, None, None)
         .unwrap();
     tab.horizontal_split(PaneId::Terminal(3), None, 1, None, None)
@@ -13386,8 +12233,7 @@ pub fn resize_right_with_panes_to_the_right_aligned_top_and_bottom_with_panes_ab
         cols: 121,
         rows: 70,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     tab.horizontal_split(PaneId::Terminal(2), None, 1, None, None)
         .unwrap();
     tab.horizontal_split(PaneId::Terminal(3), None, 1, None, None)
@@ -13764,8 +12610,7 @@ pub fn cannot_resize_right_when_pane_to_the_left_is_at_minimum_width() {
     // └─┴─┘                   └─┴─┘
     // █ == focused pane
     let size = Size { cols: 10, rows: 20 };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     tab.vertical_split(PaneId::Terminal(2), None, 1, None, None)
         .unwrap();
     tab_resize_right(&mut tab, 1);
@@ -13854,8 +12699,7 @@ pub fn resize_up_with_pane_above() {
         cols: 121,
         rows: 20,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     tab.horizontal_split(PaneId::Terminal(2), None, 1, None, None)
         .unwrap();
     tab_resize_up(&mut tab, 1);
@@ -13961,8 +12805,7 @@ pub fn resize_up_with_pane_below() {
         cols: 121,
         rows: 20,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     tab.horizontal_split(PaneId::Terminal(2), None, 1, None, None)
         .unwrap();
     tab.move_focus_up(1).unwrap();
@@ -14072,8 +12915,7 @@ pub fn resize_up_with_panes_above_and_below() {
         cols: 121,
         rows: 30,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     tab.horizontal_split(PaneId::Terminal(2), None, 1, None, None)
         .unwrap();
     tab.horizontal_split(PaneId::Terminal(3), None, 1, None, None)
@@ -14224,8 +13066,7 @@ pub fn resize_up_with_multiple_panes_above() {
         cols: 121,
         rows: 30,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     tab.horizontal_split(PaneId::Terminal(2), None, 1, None, None)
         .unwrap();
     tab.move_focus_up(1).unwrap();
@@ -14376,8 +13217,7 @@ pub fn resize_up_with_panes_above_aligned_left_with_current_pane() {
         cols: 121,
         rows: 30,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     tab.horizontal_split(PaneId::Terminal(2), None, 1, None, None)
         .unwrap();
     tab.move_focus_up(1).unwrap();
@@ -14575,8 +13415,7 @@ pub fn resize_up_with_panes_below_aligned_left_with_current_pane() {
         cols: 121,
         rows: 30,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     tab.horizontal_split(PaneId::Terminal(2), None, 1, None, None)
         .unwrap();
     tab.move_focus_up(1).unwrap();
@@ -14775,8 +13614,7 @@ pub fn resize_up_with_panes_above_aligned_right_with_current_pane() {
         cols: 121,
         rows: 30,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     tab.horizontal_split(PaneId::Terminal(2), None, 1, None, None)
         .unwrap();
     tab.move_focus_up(1).unwrap();
@@ -14975,8 +13813,7 @@ pub fn resize_up_with_panes_below_aligned_right_with_current_pane() {
         cols: 121,
         rows: 30,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     tab.horizontal_split(PaneId::Terminal(2), None, 1, None, None)
         .unwrap();
     tab.move_focus_up(1).unwrap();
@@ -15176,8 +14013,7 @@ pub fn resize_up_with_panes_above_aligned_left_and_right_with_current_pane() {
         cols: 121,
         rows: 30,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     tab.horizontal_split(PaneId::Terminal(2), None, 1, None, None)
         .unwrap();
     tab.vertical_split(PaneId::Terminal(3), None, 1, None, None)
@@ -15465,8 +14301,7 @@ pub fn resize_up_with_panes_below_aligned_left_and_right_with_current_pane() {
         cols: 121,
         rows: 30,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     tab.horizontal_split(PaneId::Terminal(2), None, 1, None, None)
         .unwrap();
     tab.vertical_split(PaneId::Terminal(3), None, 1, None, None)
@@ -15755,8 +14590,7 @@ pub fn resize_up_with_panes_above_aligned_left_and_right_with_panes_to_the_left_
         cols: 122,
         rows: 30,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     tab.horizontal_split(PaneId::Terminal(2), None, 1, None, None)
         .unwrap();
     tab.move_focus_up(1).unwrap();
@@ -16136,8 +14970,7 @@ pub fn resize_up_with_panes_below_aligned_left_and_right_with_to_the_left_and_ri
         cols: 122,
         rows: 30,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     tab.horizontal_split(PaneId::Terminal(2), None, 1, None, None)
         .unwrap();
     tab.move_focus_up(1).unwrap();
@@ -16517,8 +15350,7 @@ pub fn cannot_resize_up_when_pane_above_is_at_minimum_height() {
         cols: 121,
         rows: 10,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     tab.horizontal_split(PaneId::Terminal(2), None, 1, None, None)
         .unwrap();
     tab_resize_down(&mut tab, 1);
@@ -16553,31 +15385,7 @@ pub fn nondirectional_resize_increase_with_1_pane() {
         cols: 121,
         rows: 10,
     };
-    let stacked_resize = false; // note - this is not the default
-    let mut tab = create_new_tab(size, stacked_resize);
-    tab_resize_increase(&mut tab, 1);
-
-    assert_eq!(
-        tab.get_active_pane(1).unwrap().position_and_size().y,
-        0,
-        "There is only 1 pane so both coordinates should be 0"
-    );
-
-    assert_eq!(
-        tab.get_active_pane(1).unwrap().position_and_size().x,
-        0,
-        "There is only 1 pane so both coordinates should be 0"
-    );
-}
-
-#[test]
-pub fn nondirectional_resize_increase_with_1_pane_with_stacked_resizes() {
-    let size = Size {
-        cols: 121,
-        rows: 10,
-    };
-    let stacked_resize = true; // note - this is not the default
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     tab_resize_increase(&mut tab, 1);
 
     assert_eq!(
@@ -16599,8 +15407,7 @@ pub fn nondirectional_resize_increase_with_1_pane_to_left() {
         cols: 121,
         rows: 10,
     };
-    let stacked_resize = false; // note - this is not the default
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     let new_pane_id_1 = PaneId::Terminal(2);
     tab.vertical_split(new_pane_id_1, None, 1, None, None)
         .unwrap();
@@ -16635,8 +15442,7 @@ pub fn nondirectional_resize_increase_with_2_panes_to_left() {
         cols: 121,
         rows: 20,
     };
-    let stacked_resize = false; // note - this is not the default
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     tab.vertical_split(PaneId::Terminal(2), None, 1, None, None)
         .unwrap();
     tab.move_focus_left(1).unwrap();
@@ -16696,8 +15502,7 @@ pub fn nondirectional_resize_increase_with_1_pane_to_right_1_pane_above() {
         cols: 121,
         rows: 20,
     };
-    let stacked_resize = false; // note - this is not the default
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     tab.vertical_split(PaneId::Terminal(2), None, 1, None, None)
         .unwrap();
     tab.move_focus_left(1).unwrap();
@@ -16755,8 +15560,7 @@ pub fn nondirectional_resize_increase_with_1_pane_to_right_1_pane_to_left() {
         cols: 121,
         rows: 20,
     };
-    let stacked_resize = false; // note - this is not the default
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     tab.vertical_split(PaneId::Terminal(2), None, 1, None, None)
         .unwrap();
     tab.vertical_split(PaneId::Terminal(3), None, 1, None, None)
@@ -16814,8 +15618,7 @@ pub fn nondirectional_resize_increase_with_pane_above_aligned_right_with_current
         cols: 121,
         rows: 20,
     };
-    let stacked_resize = false; // note - this is not the default
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     tab.vertical_split(PaneId::Terminal(2), None, 1, None, None)
         .unwrap();
     tab.vertical_split(PaneId::Terminal(3), None, 1, None, None)
@@ -16898,8 +15701,7 @@ fn correctly_resize_frameless_panes_on_pane_close() {
     let cols = 60;
     let rows = 20;
     let size = Size { cols, rows };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     tab.set_pane_frames(PaneFrameStyle::None);
 
     // a single frameless pane should take up all available space
@@ -16927,200 +15729,12 @@ fn correctly_resize_frameless_panes_on_pane_close() {
 }
 
 #[test]
-fn floating_pane_z_index_is_tracked() {
-    let size = Size {
-        cols: 121,
-        rows: 20,
-    };
-    let stacked_resize = false;
-    let mut tab = create_new_tab(size, stacked_resize);
-    let _client_id = 1;
-
-    // Create first floating pane (should_float = true means it will be a floating pane)
-    tab.new_floating_pane(PaneId::Terminal(2), None, None, false, true, None, None)
-        .unwrap();
-
-    // Create second floating pane
-    tab.new_floating_pane(PaneId::Terminal(3), None, None, false, true, None, None)
-        .unwrap();
-
-    // Verify z-indices exist and are different
-    let z_index_pane2 = tab.floating_panes.get_pane_z_index(PaneId::Terminal(2));
-    let z_index_pane3 = tab.floating_panes.get_pane_z_index(PaneId::Terminal(3));
-
-    assert!(
-        z_index_pane2.is_some(),
-        "First floating pane should have a z-index"
-    );
-    assert!(
-        z_index_pane3.is_some(),
-        "Second floating pane should have a z-index"
-    );
-    assert_ne!(
-        z_index_pane2, z_index_pane3,
-        "Different panes should have different z-indices"
-    );
-}
-
-#[test]
-fn pinned_floating_pane_has_higher_z_index() {
-    let size = Size {
-        cols: 121,
-        rows: 20,
-    };
-    let stacked_resize = false;
-    let mut tab = create_new_tab(size, stacked_resize);
-    let _client_id = 1;
-
-    // Create first floating pane (will be unpinned)
-    tab.new_floating_pane(PaneId::Terminal(2), None, None, false, true, None, None)
-        .unwrap();
-
-    // Create second floating pane and pin it
-    tab.new_floating_pane(PaneId::Terminal(3), None, None, false, true, None, None)
-        .unwrap();
-    tab.set_floating_pane_pinned(PaneId::Terminal(3), true);
-
-    // Get z-indices
-    let z_index_unpinned = tab
-        .floating_panes
-        .get_pane_z_index(PaneId::Terminal(2))
-        .expect("Unpinned pane should have z-index");
-    let z_index_pinned = tab
-        .floating_panes
-        .get_pane_z_index(PaneId::Terminal(3))
-        .expect("Pinned pane should have z-index");
-
-    assert!(
-        z_index_pinned > z_index_unpinned,
-        "Pinned pane should have higher z-index than unpinned pane (pinned: {}, unpinned: {})",
-        z_index_pinned,
-        z_index_unpinned
-    );
-}
-
-#[test]
-fn pinned_pane_z_index_higher_than_regular_floating_panes() {
-    let size = Size {
-        cols: 121,
-        rows: 20,
-    };
-    let stacked_resize = false;
-    let mut tab = create_new_tab(size, stacked_resize);
-    let _client_id = 1;
-
-    // Create first floating pane
-    tab.new_floating_pane(PaneId::Terminal(2), None, None, false, true, None, None)
-        .unwrap();
-
-    // Create second floating pane
-    tab.new_floating_pane(PaneId::Terminal(3), None, None, false, true, None, None)
-        .unwrap();
-
-    // Pin the second pane so it's on top
-    tab.set_floating_pane_pinned(PaneId::Terminal(3), true);
-
-    // Verify that get_pane_z_index returns correct values for both panes
-    let z_index_bottom = tab.floating_panes.get_pane_z_index(PaneId::Terminal(2));
-    let z_index_top = tab.floating_panes.get_pane_z_index(PaneId::Terminal(3));
-
-    assert!(
-        z_index_bottom.is_some(),
-        "Regular floating pane should have z-index"
-    );
-    assert!(
-        z_index_top.is_some(),
-        "Pinned floating pane should have z-index"
-    );
-    assert!(
-        z_index_top.unwrap() > z_index_bottom.unwrap(),
-        "Pinned pane should have higher z-index than regular floating pane (pinned: {}, regular: {})",
-        z_index_top.unwrap(),
-        z_index_bottom.unwrap()
-    );
-}
-
-#[test]
-fn active_pane_z_index_retrieved_for_cursor_visibility() {
-    let size = Size {
-        cols: 121,
-        rows: 20,
-    };
-    let stacked_resize = false;
-    let mut tab = create_new_tab(size, stacked_resize);
-    let client_id = 1;
-
-    // Start with tiled panes - active pane should not have z-index
-    let active_pane_id_tiled = tab.get_active_pane_id(client_id).unwrap();
-    let z_index_tiled = tab.floating_panes.get_pane_z_index(active_pane_id_tiled);
-    assert!(
-        z_index_tiled.is_none(),
-        "Tiled pane should not have z-index in floating panes"
-    );
-
-    // Create a floating pane
-    tab.new_floating_pane(PaneId::Terminal(2), None, None, false, true, None, None)
-        .unwrap();
-
-    // Active pane should now have a z-index
-    let active_pane_id_floating = tab.get_active_pane_id(client_id).unwrap();
-    let z_index_floating = tab.floating_panes.get_pane_z_index(active_pane_id_floating);
-    assert!(
-        z_index_floating.is_some(),
-        "Active floating pane should have a z-index"
-    );
-}
-
-#[test]
-fn get_pane_z_index_returns_none_for_nonexistent_pane() {
-    let size = Size {
-        cols: 121,
-        rows: 20,
-    };
-    let stacked_resize = false;
-    let mut tab = create_new_tab(size, stacked_resize);
-    let _client_id = 1;
-
-    // Create two floating panes
-    tab.new_floating_pane(PaneId::Terminal(2), None, None, false, true, None, None)
-        .unwrap();
-    tab.new_floating_pane(PaneId::Terminal(3), None, None, false, true, None, None)
-        .unwrap();
-
-    // Query for a pane that doesn't exist
-    let z_index_nonexistent = tab.floating_panes.get_pane_z_index(PaneId::Terminal(999));
-
-    assert!(
-        z_index_nonexistent.is_none(),
-        "Non-existent pane should return None for z-index"
-    );
-
-    // Query for existing panes
-    let z_index_2 = tab.floating_panes.get_pane_z_index(PaneId::Terminal(2));
-    let z_index_3 = tab.floating_panes.get_pane_z_index(PaneId::Terminal(3));
-
-    assert!(
-        z_index_2.is_some(),
-        "Existing floating pane 2 should return Some for z-index"
-    );
-    assert!(
-        z_index_3.is_some(),
-        "Existing floating pane 3 should return Some for z-index"
-    );
-    assert_ne!(
-        z_index_2, z_index_3,
-        "Different floating panes should have different z-indices"
-    );
-}
-
-#[test]
 pub fn bell_in_unfocused_pane_sets_notification() {
     let size = Size {
         cols: 121,
         rows: 20,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     let new_pane_id = PaneId::Terminal(2);
     let client_id = 1;
 
@@ -17163,8 +15777,7 @@ pub fn clearing_last_pane_bell_clears_tab_bell() {
         cols: 121,
         rows: 20,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     let new_pane_id = PaneId::Terminal(2);
     let client_id = 1;
 
@@ -17202,7 +15815,7 @@ pub fn scroll_up_by_pane_id() {
         cols: 121,
         rows: 20,
     };
-    let mut tab = create_new_tab(size, true);
+    let mut tab = create_new_tab(size);
     let pane_id = PaneId::Terminal(1);
     assert!(tab.has_pane_with_pid(&pane_id));
     tab.scroll_up_by_pane_id(pane_id);
@@ -17214,7 +15827,7 @@ pub fn scroll_down_by_pane_id() {
         cols: 121,
         rows: 20,
     };
-    let mut tab = create_new_tab(size, true);
+    let mut tab = create_new_tab(size);
     let pane_id = PaneId::Terminal(1);
     assert!(tab.has_pane_with_pid(&pane_id));
     let _ = tab.scroll_down_by_pane_id(pane_id);
@@ -17226,7 +15839,7 @@ pub fn scroll_to_top_by_pane_id() {
         cols: 121,
         rows: 20,
     };
-    let mut tab = create_new_tab(size, true);
+    let mut tab = create_new_tab(size);
     let pane_id = PaneId::Terminal(1);
     assert!(tab.has_pane_with_pid(&pane_id));
     let _ = tab.scroll_to_top_by_pane_id(pane_id);
@@ -17238,7 +15851,7 @@ pub fn scroll_to_bottom_by_pane_id() {
         cols: 121,
         rows: 20,
     };
-    let mut tab = create_new_tab(size, true);
+    let mut tab = create_new_tab(size);
     let pane_id = PaneId::Terminal(1);
     assert!(tab.has_pane_with_pid(&pane_id));
     let _ = tab.scroll_to_bottom_by_pane_id(pane_id);
@@ -17250,7 +15863,7 @@ pub fn page_scroll_up_by_pane_id() {
         cols: 121,
         rows: 20,
     };
-    let mut tab = create_new_tab(size, true);
+    let mut tab = create_new_tab(size);
     let pane_id = PaneId::Terminal(1);
     assert!(tab.has_pane_with_pid(&pane_id));
     tab.page_scroll_up_by_pane_id(pane_id);
@@ -17262,7 +15875,7 @@ pub fn page_scroll_down_by_pane_id() {
         cols: 121,
         rows: 20,
     };
-    let mut tab = create_new_tab(size, true);
+    let mut tab = create_new_tab(size);
     let pane_id = PaneId::Terminal(1);
     assert!(tab.has_pane_with_pid(&pane_id));
     let _ = tab.page_scroll_down_by_pane_id(pane_id);
@@ -17274,7 +15887,7 @@ pub fn half_page_scroll_up_by_pane_id() {
         cols: 121,
         rows: 20,
     };
-    let mut tab = create_new_tab(size, true);
+    let mut tab = create_new_tab(size);
     let pane_id = PaneId::Terminal(1);
     assert!(tab.has_pane_with_pid(&pane_id));
     tab.half_page_scroll_up_by_pane_id(pane_id);
@@ -17286,7 +15899,7 @@ pub fn half_page_scroll_down_by_pane_id() {
         cols: 121,
         rows: 20,
     };
-    let mut tab = create_new_tab(size, true);
+    let mut tab = create_new_tab(size);
     let pane_id = PaneId::Terminal(1);
     assert!(tab.has_pane_with_pid(&pane_id));
     let _ = tab.half_page_scroll_down_by_pane_id(pane_id);
@@ -17298,7 +15911,7 @@ pub fn rename_pane_by_pane_id() {
         cols: 121,
         rows: 20,
     };
-    let mut tab = create_new_tab(size, true);
+    let mut tab = create_new_tab(size);
     let pane_id = PaneId::Terminal(1);
     assert!(tab.has_pane_with_pid(&pane_id));
     let _ = tab.rename_pane_by_pane_id(pane_id, "new-name".as_bytes().to_vec());
@@ -17310,7 +15923,7 @@ pub fn undo_rename_pane_by_pane_id() {
         cols: 121,
         rows: 20,
     };
-    let mut tab = create_new_tab(size, true);
+    let mut tab = create_new_tab(size);
     let pane_id = PaneId::Terminal(1);
     assert!(tab.has_pane_with_pid(&pane_id));
     let _ = tab.rename_pane_by_pane_id(pane_id, "new-name".as_bytes().to_vec());
@@ -17323,8 +15936,7 @@ pub fn close_pane_by_pane_id() {
         cols: 121,
         rows: 20,
     };
-    let stacked_resize = true;
-    let mut tab = create_new_tab(size, stacked_resize);
+    let mut tab = create_new_tab(size);
     let new_pane_id = PaneId::Terminal(2);
     tab.horizontal_split(new_pane_id, None, 1, None, None)
         .unwrap();
@@ -17340,7 +15952,7 @@ pub fn resize_by_pane_id() {
         cols: 121,
         rows: 20,
     };
-    let mut tab = create_new_tab(size, true);
+    let mut tab = create_new_tab(size);
     let new_pane_id = PaneId::Terminal(2);
     tab.horizontal_split(new_pane_id, None, 1, None, None)
         .unwrap();
@@ -17357,7 +15969,7 @@ pub fn toggle_fullscreen_by_pane_id() {
         cols: 121,
         rows: 20,
     };
-    let mut tab = create_new_tab(size, true);
+    let mut tab = create_new_tab(size);
     let new_pane_id = PaneId::Terminal(2);
     tab.horizontal_split(new_pane_id, None, 1, None, None)
         .unwrap();
@@ -17371,7 +15983,7 @@ pub fn move_pane_by_pane_id_down() {
         cols: 121,
         rows: 20,
     };
-    let mut tab = create_new_tab(size, true);
+    let mut tab = create_new_tab(size);
     let new_pane_id = PaneId::Terminal(2);
     tab.horizontal_split(new_pane_id, None, 1, None, None)
         .unwrap();
@@ -17385,7 +15997,7 @@ pub fn move_pane_backwards_by_pane_id() {
         cols: 121,
         rows: 20,
     };
-    let mut tab = create_new_tab(size, true);
+    let mut tab = create_new_tab(size);
     let new_pane_id = PaneId::Terminal(2);
     tab.horizontal_split(new_pane_id, None, 1, None, None)
         .unwrap();
@@ -17399,34 +16011,10 @@ pub fn clear_screen_by_pane_id() {
         cols: 121,
         rows: 20,
     };
-    let mut tab = create_new_tab(size, true);
+    let mut tab = create_new_tab(size);
     let pane_id = PaneId::Terminal(1);
     assert!(tab.has_pane_with_pid(&pane_id));
     let _ = tab.clear_screen_by_pane_id(pane_id);
-}
-
-#[test]
-pub fn toggle_pane_embed_or_floating_by_pane_id() {
-    let size = Size {
-        cols: 121,
-        rows: 20,
-    };
-    let mut tab = create_new_tab(size, true);
-    let pane_id = PaneId::Terminal(1);
-    assert!(tab.has_pane_with_pid(&pane_id));
-    let _ = tab.toggle_pane_embed_or_floating_for_pane_id(pane_id, None);
-}
-
-#[test]
-pub fn toggle_pane_pinned_by_pane_id() {
-    let size = Size {
-        cols: 121,
-        rows: 20,
-    };
-    let mut tab = create_new_tab(size, true);
-    let pane_id = PaneId::Terminal(1);
-    assert!(tab.has_pane_with_pid(&pane_id));
-    tab.toggle_pane_pinned_by_pane_id(pane_id);
 }
 
 #[test]
@@ -17435,7 +16023,7 @@ pub fn scroll_up_nonexistent_pane_id_does_not_panic() {
         cols: 121,
         rows: 20,
     };
-    let mut tab = create_new_tab(size, true);
+    let mut tab = create_new_tab(size);
     let pane_id = PaneId::Terminal(999);
     assert!(!tab.has_pane_with_pid(&pane_id));
     tab.scroll_up_by_pane_id(pane_id);
@@ -17447,7 +16035,7 @@ pub fn rename_pane_sets_current_title() {
         cols: 121,
         rows: 20,
     };
-    let mut tab = create_new_tab(size, true);
+    let mut tab = create_new_tab(size);
     let pane_id = PaneId::Terminal(1);
     let _ = tab.rename_pane_by_pane_id(pane_id, "flame".as_bytes().to_vec());
     let pane = tab.get_pane_with_id(pane_id).unwrap();
@@ -17460,7 +16048,7 @@ pub fn rename_pane_replaces_existing_name() {
         cols: 121,
         rows: 20,
     };
-    let mut tab = create_new_tab(size, true);
+    let mut tab = create_new_tab(size);
     let pane_id = PaneId::Terminal(1);
     let _ = tab.rename_pane_by_pane_id(pane_id, "flame".as_bytes().to_vec());
     let _ = tab.rename_pane_by_pane_id(pane_id, "spark".as_bytes().to_vec());
@@ -17474,7 +16062,7 @@ pub fn rename_pane_to_empty_clears_name() {
         cols: 121,
         rows: 20,
     };
-    let mut tab = create_new_tab(size, true);
+    let mut tab = create_new_tab(size);
     let pane_id = PaneId::Terminal(1);
     let _ = tab.rename_pane_by_pane_id(pane_id, "flame".as_bytes().to_vec());
     let _ = tab.rename_pane_by_pane_id(pane_id, "".as_bytes().to_vec());
@@ -17489,7 +16077,7 @@ pub fn rename_pane_single_char() {
         cols: 121,
         rows: 20,
     };
-    let mut tab = create_new_tab(size, true);
+    let mut tab = create_new_tab(size);
     let pane_id = PaneId::Terminal(1);
     let _ = tab.rename_pane_by_pane_id(pane_id, "x".as_bytes().to_vec());
     let pane = tab.get_pane_with_id(pane_id).unwrap();
@@ -17502,7 +16090,7 @@ pub fn rename_pane_with_spaces() {
         cols: 121,
         rows: 20,
     };
-    let mut tab = create_new_tab(size, true);
+    let mut tab = create_new_tab(size);
     let pane_id = PaneId::Terminal(1);
     let _ = tab.rename_pane_by_pane_id(pane_id, "my pane".as_bytes().to_vec());
     let pane = tab.get_pane_with_id(pane_id).unwrap();
@@ -17515,7 +16103,7 @@ pub fn rename_pane_with_special_chars() {
         cols: 121,
         rows: 20,
     };
-    let mut tab = create_new_tab(size, true);
+    let mut tab = create_new_tab(size);
     let pane_id = PaneId::Terminal(1);
     let _ = tab.rename_pane_by_pane_id(pane_id, "pane#1 (dev)".as_bytes().to_vec());
     let pane = tab.get_pane_with_id(pane_id).unwrap();
@@ -17528,7 +16116,7 @@ pub fn named_pane_not_overridden_by_osc_title() {
         cols: 121,
         rows: 20,
     };
-    let mut tab = create_new_tab(size, true);
+    let mut tab = create_new_tab(size);
     let pane_id = PaneId::Terminal(1);
     let _ = tab.rename_pane_by_pane_id(pane_id, "flame".as_bytes().to_vec());
     // Simulate shell sending OSC 0 title
@@ -17544,7 +16132,7 @@ pub fn unnamed_pane_shows_osc_title() {
         cols: 121,
         rows: 20,
     };
-    let mut tab = create_new_tab(size, true);
+    let mut tab = create_new_tab(size);
     let pane_id = PaneId::Terminal(1);
     // Send OSC 0 title without renaming the pane
     let osc_title = b"\x1b]0;user@host: ~/code\x07";
@@ -17559,7 +16147,7 @@ pub fn clearing_the_osc_title_restores_the_previous_pane_title_and_tab_name() {
         cols: 121,
         rows: 20,
     };
-    let mut tab = create_new_tab(size, true);
+    let mut tab = create_new_tab(size);
     let pane_id = PaneId::Terminal(1);
     let title_before = tab.get_pane_with_id(pane_id).unwrap().current_title();
     let tab_name_before = tab.single_pane_tab_name();
@@ -17582,7 +16170,7 @@ pub fn undo_rename_clears_name() {
         cols: 121,
         rows: 20,
     };
-    let mut tab = create_new_tab(size, true);
+    let mut tab = create_new_tab(size);
     let pane_id = PaneId::Terminal(1);
     let title_before = tab.get_pane_with_id(pane_id).unwrap().current_title();
     let _ = tab.rename_pane_by_pane_id(pane_id, "flame".as_bytes().to_vec());
@@ -17597,7 +16185,7 @@ pub fn undo_rename_on_unnamed_pane_is_noop() {
         cols: 121,
         rows: 20,
     };
-    let mut tab = create_new_tab(size, true);
+    let mut tab = create_new_tab(size);
     let pane_id = PaneId::Terminal(1);
     let title_before = tab.get_pane_with_id(pane_id).unwrap().current_title();
     tab.undo_rename_pane_by_pane_id(pane_id);
@@ -17611,7 +16199,7 @@ pub fn interactive_rename_appends_to_empty_name() {
         cols: 121,
         rows: 20,
     };
-    let mut tab = create_new_tab(size, true);
+    let mut tab = create_new_tab(size);
     let client_id = 1;
     let _ = tab.update_active_pane_name(vec![b's'], client_id);
     let _ = tab.update_active_pane_name(vec![b'p'], client_id);
@@ -17628,12 +16216,12 @@ pub fn interactive_rename_appends_to_existing_name() {
         cols: 121,
         rows: 20,
     };
-    let mut tab = create_new_tab(size, true);
+    let mut tab = create_new_tab(size);
     let client_id = 1;
     let pane_id = PaneId::Terminal(1);
     let _ = tab.rename_pane_by_pane_id(pane_id, "flame".as_bytes().to_vec());
     // Simulate entering rename mode
-    if let Some(pane) = tab.get_active_pane_or_floating_pane_mut(client_id) {
+    if let Some(pane) = tab.get_active_pane_mut(client_id) {
         pane.store_pane_name();
     }
     let _ = tab.update_active_pane_name(vec![b's'], client_id);
@@ -17647,7 +16235,7 @@ pub fn interactive_rename_nul_clears_existing_name() {
         cols: 121,
         rows: 20,
     };
-    let mut tab = create_new_tab(size, true);
+    let mut tab = create_new_tab(size);
     let client_id = 1;
     let pane_id = PaneId::Terminal(1);
     let _ = tab.rename_pane_by_pane_id(pane_id, "flame".as_bytes().to_vec());
@@ -17666,7 +16254,7 @@ pub fn interactive_rename_sanitizes_other_control_characters() {
         cols: 121,
         rows: 20,
     };
-    let mut tab = create_new_tab(size, true);
+    let mut tab = create_new_tab(size);
     let client_id = 1;
     let pane_id = PaneId::Terminal(1);
     let _ = tab.rename_pane_by_pane_id(pane_id, "flame".as_bytes().to_vec());
@@ -17681,11 +16269,11 @@ pub fn interactive_rename_backspace_removes_chars() {
         cols: 121,
         rows: 20,
     };
-    let mut tab = create_new_tab(size, true);
+    let mut tab = create_new_tab(size);
     let client_id = 1;
     let pane_id = PaneId::Terminal(1);
     let _ = tab.rename_pane_by_pane_id(pane_id, "flame".as_bytes().to_vec());
-    if let Some(pane) = tab.get_active_pane_or_floating_pane_mut(client_id) {
+    if let Some(pane) = tab.get_active_pane_mut(client_id) {
         pane.store_pane_name();
     }
     // Backspace 3 times (DEL = 0x7F)
@@ -17702,11 +16290,11 @@ pub fn interactive_rename_backspace_all_then_retype() {
         cols: 121,
         rows: 20,
     };
-    let mut tab = create_new_tab(size, true);
+    let mut tab = create_new_tab(size);
     let client_id = 1;
     let pane_id = PaneId::Terminal(1);
     let _ = tab.rename_pane_by_pane_id(pane_id, "flame".as_bytes().to_vec());
-    if let Some(pane) = tab.get_active_pane_or_floating_pane_mut(client_id) {
+    if let Some(pane) = tab.get_active_pane_mut(client_id) {
         pane.store_pane_name();
     }
     // Backspace 5 times to clear "flame"
@@ -17727,12 +16315,12 @@ pub fn interactive_rename_esc_reverts() {
         cols: 121,
         rows: 20,
     };
-    let mut tab = create_new_tab(size, true);
+    let mut tab = create_new_tab(size);
     let client_id = 1;
     let pane_id = PaneId::Terminal(1);
     let _ = tab.rename_pane_by_pane_id(pane_id, "flame".as_bytes().to_vec());
     // Enter rename mode
-    if let Some(pane) = tab.get_active_pane_or_floating_pane_mut(client_id) {
+    if let Some(pane) = tab.get_active_pane_mut(client_id) {
         pane.store_pane_name();
     }
     // Type some chars
@@ -17750,12 +16338,12 @@ pub fn interactive_rename_esc_on_unnamed_stays_unnamed() {
         cols: 121,
         rows: 20,
     };
-    let mut tab = create_new_tab(size, true);
+    let mut tab = create_new_tab(size);
     let client_id = 1;
     let pane_id = PaneId::Terminal(1);
     let title_before = tab.get_pane_with_id(pane_id).unwrap().current_title();
     // Enter rename mode on unnamed pane
-    if let Some(pane) = tab.get_active_pane_or_floating_pane_mut(client_id) {
+    if let Some(pane) = tab.get_active_pane_mut(client_id) {
         pane.store_pane_name();
     }
     let _ = tab.update_active_pane_name(vec![b'a'], client_id);
@@ -17772,13 +16360,13 @@ pub fn cli_rename_then_interactive_esc_restores_cli_name() {
         cols: 121,
         rows: 20,
     };
-    let mut tab = create_new_tab(size, true);
+    let mut tab = create_new_tab(size);
     let client_id = 1;
     let pane_id = PaneId::Terminal(1);
     // CLI rename
     let _ = tab.rename_pane_by_pane_id(pane_id, "spark".as_bytes().to_vec());
     // Enter interactive rename mode
-    if let Some(pane) = tab.get_active_pane_or_floating_pane_mut(client_id) {
+    if let Some(pane) = tab.get_active_pane_mut(client_id) {
         pane.store_pane_name();
     }
     let _ = tab.update_active_pane_name(vec![b'!'], client_id);
@@ -17794,7 +16382,7 @@ pub fn cli_rename_then_undo_clears_to_fallback() {
         cols: 121,
         rows: 20,
     };
-    let mut tab = create_new_tab(size, true);
+    let mut tab = create_new_tab(size);
     let pane_id = PaneId::Terminal(1);
     let fallback_title = tab.get_pane_with_id(pane_id).unwrap().current_title();
     let _ = tab.rename_pane_by_pane_id(pane_id, "spark".as_bytes().to_vec());
@@ -17809,7 +16397,7 @@ pub fn cli_rename_active_pane_replaces_name() {
         cols: 121,
         rows: 20,
     };
-    let mut tab = create_new_tab(size, true);
+    let mut tab = create_new_tab(size);
     let client_id = 1;
     let pane_id = PaneId::Terminal(1);
     // Set initial name
@@ -17826,7 +16414,7 @@ pub fn cli_rename_active_pane_single_char() {
         cols: 121,
         rows: 20,
     };
-    let mut tab = create_new_tab(size, true);
+    let mut tab = create_new_tab(size);
     let client_id = 1;
     let pane_id = PaneId::Terminal(1);
     let _ = tab.rename_pane_by_pane_id(pane_id, "flame".as_bytes().to_vec());
@@ -17842,7 +16430,7 @@ pub fn cli_rename_active_pane_on_unnamed_pane() {
         cols: 121,
         rows: 20,
     };
-    let mut tab = create_new_tab(size, true);
+    let mut tab = create_new_tab(size);
     let client_id = 1;
     let pane_id = PaneId::Terminal(1);
     // Pane has no name — CLI rename should set it
@@ -17857,7 +16445,7 @@ pub fn cli_rename_active_pane_to_empty_clears_name() {
         cols: 121,
         rows: 20,
     };
-    let mut tab = create_new_tab(size, true);
+    let mut tab = create_new_tab(size);
     let client_id = 1;
     let pane_id = PaneId::Terminal(1);
     let fallback = tab.get_pane_with_id(pane_id).unwrap().current_title();
@@ -17874,13 +16462,13 @@ pub fn cli_rename_active_pane_then_interactive_esc_restores() {
         cols: 121,
         rows: 20,
     };
-    let mut tab = create_new_tab(size, true);
+    let mut tab = create_new_tab(size);
     let client_id = 1;
     let pane_id = PaneId::Terminal(1);
     // CLI rename
     let _ = tab.rename_active_pane("spark".as_bytes().to_vec(), client_id);
     // Enter interactive rename, type something
-    if let Some(pane) = tab.get_active_pane_or_floating_pane_mut(client_id) {
+    if let Some(pane) = tab.get_active_pane_mut(client_id) {
         pane.store_pane_name();
     }
     let _ = tab.update_active_pane_name(vec![b'!'], client_id);
@@ -17890,451 +16478,26 @@ pub fn cli_rename_active_pane_then_interactive_esc_restores() {
     assert_eq!(pane.current_title(), "spark");
 }
 
-fn install_pty_writer_capture(
-    tab: &mut Tab,
-) -> Receiver<(PtyWriteInstruction, zellij_utils::errors::ErrorContext)> {
-    let (tx, rx) = unbounded();
-    tab.senders
-        .replace_to_pty_writer(SenderWithContext::new(tx));
-    rx
-}
-
-fn drain_pty_writer(
-    rx: &Receiver<(PtyWriteInstruction, zellij_utils::errors::ErrorContext)>,
-) -> Vec<PtyWriteInstruction> {
-    let mut out = Vec::new();
-    while let Ok((msg, _ctx)) = rx.try_recv() {
-        out.push(msg);
-    }
-    out
-}
-
-#[test]
-pub fn scroll_terminal_up_forwards_sgr_when_pane_tracks_mouse() {
-    let size = Size {
-        cols: 121,
-        rows: 20,
-    };
-    let mut tab = create_new_tab(size, true);
-    let rx = install_pty_writer_capture(&mut tab);
-    tab.handle_pty_bytes(1, b"\x1b[?1000h\x1b[?1006h".to_vec())
-        .unwrap();
-
-    tab.scroll_terminal_up(1).unwrap();
-
-    let writes = drain_pty_writer(&rx);
-    assert!(!writes.is_empty(), "expected at least one pty write");
-    match &writes[0] {
-        PtyWriteInstruction::Write(bytes, terminal_id, _) => {
-            assert_eq!(*terminal_id, 1);
-            let s = String::from_utf8_lossy(bytes);
-            assert!(
-                s.starts_with("\u{1b}[<64;"),
-                "expected SGR wheel-up (button 64) prefix, got {s:?}"
-            );
-        },
-        other => panic!("expected PtyWriteInstruction::Write, got {other:?}"),
-    }
-}
-
-#[test]
-pub fn scroll_terminal_down_forwards_sgr_when_pane_tracks_mouse() {
-    let size = Size {
-        cols: 121,
-        rows: 20,
-    };
-    let mut tab = create_new_tab(size, true);
-    let rx = install_pty_writer_capture(&mut tab);
-    tab.handle_pty_bytes(1, b"\x1b[?1000h\x1b[?1006h".to_vec())
-        .unwrap();
-
-    tab.scroll_terminal_down(1).unwrap();
-
-    let writes = drain_pty_writer(&rx);
-    assert!(!writes.is_empty(), "expected at least one pty write");
-    match &writes[0] {
-        PtyWriteInstruction::Write(bytes, terminal_id, _) => {
-            assert_eq!(*terminal_id, 1);
-            let s = String::from_utf8_lossy(bytes);
-            assert!(
-                s.starts_with("\u{1b}[<65;"),
-                "expected SGR wheel-down (button 65) prefix, got {s:?}"
-            );
-        },
-        other => panic!("expected PtyWriteInstruction::Write, got {other:?}"),
-    }
-}
-
-#[test]
-pub fn scroll_terminal_up_emits_arrow_up_in_alt_mode_without_mouse() {
-    let size = Size {
-        cols: 121,
-        rows: 20,
-    };
-    let mut tab = create_new_tab(size, true);
-    let rx = install_pty_writer_capture(&mut tab);
-    tab.handle_pty_bytes(1, b"\x1b[?1049h".to_vec()).unwrap();
-
-    tab.scroll_terminal_up(1).unwrap();
-
-    let writes = drain_pty_writer(&rx);
-    assert!(!writes.is_empty(), "expected at least one pty write");
-    match &writes[0] {
-        PtyWriteInstruction::Write(bytes, terminal_id, _) => {
-            assert_eq!(*terminal_id, 1);
-            assert_eq!(bytes.as_slice(), b"\x1b[A");
-        },
-        other => panic!("expected PtyWriteInstruction::Write, got {other:?}"),
-    }
-}
-
-#[test]
-pub fn scroll_terminal_down_emits_arrow_down_in_alt_mode_without_mouse() {
-    let size = Size {
-        cols: 121,
-        rows: 20,
-    };
-    let mut tab = create_new_tab(size, true);
-    let rx = install_pty_writer_capture(&mut tab);
-    tab.handle_pty_bytes(1, b"\x1b[?1049h".to_vec()).unwrap();
-
-    tab.scroll_terminal_down(1).unwrap();
-
-    let writes = drain_pty_writer(&rx);
-    assert!(!writes.is_empty(), "expected at least one pty write");
-    match &writes[0] {
-        PtyWriteInstruction::Write(bytes, terminal_id, _) => {
-            assert_eq!(*terminal_id, 1);
-            assert_eq!(bytes.as_slice(), b"\x1b[B");
-        },
-        other => panic!("expected PtyWriteInstruction::Write, got {other:?}"),
-    }
-}
-
-#[test]
-pub fn scroll_terminal_up_walks_scrollback_in_regular_mode_no_pty_write() {
-    let size = Size {
-        cols: 121,
-        rows: 20,
-    };
-    let mut tab = create_new_tab(size, true);
-    let rx = install_pty_writer_capture(&mut tab);
-
-    tab.scroll_terminal_up(1).unwrap();
-
-    let writes = drain_pty_writer(&rx);
-    assert!(
-        writes.is_empty(),
-        "expected no pty writes in regular mode, got {writes:?}"
-    );
-}
-
-#[test]
-pub fn scroll_terminal_down_walks_scrollback_in_regular_mode_no_pty_write() {
-    let size = Size {
-        cols: 121,
-        rows: 20,
-    };
-    let mut tab = create_new_tab(size, true);
-    let rx = install_pty_writer_capture(&mut tab);
-
-    tab.scroll_terminal_down(1).unwrap();
-
-    let writes = drain_pty_writer(&rx);
-    assert!(
-        writes.is_empty(),
-        "expected no pty writes in regular mode, got {writes:?}"
-    );
-}
-
-#[test]
-pub fn scroll_terminal_up_nonexistent_pane_id_is_a_noop() {
-    let size = Size {
-        cols: 121,
-        rows: 20,
-    };
-    let mut tab = create_new_tab(size, true);
-    let rx = install_pty_writer_capture(&mut tab);
-
-    tab.scroll_terminal_up(999).unwrap();
-
-    let writes = drain_pty_writer(&rx);
-    assert!(writes.is_empty());
-}
-
-#[test]
-pub fn scroll_terminal_down_nonexistent_pane_id_is_a_noop() {
-    let size = Size {
-        cols: 121,
-        rows: 20,
-    };
-    let mut tab = create_new_tab(size, true);
-    let rx = install_pty_writer_capture(&mut tab);
-
-    tab.scroll_terminal_down(999).unwrap();
-
-    let writes = drain_pty_writer(&rx);
-    assert!(writes.is_empty());
-}
-
-fn plugin_is_shown(tab: &Tab, plugin_id: u32) -> bool {
-    tab.shown_plugin_ids().contains(&plugin_id)
-}
-
-#[test]
-fn a_floating_plugin_pane_is_not_shown_while_its_tab_is_hidden() {
-    let (mut tab, _plugin_receiver) = tab_with_floating_plugin_pane(1);
-    assert!(plugin_is_shown(&tab, 1));
-
-    tab.visible(false).unwrap();
-
-    assert!(!plugin_is_shown(&tab, 1));
-    assert!(tab.all_plugin_ids().contains(&1));
-}
-
-#[test]
-fn a_plugin_pane_is_not_shown_once_its_tab_has_no_clients() {
-    let (mut tab, _plugin_receiver) = tab_with_floating_plugin_pane(1);
-
-    tab.remove_client(1);
-
-    assert!(!plugin_is_shown(&tab, 1));
-}
-
-fn tab_with_floating_plugin_pane(
-    plugin_pid: u32,
-) -> (Tab, Receiver<(PluginInstruction, ErrorContext)>) {
-    let size = Size {
-        cols: 121,
-        rows: 20,
-    };
-    let (mut tab, plugin_receiver) = create_new_tab_with_plugin_receiver(size, true);
-    tab.new_pane(
-        PaneId::Plugin(plugin_pid),
-        None,
-        None,
-        false,
-        true,
-        NewPanePlacement::Floating(None),
-        Some(1),
-        None,
-    )
-    .unwrap();
-    (tab, plugin_receiver)
-}
-
-#[test]
-fn horizontal_scroll_over_a_plugin_pane_is_sent_to_the_plugin_in_the_same_direction() {
-    let (mut tab, plugin_receiver) = tab_with_floating_plugin_pane(1);
-    let plugin_pane = tab.get_pane_with_id(PaneId::Plugin(1)).unwrap();
-    let position = Position::new(
-        (plugin_pane.get_content_y() + 1) as i32,
-        (plugin_pane.get_content_x() + 1) as u16,
-    );
-    while plugin_receiver.try_recv().is_ok() {}
-
-    tab.handle_mouse_event(
-        &zellij_utils::input::mouse::MouseEvent::new_scroll_left_event(position),
-        1,
-    )
-    .unwrap();
-    tab.handle_mouse_event(
-        &zellij_utils::input::mouse::MouseEvent::new_scroll_right_event(position),
-        1,
-    )
-    .unwrap();
-
-    let mut horizontal_scroll_events = vec![];
-    while let Ok((instruction, _)) = plugin_receiver.try_recv() {
-        if let PluginInstruction::Update(updates) = instruction {
-            for (pid, _client_id, event) in updates {
-                if let Event::Mouse(
-                    mouse @ (zellij_utils::data::Mouse::ScrollLeft(_)
-                    | zellij_utils::data::Mouse::ScrollRight(_)),
-                ) = event
-                {
-                    horizontal_scroll_events.push((pid, mouse));
-                }
-            }
-        }
-    }
-    assert_eq!(
-        horizontal_scroll_events,
-        vec![
-            (Some(1), zellij_utils::data::Mouse::ScrollLeft(4)),
-            (Some(1), zellij_utils::data::Mouse::ScrollRight(4)),
-        ]
-    );
-}
-
-#[test]
-fn a_floating_plugin_pane_is_not_shown_while_the_floating_surface_is_hidden() {
-    let (mut tab, _plugin_receiver) = tab_with_floating_plugin_pane(1);
-
-    tab.hide_floating_panes();
-    assert!(!plugin_is_shown(&tab, 1));
-
-    tab.show_floating_panes();
-    assert!(plugin_is_shown(&tab, 1));
-}
-
-#[test]
-fn showing_the_floating_surface_in_a_hidden_tab_does_not_show_its_plugins() {
-    let (mut tab, _plugin_receiver) = tab_with_floating_plugin_pane(1);
-    tab.visible(false).unwrap();
-
-    tab.hide_floating_panes();
-    tab.show_floating_panes();
-
-    assert!(!plugin_is_shown(&tab, 1));
-}
-
-#[test]
-fn floating_plugin_panes_are_not_shown_again_when_their_tab_returns_with_the_surface_hidden() {
-    let (mut tab, _plugin_receiver) = tab_with_floating_plugin_pane(1);
-    tab.hide_floating_panes();
-    tab.visible(false).unwrap();
-
-    tab.visible(true).unwrap();
-
-    assert!(!plugin_is_shown(&tab, 1));
-}
-
-fn add_tiled_plugin_pane(tab: &mut Tab, plugin_id: u32) {
-    tab.new_pane(
-        PaneId::Plugin(plugin_id),
-        None,
-        None,
-        false,
-        true,
-        NewPanePlacement::Tiled {
-            direction: None,
-            borderless: None,
-            border_style: None,
-        },
-        Some(1),
-        None,
-    )
-    .unwrap();
-}
-
-#[test]
-fn a_tiled_plugin_pane_behind_a_fullscreen_pane_is_not_shown() {
-    let size = Size {
-        cols: 121,
-        rows: 20,
-    };
-    let (mut tab, _plugin_receiver) = create_new_tab_with_plugin_receiver(size, true);
-    add_tiled_plugin_pane(&mut tab, 2);
-    assert!(plugin_is_shown(&tab, 2));
-
-    tab.toggle_pane_fullscreen(PaneId::Terminal(1));
-    assert!(!plugin_is_shown(&tab, 2));
-
-    tab.toggle_pane_fullscreen(PaneId::Terminal(1));
-    assert!(plugin_is_shown(&tab, 2));
-}
-
-#[test]
-fn a_fullscreen_floating_pane_hides_the_other_floating_and_tiled_plugin_panes() {
-    let (mut tab, _plugin_receiver) = tab_with_floating_plugin_pane(1);
-    add_tiled_plugin_pane(&mut tab, 3);
-    tab.new_pane(
-        PaneId::Plugin(2),
-        None,
-        None,
-        false,
-        true,
-        NewPanePlacement::Floating(None),
-        Some(1),
-        None,
-    )
-    .unwrap();
-    assert!(plugin_is_shown(&tab, 1));
-    assert!(plugin_is_shown(&tab, 2));
-
-    tab.toggle_pane_fullscreen(PaneId::Plugin(2));
-
-    assert!(plugin_is_shown(&tab, 2));
-    assert!(!plugin_is_shown(&tab, 1));
-    assert!(!plugin_is_shown(&tab, 3));
-}
-
-#[test]
-fn a_suppressed_plugin_pane_is_not_shown() {
-    let (mut tab, _plugin_receiver) = tab_with_floating_plugin_pane(1);
-
-    tab.suppress_pane(PaneId::Plugin(1), Some(1));
-
-    assert!(!plugin_is_shown(&tab, 1));
-    assert!(tab.all_plugin_ids().contains(&1));
-}
-
-#[test]
-fn suppressed_plugin_panes_get_mode_updates_but_are_not_visible() {
-    let (mut tab, plugin_receiver) = tab_with_floating_plugin_pane(1);
-    tab.suppress_pane(PaneId::Plugin(1), Some(1));
-    while plugin_receiver.try_recv().is_ok() {}
-
-    tab.update_input_modes().unwrap();
-
-    let mut got_mode_update = false;
-    while let Ok((instruction, _)) = plugin_receiver.try_recv() {
-        if let PluginInstruction::Update(updates) = instruction {
-            for (pid, _client_id, event) in updates {
-                if pid == Some(1) && matches!(event, Event::ModeUpdate(..)) {
-                    got_mode_update = true;
-                }
-            }
-        }
-    }
-    assert!(
-        got_mode_update,
-        "a suppressed plugin should still receive ModeUpdate so it can show itself again"
-    );
-    assert!(
-        !tab.get_plugin_ids().contains(&1),
-        "a suppressed plugin should not count as visible, since render targeting uses get_plugin_ids"
-    );
-    assert!(tab.get_plugin_ids_including_suppressed().contains(&1));
-}
-
 struct TabReceivers {
     pty: Receiver<(PtyInstruction, ErrorContext)>,
-    plugin: Receiver<(PluginInstruction, ErrorContext)>,
     pty_writer: Receiver<(PtyWriteInstruction, ErrorContext)>,
     _screen: Receiver<(ScreenInstruction, ErrorContext)>,
     _server: Receiver<(ServerInstruction, ErrorContext)>,
     _background_jobs: Receiver<(BackgroundJob, ErrorContext)>,
 }
 
-fn create_new_tab_with_receivers(
-    size: Size,
-    stacked_pane_list: bool,
-    should_silently_fail: bool,
-) -> (Tab, TabReceivers) {
-    let (mut tab, receivers) =
-        create_tab_with_receivers_without_layout(size, stacked_pane_list, should_silently_fail);
-    tab.apply_layout(
-        TiledPaneLayout::default(),
-        vec![],
-        vec![(1, None)],
-        vec![],
-        HashMap::new(),
-        1,
-        None,
-    )
-    .unwrap();
+fn create_new_tab_with_receivers(size: Size, should_silently_fail: bool) -> (Tab, TabReceivers) {
+    let (mut tab, receivers) = create_tab_with_receivers_without_layout(size, should_silently_fail);
+    tab.apply_layout(TiledPaneLayout::default(), vec![(1, None)], 1, None)
+        .unwrap();
     (tab, receivers)
 }
 
 fn create_tab_with_receivers_without_layout(
     size: Size,
-    stacked_pane_list: bool,
     should_silently_fail: bool,
 ) -> (Tab, TabReceivers) {
     let (to_pty, pty): ChannelWithContext<PtyInstruction> = unbounded();
-    let (to_plugin, plugin): ChannelWithContext<PluginInstruction> = unbounded();
     let (to_pty_writer, pty_writer): ChannelWithContext<PtyWriteInstruction> = unbounded();
     let (to_screen, screen): ChannelWithContext<ScreenInstruction> = unbounded();
     let (to_server, server): ChannelWithContext<ServerInstruction> = unbounded();
@@ -18343,66 +16506,16 @@ fn create_tab_with_receivers_without_layout(
         to_screen: Some(SenderWithContext::new(to_screen)),
         to_screen_priority: None,
         to_pty: Some(SenderWithContext::new(to_pty)),
-        to_plugin: Some(SenderWithContext::new(to_plugin)),
         to_server: Some(SenderWithContext::new(to_server)),
         to_pty_writer: Some(SenderWithContext::new(to_pty_writer)),
         to_background_jobs: Some(SenderWithContext::new(to_background_jobs)),
         should_silently_fail,
     };
-    let client_id = 1;
-    let mut connected_clients = HashMap::new();
-    connected_clients.insert(client_id, false);
-    let tab = Tab::new(
-        0,
-        0,
-        String::new(),
-        size,
-        Rc::new(RefCell::new(None)),
-        Rc::new(RefCell::new(true)),
-        Rc::new(RefCell::new(stacked_pane_list)),
-        Default::default(),
-        Rc::new(RefCell::new(SixelImageStore::default())),
-        Rc::new(RefCell::new(KittyImageStore::default())),
-        Box::new(FakeInputOutput {}),
-        senders,
-        None,
-        Style::default(),
-        ModeInfo::default(),
-        PaneFrameStyle::Full,
-        true,
-        Rc::new(RefCell::new(connected_clients)),
-        Rc::new(RefCell::new(HashMap::new())),
-        true,
-        Some(client_id),
-        CopyOptions::default(),
-        Rc::new(RefCell::new(Palette::default())),
-        Rc::new(RefCell::new(HashMap::new())),
-        (vec![], vec![]),
-        PathBuf::from("my_default_shell"),
-        false,
-        true,
-        true,
-        true,
-        false,
-        None,
-        false,
-        WebSharing::Off,
-        Rc::new(RefCell::new(PaneGroups::new(ThreadSenders::default()))),
-        Rc::new(RefCell::new(HashMap::new())),
-        true,
-        true,
-        true,
-        true,
-        false,
-        false,
-        IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)),
-        8080,
-    );
+    let tab = new_test_tab(size, Rc::new(RefCell::new(None)), senders);
     (
         tab,
         TabReceivers {
             pty,
-            plugin,
             pty_writer,
             _screen: screen,
             _server: server,
@@ -18419,23 +16532,6 @@ fn closed_pane_ids(receivers: &TabReceivers) -> Vec<PaneId> {
             PtyInstruction::ClosePane(pane_id, _)
             | PtyInstruction::ClosePaneThatWasNotCreated(pane_id, _) => Some(pane_id),
             _ => None,
-        })
-        .collect()
-}
-
-fn pane_closed_events(receivers: &TabReceivers) -> Vec<zellij_utils::data::PaneId> {
-    receivers
-        .plugin
-        .try_iter()
-        .flat_map(|(instruction, _)| match instruction {
-            PluginInstruction::Update(events) => events
-                .into_iter()
-                .filter_map(|(_, _, event)| match event {
-                    Event::PaneClosed(pane_id) => Some(pane_id),
-                    _ => None,
-                })
-                .collect::<Vec<_>>(),
-            _ => vec![],
         })
         .collect()
 }
@@ -18483,7 +16579,7 @@ fn detached_terminal_pane(id: u32) -> Box<dyn Pane> {
         cols: 121,
         rows: 20,
     };
-    let mut donor_tab = create_new_tab(size, true);
+    let mut donor_tab = create_new_tab(size);
     new_tiled_pane_in_tab(&mut donor_tab, id);
     donor_tab
         .tiled_panes
@@ -18496,7 +16592,7 @@ fn tab_with_three_panes() -> Tab {
         cols: 121,
         rows: 20,
     };
-    let mut tab = create_new_tab(size, false);
+    let mut tab = create_new_tab(size);
     new_tiled_pane_in_tab(&mut tab, 2);
     new_tiled_pane_in_tab(&mut tab, 3);
     tab
@@ -18510,53 +16606,12 @@ fn focused_tiled_pane_exists(tab: &Tab, client_id: ClientId) -> bool {
 }
 
 #[test]
-pub fn hiding_a_focused_pane_in_a_stack_list_moves_absent_clients_to_the_visible_pane() {
-    let size = Size {
-        cols: 121,
-        rows: 40,
-    };
-    let (mut tab, _receivers) = create_new_tab_with_receivers(size, true, true);
-    new_tiled_pane_in_tab(&mut tab, 2);
-    assert_eq!(
-        tab.tiled_panes.focused_pane_id(1),
-        Some(PaneId::Terminal(2))
-    );
-    tab.remove_client(1);
-    tab.new_pane(
-        PaneId::Terminal(3),
-        None,
-        None,
-        false,
-        false,
-        NewPanePlacement::Stacked {
-            pane_id_to_stack_under: Some(zellij_utils::data::PaneId::Terminal(2)),
-            borderless: None,
-            border_style: None,
-        },
-        None,
-        None,
-    )
-    .unwrap();
-    assert!(
-        !tab.tiled_panes.panes_contain(&PaneId::Terminal(2)),
-        "the previously focused pane is now a hidden member of the stack list"
-    );
-    assert!(
-        focused_tiled_pane_exists(&tab, 1),
-        "the absent client's focus was moved to the visible member of the stack list"
-    );
-    tab.add_client(1, None).unwrap();
-    tab.focus_pane_on_edge(Direction::Left, 1);
-    assert!(focused_tiled_pane_exists(&tab, 1));
-}
-
-#[test]
 pub fn returning_client_with_focus_on_a_removed_pane_is_moved_to_an_existing_pane() {
     let size = Size {
         cols: 121,
         rows: 20,
     };
-    let mut tab = create_new_tab(size, false);
+    let mut tab = create_new_tab(size);
     new_tiled_pane_in_tab(&mut tab, 2);
     tab.remove_client(1);
     tab.tiled_panes.extract_pane(PaneId::Terminal(2));
@@ -18575,7 +16630,7 @@ pub fn new_client_is_not_focused_on_a_remembered_pane_that_was_closed() {
         cols: 121,
         rows: 20,
     };
-    let mut tab = create_new_tab(size, false);
+    let mut tab = create_new_tab(size);
     new_tiled_pane_in_tab(&mut tab, 2);
     tab.remove_client(1);
     tab.close_pane(PaneId::Terminal(2), false, None);
@@ -18587,42 +16642,12 @@ pub fn new_client_is_not_focused_on_a_remembered_pane_that_was_closed() {
 }
 
 #[test]
-pub fn focus_commands_do_not_crash_when_only_floating_panes_are_selectable() {
-    let size = Size {
-        cols: 121,
-        rows: 20,
-    };
-    let mut tab = create_new_tab(size, false);
-    tab.new_pane(
-        PaneId::Terminal(2),
-        None,
-        None,
-        false,
-        true,
-        NewPanePlacement::Floating(None),
-        Some(1),
-        None,
-    )
-    .unwrap();
-    tab.hide_floating_panes();
-    tab.set_pane_selectable(PaneId::Terminal(1), false);
-    assert_eq!(tab.tiled_panes.focused_pane_id(1), None);
-    tab.focus_pane_on_edge(Direction::Left, 1);
-    tab.focus_next_pane(1);
-    tab.focus_previous_pane(1);
-    tab.focus_last_pane(1);
-    tab.move_active_pane(1);
-    tab.move_active_pane_backwards(1);
-    assert_eq!(tab.tiled_panes.focused_pane_id(1), None);
-}
-
-#[test]
 pub fn replacing_a_missing_pane_does_not_point_clients_at_the_replacement() {
     let size = Size {
         cols: 121,
         rows: 20,
     };
-    let mut tab = create_new_tab(size, false);
+    let mut tab = create_new_tab(size);
     new_tiled_pane_in_tab(&mut tab, 2);
     tab.tiled_panes.extract_pane(PaneId::Terminal(2));
     let unplaced = tab
@@ -18645,7 +16670,7 @@ pub fn failing_to_focus_a_pane_does_not_change_the_last_focused_pane() {
         cols: 121,
         rows: 20,
     };
-    let mut tab = create_new_tab(size, false);
+    let mut tab = create_new_tab(size);
     new_tiled_pane_in_tab(&mut tab, 2);
     assert_eq!(
         tab.tiled_panes.get_last_pane_id(1),
@@ -18721,12 +16746,11 @@ pub fn moving_a_missing_pane_does_not_crash_or_change_the_layout() {
         .map(|p| p.position_and_size())
         .collect();
     let missing = PaneId::Terminal(99);
-    tab.move_pane(missing);
-    tab.move_pane_down(missing);
-    tab.move_pane_up(missing);
-    tab.move_pane_left(missing);
-    tab.move_pane_right(missing);
-    tab.tiled_panes.switch_active_pane_with(missing);
+    tab.move_pane_by_pane_id(missing, None);
+    tab.move_pane_by_pane_id(missing, Some(Direction::Down));
+    tab.move_pane_by_pane_id(missing, Some(Direction::Up));
+    tab.move_pane_by_pane_id(missing, Some(Direction::Left));
+    tab.move_pane_by_pane_id(missing, Some(Direction::Right));
     let geoms_after: Vec<PaneGeom> = tab
         .tiled_panes
         .panes
@@ -18742,20 +16766,17 @@ pub fn moving_panes_when_resize_messages_cannot_be_sent_still_swaps_them() {
         cols: 121,
         rows: 20,
     };
-    let (mut tab, receivers) = create_new_tab_with_receivers(size, false, false);
+    let (mut tab, receivers) = create_new_tab_with_receivers(size, false);
     tab.vertical_split(PaneId::Terminal(2), None, 1, None, None)
         .unwrap();
-    let TabReceivers {
-        pty_writer, plugin, ..
-    } = receivers;
+    let TabReceivers { pty_writer, .. } = receivers;
     drop(pty_writer);
-    drop(plugin);
     let left_geom_before = tab
         .tiled_panes
         .get_pane(PaneId::Terminal(1))
         .unwrap()
         .position_and_size();
-    tab.move_pane_right(PaneId::Terminal(1));
+    tab.tiled_panes.move_pane_right(PaneId::Terminal(1));
     assert_ne!(
         tab.tiled_panes
             .get_pane(PaneId::Terminal(1))
@@ -18764,86 +16785,15 @@ pub fn moving_panes_when_resize_messages_cannot_be_sent_still_swaps_them() {
         left_geom_before,
         "the pane was moved even though its pty could not be told about the new size"
     );
-    tab.move_pane_left(PaneId::Terminal(1));
-    tab.move_pane(PaneId::Terminal(1));
-    tab.tiled_panes.switch_active_pane_with(PaneId::Terminal(2));
+    tab.tiled_panes.move_pane_left(PaneId::Terminal(1));
+    tab.tiled_panes.move_pane(false, PaneId::Terminal(1));
     assert_eq!(tab.tiled_panes.panes.len(), 2);
-}
-
-#[test]
-pub fn stacked_moves_when_resize_messages_cannot_be_sent_do_not_crash() {
-    let size = Size {
-        cols: 121,
-        rows: 20,
-    };
-    let (mut tab, receivers) = create_new_tab_with_receivers(size, false, false);
-    tab.new_pane(
-        PaneId::Terminal(2),
-        None,
-        None,
-        false,
-        true,
-        NewPanePlacement::Stacked {
-            pane_id_to_stack_under: None,
-            borderless: None,
-            border_style: None,
-        },
-        Some(1),
-        None,
-    )
-    .unwrap();
-    let TabReceivers {
-        pty_writer, plugin, ..
-    } = receivers;
-    drop(pty_writer);
-    drop(plugin);
-    tab.move_pane_up(PaneId::Terminal(2));
-    tab.move_pane_down(PaneId::Terminal(1));
-    tab.resize(
-        1,
-        ResizeStrategy::new(Resize::Decrease, Some(Direction::Up)),
-    )
-    .non_fatal();
-    tab.resize(
-        1,
-        ResizeStrategy::new(Resize::Increase, Some(Direction::Down)),
-    )
-    .non_fatal();
-    assert_eq!(tab.tiled_panes.panes.len(), 2);
-}
-
-#[test]
-pub fn leaving_fullscreen_after_a_hidden_pane_was_replaced_does_not_crash() {
-    let size = Size {
-        cols: 121,
-        rows: 20,
-    };
-    let mut tab = create_new_tab(size, false);
-    new_tiled_pane_in_tab(&mut tab, 2);
-    tab.focus_pane_with_id(PaneId::Terminal(1), false, false, 1)
-        .unwrap();
-    tab.toggle_active_pane_fullscreen(1);
-    assert!(tab.tiled_panes.fullscreen_is_active());
-    assert!(tab.tiled_panes.panes_to_hide_contains(PaneId::Terminal(2)));
-    tab.suppress_pane_and_replace_with_other_pane(
-        PaneId::Terminal(2),
-        detached_terminal_pane(3),
-        None,
-    );
-    assert!(
-        tab.tiled_panes.panes_to_hide_contains(PaneId::Terminal(3)),
-        "the replacement pane stays hidden behind the fullscreen pane"
-    );
-    assert!(!tab.tiled_panes.panes_to_hide_contains(PaneId::Terminal(2)));
-    tab.toggle_active_pane_fullscreen(1);
-    assert!(!tab.tiled_panes.fullscreen_is_active());
-    assert!(tab.tiled_panes.panes_contain(&PaneId::Terminal(3)));
 }
 
 #[test]
 pub fn new_pane_without_room_is_closed_and_reported_as_failed() {
     let size = Size { cols: 8, rows: 4 };
-    let (mut tab, receivers) = create_new_tab_with_receivers(size, false, true);
+    let (mut tab, receivers) = create_new_tab_with_receivers(size, true);
     let (completion, completion_receiver) = completion_and_receiver();
     tab.new_pane(
         PaneId::Terminal(2),
@@ -18858,10 +16808,6 @@ pub fn new_pane_without_room_is_closed_and_reported_as_failed() {
     .unwrap();
     assert!(!tab.has_pane_with_pid(&PaneId::Terminal(2)));
     assert_eq!(closed_pane_ids(&receivers), vec![PaneId::Terminal(2)]);
-    assert_eq!(
-        pane_closed_events(&receivers),
-        vec![zellij_utils::data::PaneId::Terminal(2)]
-    );
     assert_reported_as_not_created(completion_receiver, PaneNotCreatedReason::NoRoom);
     assert_eq!(
         tab.tiled_panes.get_last_pane_id(1),
@@ -18871,30 +16817,9 @@ pub fn new_pane_without_room_is_closed_and_reported_as_failed() {
 }
 
 #[test]
-pub fn new_floating_pane_without_room_is_closed() {
-    let size = Size { cols: 8, rows: 4 };
-    let (mut tab, receivers) = create_new_tab_with_receivers(size, false, true);
-    let (completion, completion_receiver) = completion_and_receiver();
-    tab.new_pane(
-        PaneId::Terminal(2),
-        None,
-        None,
-        false,
-        true,
-        NewPanePlacement::Floating(None),
-        Some(1),
-        Some(completion),
-    )
-    .unwrap();
-    assert!(!tab.has_pane_with_pid(&PaneId::Terminal(2)));
-    assert_eq!(closed_pane_ids(&receivers), vec![PaneId::Terminal(2)]);
-    assert_reported_as_not_created(completion_receiver, PaneNotCreatedReason::NoRoom);
-}
-
-#[test]
 pub fn split_without_room_is_closed_and_reported_as_failed() {
     let size = Size { cols: 121, rows: 4 };
-    let (mut tab, receivers) = create_new_tab_with_receivers(size, false, true);
+    let (mut tab, receivers) = create_new_tab_with_receivers(size, true);
     let (completion, completion_receiver) = completion_and_receiver();
     tab.horizontal_split(PaneId::Terminal(2), None, 1, Some(completion), None)
         .unwrap();
@@ -18904,67 +16829,12 @@ pub fn split_without_room_is_closed_and_reported_as_failed() {
 }
 
 #[test]
-pub fn split_while_floating_panes_are_visible_is_closed() {
-    let size = Size {
-        cols: 121,
-        rows: 20,
-    };
-    let (mut tab, receivers) = create_new_tab_with_receivers(size, false, true);
-    tab.new_pane(
-        PaneId::Terminal(2),
-        None,
-        None,
-        false,
-        true,
-        NewPanePlacement::Floating(None),
-        Some(1),
-        None,
-    )
-    .unwrap();
-    let (completion, completion_receiver) = completion_and_receiver();
-    tab.vertical_split(PaneId::Terminal(3), None, 1, Some(completion), None)
-        .unwrap();
-    assert!(!tab.has_pane_with_pid(&PaneId::Terminal(3)));
-    assert_eq!(closed_pane_ids(&receivers), vec![PaneId::Terminal(3)]);
-    assert_reported_as_not_created(
-        completion_receiver,
-        PaneNotCreatedReason::FloatingPanesVisible,
-    );
-}
-
-#[test]
-pub fn splitting_with_a_plugin_pane_closes_the_plugin() {
-    let size = Size {
-        cols: 121,
-        rows: 20,
-    };
-    let (mut tab, receivers) = create_new_tab_with_receivers(size, false, true);
-    tab.vertical_split(PaneId::Plugin(5), None, 1, None, None)
-        .unwrap();
-    tab.horizontal_split_of_pane_id(
-        PaneId::Plugin(6),
-        None,
-        None,
-        PaneId::Terminal(1),
-        None,
-        None,
-    )
-    .unwrap();
-    assert!(!tab.has_pane_with_pid(&PaneId::Plugin(5)));
-    assert!(!tab.has_pane_with_pid(&PaneId::Plugin(6)));
-    assert_eq!(
-        closed_pane_ids(&receivers),
-        vec![PaneId::Plugin(5), PaneId::Plugin(6)]
-    );
-}
-
-#[test]
 pub fn splitting_a_missing_pane_closes_the_new_pane() {
     let size = Size {
         cols: 121,
         rows: 20,
     };
-    let (mut tab, receivers) = create_new_tab_with_receivers(size, false, true);
+    let (mut tab, receivers) = create_new_tab_with_receivers(size, true);
     let (completion, completion_receiver) = completion_and_receiver();
     tab.vertical_split_of_pane_id(
         PaneId::Terminal(2),
@@ -18986,7 +16856,7 @@ pub fn splitting_a_missing_pane_closes_the_new_pane() {
 #[test]
 pub fn splitting_a_pane_without_room_closes_the_new_pane() {
     let size = Size { cols: 8, rows: 4 };
-    let (mut tab, receivers) = create_new_tab_with_receivers(size, false, true);
+    let (mut tab, receivers) = create_new_tab_with_receivers(size, true);
     let (completion, completion_receiver) = completion_and_receiver();
     tab.horizontal_split_of_pane_id(
         PaneId::Terminal(2),
@@ -19003,87 +16873,12 @@ pub fn splitting_a_pane_without_room_closes_the_new_pane() {
 }
 
 #[test]
-pub fn stacked_pane_without_a_target_is_closed() {
-    let size = Size {
-        cols: 121,
-        rows: 20,
-    };
-    let (mut tab, receivers) = create_new_tab_with_receivers(size, false, true);
-    let (completion, completion_receiver) = completion_and_receiver();
-    tab.new_pane(
-        PaneId::Terminal(2),
-        None,
-        None,
-        false,
-        true,
-        NewPanePlacement::Stacked {
-            pane_id_to_stack_under: None,
-            borderless: None,
-            border_style: None,
-        },
-        None,
-        Some(completion),
-    )
-    .unwrap();
-    assert!(!tab.has_pane_with_pid(&PaneId::Terminal(2)));
-    assert_eq!(closed_pane_ids(&receivers), vec![PaneId::Terminal(2)]);
-    assert_reported_as_not_created(
-        completion_receiver,
-        PaneNotCreatedReason::NoClientOrTargetPane,
-    );
-}
-
-#[test]
-pub fn stacked_pane_without_room_is_closed() {
-    let size = Size { cols: 8, rows: 4 };
-    let (mut tab, receivers) = create_new_tab_with_receivers(size, false, true);
-    let (completion, completion_receiver) = completion_and_receiver();
-    tab.new_pane(
-        PaneId::Terminal(2),
-        None,
-        None,
-        false,
-        true,
-        NewPanePlacement::Stacked {
-            pane_id_to_stack_under: Some(zellij_utils::data::PaneId::Terminal(1)),
-            borderless: None,
-            border_style: None,
-        },
-        Some(1),
-        Some(completion),
-    )
-    .unwrap();
-    assert!(!tab.has_pane_with_pid(&PaneId::Terminal(2)));
-    assert_eq!(closed_pane_ids(&receivers), vec![PaneId::Terminal(2)]);
-    assert_reported_as_not_created(completion_receiver, PaneNotCreatedReason::NoRoom);
-    let (completion, completion_receiver) = completion_and_receiver();
-    tab.new_pane(
-        PaneId::Terminal(3),
-        None,
-        None,
-        false,
-        true,
-        NewPanePlacement::Stacked {
-            pane_id_to_stack_under: None,
-            borderless: None,
-            border_style: None,
-        },
-        Some(1),
-        Some(completion),
-    )
-    .unwrap();
-    assert!(!tab.has_pane_with_pid(&PaneId::Terminal(3)));
-    assert_eq!(closed_pane_ids(&receivers), vec![PaneId::Terminal(3)]);
-    assert_reported_as_not_created(completion_receiver, PaneNotCreatedReason::NoRoom);
-}
-
-#[test]
 pub fn tiled_panes_hand_back_panes_they_could_not_place() {
     let size = Size {
         cols: 121,
         rows: 20,
     };
-    let mut tab = create_new_tab(size, true);
+    let mut tab = create_new_tab(size);
     let missing = PaneId::Terminal(99);
     assert!(tab
         .tiled_panes
@@ -19092,10 +16887,6 @@ pub fn tiled_panes_hand_back_panes_they_could_not_place() {
     assert!(tab
         .tiled_panes
         .split_pane_id_vertically(PaneId::Terminal(2), detached_terminal_pane(2), missing)
-        .is_some());
-    assert!(tab
-        .tiled_panes
-        .add_pane_to_stack_of_pane_id(PaneId::Terminal(2), detached_terminal_pane(2), missing)
         .is_some());
     tab.tiled_panes.clear_active_panes();
     assert!(tab
@@ -19106,25 +16897,13 @@ pub fn tiled_panes_hand_back_panes_they_could_not_place() {
         .tiled_panes
         .split_pane_vertically(PaneId::Terminal(2), detached_terminal_pane(2), 1)
         .is_some());
-    assert!(tab
-        .tiled_panes
-        .add_pane_to_stack_of_active_pane(PaneId::Terminal(2), detached_terminal_pane(2), 1)
-        .is_some());
     assert!(!tab.tiled_panes.panes_contain(&PaneId::Terminal(2)));
 
     let tiny = Size { cols: 8, rows: 4 };
-    let mut tiny_tab = create_new_tab(tiny, true);
+    let mut tiny_tab = create_new_tab(tiny);
     assert!(tiny_tab
         .tiled_panes
-        .insert_pane(PaneId::Terminal(2), detached_terminal_pane(2), Some(1))
-        .is_some());
-    assert!(tiny_tab
-        .tiled_panes
-        .insert_pane_without_relayout(PaneId::Terminal(2), detached_terminal_pane(2), None)
-        .is_some());
-    assert!(tiny_tab
-        .tiled_panes
-        .add_pane_to_stack(&PaneId::Terminal(1), detached_terminal_pane(2))
+        .insert_pane(PaneId::Terminal(2), detached_terminal_pane(2))
         .is_some());
 }
 
@@ -19143,100 +16922,12 @@ fn new_suppressed_pane_in_tab(tab: &mut Tab, id: u32) {
 }
 
 #[test]
-pub fn existing_pane_without_tiled_room_is_floated_instead_of_dropped() {
-    let size = Size { cols: 10, rows: 10 };
-    let (mut tab, receivers) = create_new_tab_with_receivers(size, false, true);
-    new_suppressed_pane_in_tab(&mut tab, 2);
-    tab.unsuppress_pane(PaneId::Terminal(2), false);
-    assert!(tab.floating_panes.panes_contain(&PaneId::Terminal(2)));
-    assert!(closed_pane_ids(&receivers).is_empty());
-}
-
-#[test]
-pub fn existing_pane_without_floating_room_is_tiled_instead_of_dropped() {
-    let size = Size { cols: 121, rows: 9 };
-    let (mut tab, receivers) = create_new_tab_with_receivers(size, false, true);
-    new_suppressed_pane_in_tab(&mut tab, 2);
-    tab.unsuppress_pane(PaneId::Terminal(2), true);
-    assert!(tab.tiled_panes.panes_contain(&PaneId::Terminal(2)));
-    assert!(closed_pane_ids(&receivers).is_empty());
-}
-
-#[test]
-pub fn existing_pane_without_any_room_stays_suppressed_instead_of_dropped() {
-    let size = Size { cols: 8, rows: 4 };
-    let (mut tab, receivers) = create_new_tab_with_receivers(size, false, true);
-    new_suppressed_pane_in_tab(&mut tab, 2);
-    tab.unsuppress_pane(PaneId::Terminal(2), false);
-    assert!(tab.has_pane_with_pid(&PaneId::Terminal(2)));
-    assert!(!tab.has_non_suppressed_pane_with_pid(&PaneId::Terminal(2)));
-    tab.unsuppress_pane(PaneId::Terminal(2), true);
-    assert!(tab.has_pane_with_pid(&PaneId::Terminal(2)));
-    assert!(closed_pane_ids(&receivers).is_empty());
-}
-
-#[test]
-pub fn stacking_onto_a_missing_pane_keeps_the_panes() {
-    let size = Size {
-        cols: 121,
-        rows: 20,
-    };
-    let mut tab = create_new_tab(size, true);
-    tab.stack_panes(PaneId::Terminal(99), vec![detached_terminal_pane(2)]);
-    assert!(tab.has_non_suppressed_pane_with_pid(&PaneId::Terminal(2)));
-}
-
-#[test]
-pub fn stacking_onto_a_full_stack_keeps_the_panes() {
-    let size = Size { cols: 121, rows: 9 };
-    let mut tab = create_new_tab(size, true);
-    tab.new_pane(
-        PaneId::Terminal(2),
-        None,
-        None,
-        false,
-        true,
-        NewPanePlacement::Stacked {
-            pane_id_to_stack_under: Some(zellij_utils::data::PaneId::Terminal(1)),
-            borderless: None,
-            border_style: None,
-        },
-        Some(1),
-        None,
-    )
-    .unwrap();
-    for id in 3..12 {
-        tab.stack_panes(PaneId::Terminal(1), vec![detached_terminal_pane(id)]);
-    }
-    for id in 2..12 {
-        assert!(
-            tab.has_pane_with_pid(&PaneId::Terminal(id)),
-            "pane {} was kept",
-            id
-        );
-    }
-}
-
-#[test]
 pub fn replacing_missing_panes_hands_the_replacement_back() {
     let size = Size {
         cols: 121,
         rows: 20,
     };
-    let mut tab = create_new_tab(size, false);
-    let missing = PaneId::Terminal(99);
-    let unplaced = tab
-        .floating_panes
-        .replace_pane(missing, detached_terminal_pane(2))
-        .err()
-        .expect("the replacement pane is handed back");
-    assert_eq!(unplaced.pid(), PaneId::Terminal(2));
-    let unplaced = tab
-        .floating_panes
-        .replace_active_pane(detached_terminal_pane(2), 1)
-        .err()
-        .expect("the replacement pane is handed back");
-    assert_eq!(unplaced.pid(), PaneId::Terminal(2));
+    let mut tab = create_new_tab(size);
     tab.tiled_panes.clear_active_panes();
     let unplaced = tab
         .tiled_panes
@@ -19248,49 +16939,16 @@ pub fn replacing_missing_panes_hands_the_replacement_back() {
 }
 
 #[test]
-pub fn replacing_a_floating_pane_keeps_its_stacking_order() {
-    let size = Size {
-        cols: 121,
-        rows: 20,
-    };
-    let mut tab = create_new_tab(size, false);
-    tab.new_pane(
-        PaneId::Terminal(2),
-        None,
-        None,
-        false,
-        true,
-        NewPanePlacement::Floating(None),
-        Some(1),
-        None,
-    )
-    .unwrap();
-    let removed = tab
-        .floating_panes
-        .replace_pane(PaneId::Terminal(2), detached_terminal_pane(3))
-        .ok()
-        .expect("the floating pane is replaced");
-    assert_eq!(removed.pid(), PaneId::Terminal(2));
-    assert!(tab.floating_panes.panes_contain(&PaneId::Terminal(3)));
-    assert_eq!(
-        tab.floating_panes.active_pane_id(1),
-        Some(PaneId::Terminal(3))
-    );
-}
-
-#[test]
 pub fn editor_pane_that_cannot_replace_its_target_is_closed() {
     let size = Size {
         cols: 121,
         rows: 20,
     };
-    let (mut tab, receivers) = create_new_tab_with_receivers(size, false, true);
+    let (mut tab, receivers) = create_new_tab_with_receivers(size, true);
     tab.replace_pane_with_editor_pane(PaneId::Terminal(5), PaneId::Terminal(99))
         .unwrap();
     new_suppressed_pane_in_tab(&mut tab, 2);
     tab.replace_pane_with_editor_pane(PaneId::Terminal(6), PaneId::Terminal(2))
-        .unwrap();
-    tab.replace_pane_with_editor_pane(PaneId::Plugin(7), PaneId::Terminal(1))
         .unwrap();
     tab.tiled_panes.clear_active_panes();
     tab.replace_active_pane_with_editor_pane(PaneId::Terminal(8), 1)
@@ -19298,7 +16956,6 @@ pub fn editor_pane_that_cannot_replace_its_target_is_closed() {
     for id in [
         PaneId::Terminal(5),
         PaneId::Terminal(6),
-        PaneId::Plugin(7),
         PaneId::Terminal(8),
     ] {
         assert!(!tab.has_pane_with_pid(&id));
@@ -19308,7 +16965,6 @@ pub fn editor_pane_that_cannot_replace_its_target_is_closed() {
         vec![
             PaneId::Terminal(5),
             PaneId::Terminal(6),
-            PaneId::Plugin(7),
             PaneId::Terminal(8)
         ]
     );
@@ -19322,7 +16978,7 @@ pub fn in_place_pane_that_cannot_replace_its_target_is_closed_and_reported_as_fa
         cols: 121,
         rows: 20,
     };
-    let (mut tab, receivers) = create_new_tab_with_receivers(size, false, true);
+    let (mut tab, receivers) = create_new_tab_with_receivers(size, true);
     let (completion, completion_receiver) = completion_and_receiver();
     tab.suppress_pane_and_replace_with_pid(
         PaneId::Terminal(99),
@@ -19333,102 +16989,12 @@ pub fn in_place_pane_that_cannot_replace_its_target_is_closed_and_reported_as_fa
         None,
     )
     .unwrap();
-    tab.suppress_pane_and_replace_with_pid(
-        PaneId::Terminal(99),
-        PaneId::Plugin(6),
-        false,
-        None,
-        None,
-        None,
-    )
-    .unwrap();
     assert!(!tab.has_pane_with_pid(&PaneId::Terminal(5)));
-    assert!(!tab.has_pane_with_pid(&PaneId::Plugin(6)));
-    assert_eq!(
-        closed_pane_ids(&receivers),
-        vec![PaneId::Terminal(5), PaneId::Plugin(6)]
-    );
+    assert_eq!(closed_pane_ids(&receivers), vec![PaneId::Terminal(5)]);
     assert_reported_as_not_created(
         completion_receiver,
         PaneNotCreatedReason::PaneToReplaceNotFound,
     );
-}
-
-#[test]
-pub fn in_place_plugin_that_closes_the_replaced_pane_closes_its_process() {
-    let size = Size {
-        cols: 121,
-        rows: 20,
-    };
-    let (mut tab, receivers) = create_new_tab_with_receivers(size, false, true);
-    tab.suppress_pane_and_replace_with_pid(
-        PaneId::Terminal(1),
-        PaneId::Plugin(6),
-        true,
-        None,
-        None,
-        None,
-    )
-    .unwrap();
-    assert!(tab.has_pane_with_pid(&PaneId::Plugin(6)));
-    assert!(!tab.has_pane_with_pid(&PaneId::Terminal(1)));
-    assert_eq!(closed_pane_ids(&receivers), vec![PaneId::Terminal(1)]);
-}
-
-#[test]
-pub fn existing_pane_that_cannot_replace_its_target_is_handed_back() {
-    let size = Size {
-        cols: 121,
-        rows: 20,
-    };
-    let (mut tab, receivers) = create_new_tab_with_receivers(size, false, true);
-    let unplaced = tab
-        .suppress_pane_and_replace_with_other_pane(
-            PaneId::Terminal(99),
-            detached_terminal_pane(2),
-            None,
-        )
-        .expect("the pane is handed back");
-    assert_eq!(unplaced.pid(), PaneId::Terminal(2));
-    let unplaced = tab
-        .close_pane_and_replace_with_other_pane(
-            PaneId::Terminal(99),
-            detached_terminal_pane(3),
-            None,
-        )
-        .expect("the pane is handed back");
-    assert_eq!(unplaced.pid(), PaneId::Terminal(3));
-    assert!(closed_pane_ids(&receivers).is_empty());
-}
-
-#[test]
-pub fn closing_an_editor_restores_the_tiled_pane_while_floating_panes_are_visible() {
-    let size = Size {
-        cols: 121,
-        rows: 20,
-    };
-    let mut tab = create_new_tab(size, false);
-    tab.replace_pane_with_editor_pane(PaneId::Terminal(5), PaneId::Terminal(1))
-        .unwrap();
-    assert!(tab.tiled_panes.panes_contain(&PaneId::Terminal(5)));
-    tab.new_pane(
-        PaneId::Terminal(2),
-        None,
-        None,
-        false,
-        true,
-        NewPanePlacement::Floating(None),
-        Some(1),
-        None,
-    )
-    .unwrap();
-    assert!(tab.are_floating_panes_visible());
-    tab.close_pane(PaneId::Terminal(5), false, None);
-    assert!(
-        tab.tiled_panes.panes_contain(&PaneId::Terminal(1)),
-        "the original pane is restored in place of the editor"
-    );
-    assert!(!tab.has_pane_with_pid(&PaneId::Terminal(5)));
 }
 
 #[test]
@@ -19437,14 +17003,14 @@ pub fn restoring_a_suppressed_pane_whose_replacer_is_gone_places_it_in_the_tab()
         cols: 121,
         rows: 20,
     };
-    let mut tab = create_new_tab(size, false);
+    let mut tab = create_new_tab(size);
     new_tiled_pane_in_tab(&mut tab, 2);
     tab.replace_pane_with_editor_pane(PaneId::Terminal(5), PaneId::Terminal(2))
         .unwrap();
     tab.tiled_panes.extract_pane(PaneId::Terminal(5));
     tab.close_pane(PaneId::Terminal(5), false, None);
     assert!(
-        tab.has_non_suppressed_pane_with_pid(&PaneId::Terminal(2)),
+        tab.tiled_panes.panes_contain(&PaneId::Terminal(2)),
         "the original pane is not lost"
     );
 }
@@ -19455,521 +17021,10 @@ pub fn closing_a_self_suppressed_pane_removes_it() {
         cols: 121,
         rows: 20,
     };
-    let mut tab = create_new_tab(size, false);
+    let mut tab = create_new_tab(size);
     new_suppressed_pane_in_tab(&mut tab, 2);
     tab.close_pane(PaneId::Terminal(2), false, None);
     assert!(!tab.has_pane_with_pid(&PaneId::Terminal(2)));
-}
-
-fn new_floating_pane_in_tab(tab: &mut Tab, id: u32) {
-    tab.new_pane(
-        PaneId::Terminal(id),
-        None,
-        None,
-        false,
-        true,
-        NewPanePlacement::Floating(None),
-        Some(1),
-        None,
-    )
-    .unwrap();
-}
-
-fn tab_with_two_floating_panes() -> Tab {
-    let size = Size {
-        cols: 121,
-        rows: 40,
-    };
-    let mut tab = create_new_tab(size, false);
-    new_floating_pane_in_tab(&mut tab, 2);
-    new_floating_pane_in_tab(&mut tab, 3);
-    tab
-}
-
-fn leave_only_floating_pane(tab: &mut Tab, pane_id_to_keep: PaneId) {
-    let mut drained = tab.floating_panes.drain();
-    let pane = drained.remove(&pane_id_to_keep).unwrap();
-    tab.floating_panes.add_pane(pane_id_to_keep, pane);
-}
-
-fn floating_focus_is_valid(tab: &Tab, client_id: ClientId) -> bool {
-    tab.floating_panes
-        .active_pane_id(client_id)
-        .map(|id| tab.floating_panes.panes_contain(&id))
-        .unwrap_or(false)
-}
-
-#[test]
-pub fn a_pane_that_fails_to_render_does_not_fail_the_tab_render() {
-    let mut tab = tab_with_two_floating_panes();
-    let failing_floating = Box::new(super::test_panes::FailingRenderPane {
-        inner: detached_terminal_pane(5),
-    });
-    tab.add_floating_pane(failing_floating, PaneId::Terminal(5), None, true, Some(1))
-        .unwrap();
-    let failing_tiled = Box::new(super::test_panes::FailingRenderPane {
-        inner: detached_terminal_pane(6),
-    });
-    tab.add_tiled_pane(failing_tiled, PaneId::Terminal(6), false, None)
-        .unwrap();
-    assert!(tab.floating_panes.panes_contain(&PaneId::Terminal(5)));
-    assert!(tab.tiled_panes.panes_contain(&PaneId::Terminal(6)));
-    let mut output = crate::output::Output::default();
-    assert!(tab.render(&mut output, None).is_ok());
-    let mut tiled_output = crate::output::Output::default();
-    tiled_output.add_clients(&[1].into_iter().collect(), tab.link_handler.clone(), None);
-    let floating_panes_are_visible = false;
-    assert!(tab
-        .tiled_panes
-        .render(
-            &mut tiled_output,
-            floating_panes_are_visible,
-            &HashMap::new(),
-            HashMap::new(),
-            None,
-            &HashMap::new(),
-            false,
-            false,
-        )
-        .is_ok());
-    let mut floating_output = crate::output::Output::default();
-    floating_output.add_clients(&[1].into_iter().collect(), tab.link_handler.clone(), None);
-    assert!(tab
-        .floating_panes
-        .render(
-            &mut floating_output,
-            &HashMap::new(),
-            HashMap::new(),
-            None,
-            &HashMap::new(),
-            false,
-            false,
-        )
-        .is_ok());
-}
-
-#[test]
-pub fn failing_resize_messages_do_not_fail_resizing_all_panes() {
-    let size = Size {
-        cols: 121,
-        rows: 40,
-    };
-    let (mut tab, receivers) = create_new_tab_with_receivers(size, false, false);
-    new_floating_pane_in_tab(&mut tab, 2);
-    new_floating_pane_in_tab(&mut tab, 3);
-    let TabReceivers {
-        pty_writer, plugin, ..
-    } = receivers;
-    drop(pty_writer);
-    drop(plugin);
-    assert!(tab.resize_pty_all_panes().is_ok());
-    assert!(tab
-        .resize_whole_tab(Size {
-            cols: 100,
-            rows: 30
-        })
-        .is_ok());
-    assert_eq!(tab.floating_panes.visible_panes_count(), 2);
-    assert!(tab
-        .floating_panes
-        .resize_pane_with_id(
-            ResizeStrategy::new(Resize::Increase, None),
-            PaneId::Terminal(2)
-        )
-        .is_ok());
-}
-
-#[test]
-pub fn resizing_with_a_removed_focused_floating_pane_does_nothing() {
-    let mut tab = tab_with_two_floating_panes();
-    assert_eq!(
-        tab.floating_panes.active_pane_id(1),
-        Some(PaneId::Terminal(3))
-    );
-    leave_only_floating_pane(&mut tab, PaneId::Terminal(2));
-    let geom_before = tab
-        .floating_panes
-        .get_pane(PaneId::Terminal(2))
-        .unwrap()
-        .position_and_size();
-    assert!(tab
-        .resize(1, ResizeStrategy::new(Resize::Increase, None))
-        .is_ok());
-    assert_eq!(
-        tab.floating_panes
-            .get_pane(PaneId::Terminal(2))
-            .unwrap()
-            .position_and_size(),
-        geom_before
-    );
-}
-
-#[test]
-pub fn removing_a_floating_pane_clears_fullscreen_drag_and_focus_on_it() {
-    let mut tab = tab_with_two_floating_panes();
-    tab.floating_panes
-        .toggle_pane_fullscreen(PaneId::Terminal(3));
-    assert_eq!(
-        tab.floating_panes.fullscreen_pane_id(),
-        Some(PaneId::Terminal(3))
-    );
-    tab.floating_panes.set_pane_being_moved_with_mouse(
-        PaneId::Terminal(3),
-        zellij_utils::position::Position::new(10, 10),
-    );
-    let removed = tab.floating_panes.remove_pane(PaneId::Terminal(3));
-    assert!(removed.is_some());
-    assert_eq!(tab.floating_panes.fullscreen_pane_id(), None);
-    assert!(!tab.floating_panes.pane_is_being_moved_with_mouse());
-    assert_eq!(
-        tab.floating_panes.active_pane_id(1),
-        Some(PaneId::Terminal(2))
-    );
-}
-
-#[test]
-pub fn closing_a_floating_pane_being_dragged_stops_the_drag() {
-    let mut tab = tab_with_two_floating_panes();
-    tab.floating_panes.set_pane_being_moved_with_mouse(
-        PaneId::Terminal(3),
-        zellij_utils::position::Position::new(10, 10),
-    );
-    tab.close_pane(PaneId::Terminal(3), false, None);
-    assert!(!tab.floating_panes.pane_is_being_moved_with_mouse());
-}
-
-#[test]
-pub fn focusing_a_missing_floating_pane_for_all_clients_changes_nothing() {
-    let mut tab = tab_with_two_floating_panes();
-    let missing = PaneId::Terminal(99);
-    tab.floating_panes.focus_pane_for_all_clients(missing);
-    assert_eq!(
-        tab.floating_panes.active_pane_id(1),
-        Some(PaneId::Terminal(3))
-    );
-    assert_eq!(tab.floating_panes.get_pane_z_index(missing), None);
-}
-
-#[test]
-pub fn failing_to_focus_a_floating_pane_does_not_change_the_last_focused_pane() {
-    let mut tab = tab_with_two_floating_panes();
-    tab.floating_panes.focus_pane(PaneId::Terminal(2), 1);
-    tab.floating_panes.focus_pane(PaneId::Terminal(3), 1);
-    assert_eq!(
-        tab.floating_panes.get_last_pane_id(1),
-        Some(PaneId::Terminal(2))
-    );
-    tab.floating_panes.focus_pane(PaneId::Terminal(99), 1);
-    assert_eq!(
-        tab.floating_panes.active_pane_id(1),
-        Some(PaneId::Terminal(3))
-    );
-    assert_eq!(
-        tab.floating_panes.get_last_pane_id(1),
-        Some(PaneId::Terminal(2))
-    );
-}
-
-#[test]
-pub fn moving_focus_with_a_removed_focused_floating_pane_focuses_an_existing_pane() {
-    let mut tab = tab_with_two_floating_panes();
-    leave_only_floating_pane(&mut tab, PaneId::Terminal(2));
-    assert!(!floating_focus_is_valid(&tab, 1));
-    tab.move_focus_left(1).unwrap();
-    assert!(floating_focus_is_valid(&tab, 1));
-    assert!(tab
-        .floating_panes
-        .get_pane_z_index(PaneId::Terminal(2))
-        .is_some());
-}
-
-#[test]
-pub fn moving_focus_without_a_focused_floating_pane_keeps_stacking_order() {
-    let mut tab = tab_with_two_floating_panes();
-    tab.floating_panes.defocus_pane(1);
-    tab.move_focus_right(1).unwrap();
-    assert!(floating_focus_is_valid(&tab, 1));
-    assert!(tab
-        .floating_panes
-        .get_pane_z_index(PaneId::Terminal(2))
-        .is_some());
-    assert!(tab
-        .floating_panes
-        .get_pane_z_index(PaneId::Terminal(3))
-        .is_some());
-}
-
-#[test]
-pub fn focusing_the_edge_keeps_fullscreen_when_the_focused_pane_was_removed() {
-    let mut tab = tab_with_two_floating_panes();
-    tab.floating_panes
-        .toggle_pane_fullscreen(PaneId::Terminal(2));
-    tab.floating_panes.focus_pane(PaneId::Terminal(3), 1);
-    leave_only_floating_pane(&mut tab, PaneId::Terminal(2));
-    tab.floating_panes
-        .get_pane_mut(PaneId::Terminal(2))
-        .unwrap()
-        .set_selectable(false);
-    tab.floating_panes.focus_pane_on_edge(Direction::Left, 1);
-    assert_eq!(
-        tab.floating_panes.fullscreen_pane_id(),
-        Some(PaneId::Terminal(2))
-    );
-}
-
-#[test]
-pub fn joining_client_does_not_move_the_focus_of_other_clients() {
-    let mut tab = tab_with_two_floating_panes();
-    tab.add_client(2, None).unwrap();
-    tab.floating_panes.focus_pane(PaneId::Terminal(2), 2);
-    tab.remove_client(2);
-    tab.floating_panes.focus_pane(PaneId::Terminal(3), 1);
-    assert_eq!(
-        tab.floating_panes.active_pane_id(2),
-        Some(PaneId::Terminal(2))
-    );
-    tab.add_client(2, None).unwrap();
-    assert_eq!(
-        tab.floating_panes.active_pane_id(1),
-        Some(PaneId::Terminal(3)),
-        "the client that was already here keeps its focus"
-    );
-    assert_eq!(
-        tab.floating_panes.active_pane_id(2),
-        Some(PaneId::Terminal(3)),
-        "the joining client shares the focus of the clients already here"
-    );
-}
-
-#[test]
-pub fn joining_client_is_focused_on_a_selectable_floating_pane() {
-    let mut tab = tab_with_two_floating_panes();
-    tab.floating_panes
-        .get_pane_mut(PaneId::Terminal(2))
-        .unwrap()
-        .set_selectable(false);
-    tab.remove_client(1);
-    tab.add_client(3, None).unwrap();
-    assert_eq!(
-        tab.floating_panes.active_pane_id(3),
-        Some(PaneId::Terminal(3))
-    );
-}
-
-#[test]
-pub fn focus_of_disconnected_clients_does_not_count_as_floating_focus() {
-    let mut tab = tab_with_two_floating_panes();
-    assert!(tab.floating_panes.has_active_panes());
-    tab.remove_client(1);
-    assert!(!tab.floating_panes.has_active_panes());
-    assert!(tab.floating_panes.has_active_panes_for(Some(1)));
-}
-
-#[test]
-pub fn background_tab_reports_the_remembered_floating_focus() {
-    let mut tab = tab_with_two_floating_panes();
-    tab.remove_client(1);
-    let focused: Vec<_> = tab
-        .floating_panes
-        .pane_info(&HashMap::new())
-        .into_iter()
-        .filter(|p| p.is_focused)
-        .map(|p| p.id)
-        .collect();
-    assert_eq!(focused, vec![3]);
-}
-
-#[test]
-pub fn moving_a_missing_floating_pane_reports_no_move() {
-    let mut tab = tab_with_two_floating_panes();
-    let missing = PaneId::Terminal(99);
-    assert!(!tab.floating_panes.move_pane_left(missing));
-    assert!(!tab.floating_panes.move_pane_right(missing));
-    assert!(!tab.floating_panes.move_pane_up(missing));
-    assert!(!tab.floating_panes.move_pane_down(missing));
-    leave_only_floating_pane(&mut tab, PaneId::Terminal(2));
-    assert!(!tab.floating_panes.move_active_pane_left(1));
-    assert!(tab.floating_panes.move_pane_right(PaneId::Terminal(2)));
-}
-
-#[test]
-pub fn toggling_fullscreen_with_a_removed_focused_floating_pane_does_nothing() {
-    let mut tab = tab_with_two_floating_panes();
-    leave_only_floating_pane(&mut tab, PaneId::Terminal(2));
-    tab.toggle_active_pane_fullscreen(1);
-    tab.toggle_active_pane_no_ui_fullscreen(1);
-    assert!(!tab.floating_panes.fullscreen_is_active());
-    assert!(!tab.tiled_panes.fullscreen_is_active());
-}
-
-#[test]
-pub fn mouse_resize_of_a_closed_floating_pane_releases_the_mouse() {
-    let mut tab = tab_with_two_floating_panes();
-    let start_geom = tab
-        .floating_panes
-        .get_pane(PaneId::Terminal(3))
-        .unwrap()
-        .position_and_size();
-    tab.pane_being_resized_with_mouse = Some(super::PaneResizeState {
-        pane_id: PaneId::Terminal(3),
-        edge: super::PaneEdge::Right,
-        start_position: zellij_utils::position::Position::new(10, 10),
-        start_geom,
-        is_floating: true,
-    });
-    tab.close_pane(PaneId::Terminal(3), false, None);
-    let motion = zellij_utils::input::mouse::MouseEvent::new_left_motion_event(
-        zellij_utils::position::Position::new(12, 14),
-    );
-    assert!(tab.handle_mouse_event(&motion, 1).is_ok());
-    assert!(tab.pane_being_resized_with_mouse.is_none());
-    tab.pane_being_resized_with_mouse = Some(super::PaneResizeState {
-        pane_id: PaneId::Terminal(99),
-        edge: super::PaneEdge::Right,
-        start_position: zellij_utils::position::Position::new(10, 10),
-        start_geom,
-        is_floating: true,
-    });
-    let release = zellij_utils::input::mouse::MouseEvent::new_left_release_event(
-        zellij_utils::position::Position::new(12, 14),
-    );
-    assert!(tab.handle_mouse_event(&release, 1).is_ok());
-    assert!(tab.pane_being_resized_with_mouse.is_none());
-}
-
-#[test]
-pub fn floating_pane_positions_do_not_underflow_on_tiny_viewports() {
-    for (cols, rows) in [(1, 1), (2, 2), (3, 3), (9, 9)] {
-        let size = Size { cols, rows };
-        let (mut tab, receivers) = create_new_tab_with_receivers(size, false, true);
-        tab.new_pane(
-            PaneId::Terminal(2),
-            None,
-            None,
-            false,
-            true,
-            NewPanePlacement::Floating(None),
-            Some(1),
-            None,
-        )
-        .unwrap();
-        assert!(!tab.floating_panes.panes_contain(&PaneId::Terminal(2)));
-        assert_eq!(closed_pane_ids(&receivers), vec![PaneId::Terminal(2)]);
-    }
-}
-
-#[test]
-pub fn focusing_a_suppressed_pane_finds_it_by_its_own_id() {
-    let size = Size {
-        cols: 121,
-        rows: 40,
-    };
-    let mut tab = create_new_tab(size, false);
-    tab.replace_pane_with_editor_pane(PaneId::Terminal(5), PaneId::Terminal(1))
-        .unwrap();
-    assert!(!tab.has_non_suppressed_pane_with_pid(&PaneId::Terminal(1)));
-    tab.focus_suppressed_pane_for_all_clients(PaneId::Terminal(1));
-    assert!(tab.floating_panes.panes_contain(&PaneId::Terminal(1)));
-    assert_eq!(
-        tab.floating_panes.active_pane_id(1),
-        Some(PaneId::Terminal(1))
-    );
-}
-
-#[test]
-pub fn focusing_a_suppressed_pane_without_floating_room_tiles_it() {
-    let size = Size { cols: 121, rows: 9 };
-    let mut tab = create_new_tab(size, false);
-    new_suppressed_pane_in_tab(&mut tab, 2);
-    tab.focus_suppressed_pane_for_all_clients(PaneId::Terminal(2));
-    assert!(tab.tiled_panes.panes_contain(&PaneId::Terminal(2)));
-    assert!(!tab.floating_panes.panes_contain(&PaneId::Terminal(2)));
-    assert_eq!(tab.floating_panes.active_pane_id(1), None);
-    assert!(!tab.are_floating_panes_visible());
-}
-
-#[test]
-pub fn changing_floating_coordinates_of_a_tiled_pane_floats_it() {
-    let size = Size {
-        cols: 121,
-        rows: 40,
-    };
-    let mut tab = create_new_tab(size, false);
-    new_tiled_pane_in_tab(&mut tab, 2);
-    let coordinates = zellij_utils::data::FloatingPaneCoordinates {
-        x: Some(zellij_utils::input::layout::PercentOrFixed::Fixed(5)),
-        y: Some(zellij_utils::input::layout::PercentOrFixed::Fixed(5)),
-        width: Some(zellij_utils::input::layout::PercentOrFixed::Fixed(30)),
-        height: Some(zellij_utils::input::layout::PercentOrFixed::Fixed(10)),
-        pinned: None,
-        borderless: None,
-        border_style: None,
-    };
-    tab.change_floating_pane_coordinates(&PaneId::Terminal(2), coordinates.clone(), true)
-        .unwrap();
-    assert!(tab.floating_panes.panes_contain(&PaneId::Terminal(2)));
-    let geom = tab
-        .floating_panes
-        .get_pane(PaneId::Terminal(2))
-        .unwrap()
-        .position_and_size();
-    assert_eq!((geom.x, geom.y), (5, 5));
-    assert!(tab
-        .change_floating_pane_coordinates(&PaneId::Terminal(1), coordinates, true)
-        .is_err());
-    assert!(tab.tiled_panes.panes_contain(&PaneId::Terminal(1)));
-}
-
-#[test]
-pub fn new_plugin_pane_without_a_plugin_thread_is_closed() {
-    let size = Size {
-        cols: 121,
-        rows: 40,
-    };
-    let (mut tab, receivers) = create_new_tab_with_receivers(size, false, true);
-    tab.senders.to_plugin = None;
-    for (id, placement) in [
-        (7, NewPanePlacement::Floating(None)),
-        (8, NewPanePlacement::default()),
-        (
-            9,
-            NewPanePlacement::Stacked {
-                pane_id_to_stack_under: None,
-                borderless: None,
-                border_style: None,
-            },
-        ),
-    ] {
-        let (completion, completion_receiver) = completion_and_receiver();
-        tab.new_pane(
-            PaneId::Plugin(id),
-            None,
-            None,
-            false,
-            true,
-            placement,
-            Some(1),
-            Some(completion),
-        )
-        .unwrap();
-        assert!(!tab.has_pane_with_pid(&PaneId::Plugin(id)));
-        assert_eq!(closed_pane_ids(&receivers), vec![PaneId::Plugin(id)]);
-        assert_reported_as_not_created(
-            completion_receiver,
-            PaneNotCreatedReason::PluginThreadUnavailable,
-        );
-    }
-    tab.suppress_pane_and_replace_with_pid(
-        PaneId::Terminal(1),
-        PaneId::Plugin(10),
-        false,
-        None,
-        None,
-        None,
-    )
-    .unwrap();
-    assert!(tab.tiled_panes.panes_contain(&PaneId::Terminal(1)));
-    assert_eq!(closed_pane_ids(&receivers), vec![PaneId::Plugin(10)]);
 }
 
 #[test]
@@ -19978,7 +17033,7 @@ pub fn suppressing_into_an_occupied_slot_keeps_both_panes() {
         cols: 121,
         rows: 40,
     };
-    let mut tab = create_new_tab(size, false);
+    let mut tab = create_new_tab(size);
     tab.replace_pane_with_editor_pane(PaneId::Terminal(5), PaneId::Terminal(1))
         .unwrap();
     new_tiled_pane_in_tab(&mut tab, 2);
@@ -20085,23 +17140,13 @@ impl ServerOsApi for RecordingOsApi {
     }
 }
 
-fn plugin_run() -> zellij_utils::input::layout::RunPluginOrAlias {
-    zellij_utils::input::layout::RunPluginOrAlias::from_url(
-        "file:/path/to/fake/plugin",
-        &None,
-        None,
-        None,
-    )
-    .unwrap()
-}
-
 #[test]
 pub fn max_panes_limits_tiled_panes_without_crashing() {
     let size = Size {
         cols: 121,
         rows: 20,
     };
-    let (mut tab, receivers) = create_new_tab_with_receivers(size, false, true);
+    let (mut tab, receivers) = create_new_tab_with_receivers(size, true);
     tab.max_panes = Some(1);
     new_tiled_pane_in_tab(&mut tab, 2);
     assert!(tab.tiled_panes.panes_contain(&PaneId::Terminal(2)));
@@ -20136,7 +17181,7 @@ pub fn in_place_pane_without_a_target_is_closed_and_reported_as_failed() {
         cols: 121,
         rows: 20,
     };
-    let (mut tab, receivers) = create_new_tab_with_receivers(size, false, true);
+    let (mut tab, receivers) = create_new_tab_with_receivers(size, true);
     let (completion, completion_receiver) = completion_and_receiver();
     tab.new_in_place_pane(
         PaneId::Terminal(5),
@@ -20177,159 +17222,9 @@ pub fn in_place_pane_without_a_target_is_closed_and_reported_as_failed() {
 }
 
 #[test]
-pub fn pane_moved_to_floating_with_focus_shows_floating_panes() {
-    let size = Size { cols: 10, rows: 10 };
-    let mut tab = create_new_tab(size, false);
-    new_suppressed_pane_in_tab(&mut tab, 2);
-    assert!(!tab.are_floating_panes_visible());
-    tab.focus_pane_with_id(PaneId::Terminal(2), false, false, 1)
-        .unwrap();
-    assert!(tab.floating_panes.panes_contain(&PaneId::Terminal(2)));
-    assert!(tab.are_floating_panes_visible());
-    assert_eq!(
-        tab.get_active_pane_id(1),
-        Some(PaneId::Terminal(2)),
-        "the moved pane is focused"
-    );
-}
-
-#[test]
-pub fn pane_moved_to_tiled_hides_the_empty_floating_layer() {
-    let size = Size { cols: 121, rows: 9 };
-    let mut tab = create_new_tab(size, false);
-    tab.show_floating_panes();
-    tab.add_floating_pane(
-        detached_terminal_pane(3),
-        PaneId::Terminal(3),
-        None,
-        true,
-        Some(1),
-    )
-    .unwrap();
-    assert!(tab.tiled_panes.panes_contain(&PaneId::Terminal(3)));
-    assert!(!tab.are_floating_panes_visible());
-}
-
-#[test]
-pub fn broken_stack_list_is_dissolved_and_its_members_are_kept() {
-    let size = Size {
-        cols: 121,
-        rows: 40,
-    };
-    let (mut tab, _receivers) = create_new_tab_with_receivers(size, true, true);
-    new_tiled_pane_in_tab(&mut tab, 2);
-    tab.new_pane(
-        PaneId::Terminal(3),
-        None,
-        None,
-        false,
-        true,
-        NewPanePlacement::Stacked {
-            pane_id_to_stack_under: None,
-            borderless: None,
-            border_style: None,
-        },
-        Some(1),
-        None,
-    )
-    .unwrap();
-    assert!(tab.has_stack_lists());
-    assert!(tab.pane_is_hidden_stack_list_member(&PaneId::Terminal(2)));
-    let visible = tab.tiled_panes.extract_pane(PaneId::Terminal(3)).unwrap();
-    tab.focus_pane_with_id(PaneId::Terminal(2), false, false, 1)
-        .unwrap();
-    assert!(!tab.has_stack_lists());
-    assert!(tab.tiled_panes.panes_contain(&PaneId::Terminal(2)));
-    assert!(focused_tiled_pane_exists(&tab, 1));
-    drop(visible);
-}
-
-#[test]
-pub fn changing_coordinates_from_a_plugin_does_not_float_tiled_panes() {
-    let size = Size {
-        cols: 121,
-        rows: 40,
-    };
-    let mut tab = create_new_tab(size, false);
-    new_tiled_pane_in_tab(&mut tab, 2);
-    let coordinates = zellij_utils::data::FloatingPaneCoordinates {
-        x: Some(zellij_utils::input::layout::PercentOrFixed::Fixed(5)),
-        y: None,
-        width: None,
-        height: None,
-        pinned: None,
-        borderless: None,
-        border_style: None,
-    };
-    assert!(tab
-        .change_floating_pane_coordinates(&PaneId::Terminal(2), coordinates.clone(), false)
-        .is_err());
-    assert!(tab.tiled_panes.panes_contain(&PaneId::Terminal(2)));
-    new_suppressed_pane_in_tab(&mut tab, 3);
-    tab.change_floating_pane_coordinates(&PaneId::Terminal(3), coordinates, false)
-        .unwrap();
-    assert!(tab.floating_panes.panes_contain(&PaneId::Terminal(3)));
-}
-
-#[test]
-pub fn joining_client_has_its_floating_pane_brought_to_the_top() {
-    let mut tab = tab_with_two_floating_panes();
-    tab.remove_client(1);
-    tab.add_floating_pane(
-        detached_terminal_pane(4),
-        PaneId::Terminal(4),
-        None,
-        false,
-        None,
-    )
-    .unwrap();
-    let z = |tab: &Tab, id| tab.floating_panes.get_pane_z_index(PaneId::Terminal(id));
-    assert!(z(&tab, 4) > z(&tab, 3));
-    tab.add_client(1, None).unwrap();
-    assert_eq!(
-        tab.floating_panes.active_pane_id(1),
-        Some(PaneId::Terminal(3))
-    );
-    assert!(z(&tab, 3) > z(&tab, 4));
-}
-
-#[test]
-pub fn reapplying_focus_without_clients_keeps_the_focused_pane_on_top() {
-    let mut tab = tab_with_two_floating_panes();
-    tab.remove_client(1);
-    tab.floating_panes
-        .add_pane(PaneId::Terminal(4), detached_terminal_pane(4));
-    let z = |tab: &Tab, id| tab.floating_panes.get_pane_z_index(PaneId::Terminal(id));
-    assert!(z(&tab, 4) > z(&tab, 3));
-    tab.floating_panes.reapply_pane_focus();
-    assert!(z(&tab, 3) > z(&tab, 4));
-}
-
-#[test]
-pub fn moving_focus_without_floating_focus_reports_that_focus_moved() {
-    let mut tab = tab_with_two_floating_panes();
-    tab.floating_panes.defocus_pane(1);
-    assert!(tab.move_focus_left(1).unwrap());
-    assert!(floating_focus_is_valid(&tab, 1));
-    leave_only_floating_pane(&mut tab, PaneId::Terminal(2));
-    tab.floating_panes.focus_pane(PaneId::Terminal(2), 1);
-    assert!(!tab.move_focus_left(1).unwrap());
-}
-
-#[test]
-pub fn input_routing_and_active_pane_agree_without_floating_focus() {
-    let mut tab = tab_with_two_floating_panes();
-    tab.floating_panes.defocus_pane(1);
-    assert_eq!(tab.get_active_pane_id(1), None);
-    assert!(tab.get_active_pane_or_floating_pane_mut(1).is_none());
-    tab.toggle_active_pane_fullscreen(1);
-    assert!(!tab.tiled_panes.fullscreen_is_active());
-}
-
-#[test]
 pub fn failed_tiled_add_keeps_fullscreen() {
     let size = Size { cols: 12, rows: 10 };
-    let (mut tab, receivers) = create_new_tab_with_receivers(size, false, true);
+    let (mut tab, receivers) = create_new_tab_with_receivers(size, true);
     tab.vertical_split(PaneId::Terminal(2), None, 1, None, None)
         .unwrap();
     assert_eq!(tab.tiled_panes.panes.len(), 2);
@@ -20378,88 +17273,14 @@ pub fn focus_events_are_sent_once_per_pane_and_only_for_connected_clients() {
 }
 
 #[test]
-pub fn replacing_a_pane_moves_the_last_pane_record_and_the_drag_to_the_replacement() {
-    let mut tab = tab_with_two_floating_panes();
-    tab.floating_panes.focus_pane(PaneId::Terminal(2), 1);
-    tab.floating_panes.focus_pane(PaneId::Terminal(3), 1);
-    assert_eq!(
-        tab.floating_panes.get_last_pane_id(1),
-        Some(PaneId::Terminal(2))
-    );
-    tab.floating_panes.set_pane_being_moved_with_mouse(
-        PaneId::Terminal(2),
-        zellij_utils::position::Position::new(10, 10),
-    );
-    tab.floating_panes
-        .replace_pane(PaneId::Terminal(2), detached_terminal_pane(5))
-        .ok()
-        .unwrap();
-    assert_eq!(
-        tab.floating_panes.get_last_pane_id(1),
-        Some(PaneId::Terminal(5))
-    );
-    assert_eq!(
-        tab.floating_panes.pane_being_moved_with_mouse_id(),
-        Some(PaneId::Terminal(5))
-    );
-    let mut tiled_tab = tab_with_three_panes();
-    let last = tiled_tab.tiled_panes.get_last_pane_id(1).unwrap();
-    tiled_tab
-        .tiled_panes
-        .replace_pane(last, detached_terminal_pane(6))
-        .ok()
-        .unwrap();
-    assert_eq!(
-        tiled_tab.tiled_panes.get_last_pane_id(1),
-        Some(PaneId::Terminal(6))
-    );
-    tiled_tab.tiled_panes.focus_last_pane(1);
-    assert_eq!(
-        tiled_tab.tiled_panes.focused_pane_id(1),
-        Some(PaneId::Terminal(6))
-    );
-}
-
-#[test]
-pub fn adding_a_floating_pane_twice_keeps_one_stacking_entry() {
-    let mut tab = tab_with_two_floating_panes();
-    let pane = tab
-        .floating_panes
-        .drain()
-        .remove(&PaneId::Terminal(2))
-        .unwrap();
-    let mut tab_with_duplicate = tab_with_two_floating_panes();
-    tab_with_duplicate
-        .floating_panes
-        .add_pane(PaneId::Terminal(2), pane);
-    assert_eq!(tab_with_duplicate.floating_panes.visible_panes_count(), 2);
-    assert_eq!(
-        tab_with_duplicate
-            .floating_panes
-            .stack()
-            .map(|stack| stack.layers.len()),
-        Some(2)
-    );
-    assert_eq!(
-        tab_with_duplicate
-            .floating_panes
-            .get_pane_z_index(PaneId::Terminal(2)),
-        Some(1)
-    );
-}
-
-#[test]
 pub fn hidden_pane_is_kept_when_its_resize_message_fails() {
     let size = Size {
         cols: 121,
         rows: 20,
     };
-    let (mut tab, receivers) = create_new_tab_with_receivers(size, false, false);
-    let TabReceivers {
-        pty_writer, plugin, ..
-    } = receivers;
+    let (mut tab, receivers) = create_new_tab_with_receivers(size, false);
+    let TabReceivers { pty_writer, .. } = receivers;
     drop(pty_writer);
-    drop(plugin);
     new_suppressed_pane_in_tab(&mut tab, 2);
     assert!(tab.has_pane_with_pid(&PaneId::Terminal(2)));
 }
@@ -20470,132 +17291,10 @@ pub fn closing_a_pane_suppressed_by_itself_reports_it_as_closed() {
         cols: 121,
         rows: 20,
     };
-    let (mut tab, receivers) = create_new_tab_with_receivers(size, false, true);
+    let (mut tab, _receivers) = create_new_tab_with_receivers(size, true);
     new_suppressed_pane_in_tab(&mut tab, 2);
     tab.close_pane(PaneId::Terminal(2), false, Some(0));
     assert!(!tab.has_pane_with_pid(&PaneId::Terminal(2)));
-    assert_eq!(
-        pane_closed_events(&receivers),
-        vec![zellij_utils::data::PaneId::Terminal(2)]
-    );
-}
-
-#[test]
-pub fn focusing_a_suppressed_pane_prefers_the_entry_stored_under_its_own_id() {
-    let size = Size {
-        cols: 121,
-        rows: 40,
-    };
-    let mut tab = create_new_tab(size, false);
-    new_tiled_pane_in_tab(&mut tab, 2);
-    tab.replace_pane_with_editor_pane(PaneId::Terminal(5), PaneId::Terminal(2))
-        .unwrap();
-    new_suppressed_pane_in_tab(&mut tab, 6);
-    tab.suppress_pane_and_replace_with_other_pane(
-        PaneId::Terminal(1),
-        detached_terminal_pane(7),
-        None,
-    );
-    tab.focus_suppressed_pane_for_all_clients(PaneId::Terminal(6));
-    assert!(tab.floating_panes.panes_contain(&PaneId::Terminal(6)));
-    assert!(tab.has_pane_with_pid(&PaneId::Terminal(2)));
-    assert!(!tab.has_non_suppressed_pane_with_pid(&PaneId::Terminal(2)));
-}
-
-#[test]
-pub fn floating_panes_render_for_a_watcher_following_a_departed_client() {
-    let mut tab = tab_with_two_floating_panes();
-    tab.remove_client(1);
-    let mut output = crate::output::Output::default();
-    tab.render(&mut output, Some(1)).unwrap();
-    let rendered = output.drain_pane_render_report();
-    assert!(
-        rendered
-            .all_pane_contents
-            .values()
-            .any(|contents| contents.contains_key(&zellij_utils::data::PaneId::Terminal(3))),
-        "the floating pane contents are rendered for the watcher"
-    );
-}
-
-#[test]
-pub fn a_pane_that_keeps_failing_to_render_is_remembered_and_others_still_render() {
-    let mut tab = tab_with_two_floating_panes();
-    let failing = Box::new(super::test_panes::FailingRenderPane {
-        inner: detached_terminal_pane(5),
-    });
-    tab.add_floating_pane(failing, PaneId::Terminal(5), None, true, Some(1))
-        .unwrap();
-    tab.add_client(2, None).unwrap();
-    for _ in 0..2 {
-        let mut output = crate::output::Output::default();
-        tab.render(&mut output, None).unwrap();
-        assert!(tab
-            .floating_panes
-            .panes_with_logged_render_errors()
-            .contains(&PaneId::Terminal(5)));
-        let report = output.drain_pane_render_report();
-        for client_id in [1, 2] {
-            assert!(report
-                .all_pane_contents
-                .get(&client_id)
-                .map(|c| c.contains_key(&zellij_utils::data::PaneId::Terminal(2)))
-                .unwrap_or(false));
-        }
-    }
-    tab.close_pane(PaneId::Terminal(5), false, None);
-    let mut output = crate::output::Output::default();
-    tab.render(&mut output, None).unwrap();
-    assert!(tab
-        .floating_panes
-        .panes_with_logged_render_errors()
-        .is_empty());
-}
-
-#[test]
-pub fn layout_whose_floating_panes_are_not_created_opens_no_shell_and_unloads_unused_plugins() {
-    let size = Size {
-        cols: 121,
-        rows: 40,
-    };
-    let (mut tab, receivers) = create_tab_with_receivers_without_layout(size, false, true);
-    let mut floating_layout = zellij_utils::input::layout::FloatingPaneLayout::default();
-    floating_layout.run = Some(zellij_utils::input::layout::Run::Plugin(plugin_run()));
-    let mut new_plugin_ids = HashMap::new();
-    let other_plugin = zellij_utils::input::layout::RunPluginOrAlias::from_url(
-        "file:/path/to/other/plugin",
-        &None,
-        None,
-        None,
-    )
-    .unwrap();
-    new_plugin_ids.insert(other_plugin, vec![9]);
-    tab.apply_layout(
-        TiledPaneLayout::default(),
-        vec![floating_layout],
-        vec![(1, None)],
-        vec![],
-        new_plugin_ids,
-        1,
-        None,
-    )
-    .unwrap();
-    assert!(!tab.are_floating_panes_visible());
-    let spawned_terminals = receivers
-        .pty
-        .try_iter()
-        .filter(|(instruction, _)| matches!(instruction, PtyInstruction::SpawnTerminal(..)))
-        .count();
-    assert_eq!(spawned_terminals, 0);
-    let unloaded: Vec<u32> = receivers
-        .plugin
-        .try_iter()
-        .filter_map(|(instruction, _)| match instruction {
-            PluginInstruction::Unload(plugin_id) => Some(plugin_id),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(unloaded, vec![9]);
 }
 
 #[test]
@@ -20604,621 +17303,29 @@ pub fn failed_layout_override_does_not_leave_the_tab_pending() {
         cols: 121,
         rows: 20,
     };
-    let mut tab = create_new_tab(size, false);
+    let mut tab = create_new_tab(size);
     let mut too_big = TiledPaneLayout::default();
     too_big.split_size = Some(SplitSize::Fixed(500));
     let mut layout = TiledPaneLayout::default();
     layout.children_split_direction = SplitDirection::Horizontal;
     layout.children = vec![too_big.clone(), too_big];
     tab.is_pending = true;
-    tab.override_layout(
-        layout,
-        vec![],
-        None,
-        None,
-        vec![],
-        vec![],
-        HashMap::new(),
-        true,
-        true,
-        1,
-        None,
-    )
-    .unwrap();
+    tab.override_layout(layout, vec![], true, 1, None).unwrap();
     assert!(!tab.is_pending());
     assert!(tab.has_pane_with_pid(&PaneId::Terminal(1)));
 }
 
 #[test]
-pub fn floating_panes_survive_shrinking_the_tab_to_a_tiny_size() {
-    let mut tab = tab_with_two_floating_panes();
-    for size in [
-        Size { cols: 9, rows: 9 },
-        Size {
-            cols: 121,
-            rows: 40,
-        },
-    ] {
-        tab.resize_whole_tab(size).unwrap();
-        assert!(tab.floating_panes.panes_contain(&PaneId::Terminal(2)));
-        assert!(tab.floating_panes.panes_contain(&PaneId::Terminal(3)));
-        assert!(floating_focus_is_valid(&tab, 1));
-    }
-}
-
-#[test]
-pub fn returning_a_pane_from_a_hidden_floating_layer_keeps_the_layer_hidden() {
-    let mut tab = tab_with_two_floating_panes();
-    tab.hide_floating_panes();
-    let location = tab.pane_location(&PaneId::Terminal(3));
-    assert_eq!(location, super::PaneLocation::Floating { visible: false });
-    let pane = tab.extract_pane(PaneId::Terminal(3), true).unwrap();
-    tab.return_pane(pane, location);
-    assert!(tab.floating_panes.panes_contain(&PaneId::Terminal(3)));
-    assert!(!tab.are_floating_panes_visible());
-}
-
-#[test]
-pub fn changing_coordinates_from_a_plugin_does_not_float_a_tiled_pane_that_suppresses_another() {
-    let size = Size {
-        cols: 121,
-        rows: 40,
-    };
-    let mut tab = create_new_tab(size, false);
-    new_tiled_pane_in_tab(&mut tab, 2);
-    tab.replace_pane_with_editor_pane(PaneId::Terminal(5), PaneId::Terminal(2))
-        .unwrap();
-    let coordinates = zellij_utils::data::FloatingPaneCoordinates {
-        x: Some(zellij_utils::input::layout::PercentOrFixed::Fixed(5)),
-        y: None,
-        width: None,
-        height: None,
-        pinned: None,
-        borderless: None,
-        border_style: None,
-    };
-    assert!(tab
-        .change_floating_pane_coordinates(&PaneId::Terminal(5), coordinates, false)
-        .is_err());
-    assert!(tab.tiled_panes.panes_contain(&PaneId::Terminal(5)));
-}
-
-#[test]
-pub fn recovering_a_broken_stack_list_keeps_an_editor_paired_with_the_pane_it_edits() {
-    let size = Size {
-        cols: 121,
-        rows: 40,
-    };
-    let (mut tab, _receivers) = create_new_tab_with_receivers(size, true, true);
-    new_tiled_pane_in_tab(&mut tab, 2);
-    tab.new_pane(
-        PaneId::Terminal(3),
-        None,
-        None,
-        false,
-        true,
-        NewPanePlacement::Stacked {
-            pane_id_to_stack_under: None,
-            borderless: None,
-            border_style: None,
-        },
-        Some(1),
-        None,
-    )
-    .unwrap();
-    tab.replace_pane_with_editor_pane(PaneId::Terminal(5), PaneId::Terminal(3))
-        .unwrap();
-    assert!(tab.focus_hidden_stack_list_member(PaneId::Terminal(2), 1));
-    let stack_list_id = tab.stack_list_id_of_member(&PaneId::Terminal(5)).unwrap();
-    tab.tiled_panes.extract_pane(PaneId::Terminal(2)).unwrap();
-    tab.recover_broken_stack_list(stack_list_id);
-    assert!(!tab.has_stack_lists());
-    assert!(tab.tiled_panes.panes_contain(&PaneId::Terminal(5)));
-    assert_eq!(
-        tab.suppressed_panes
-            .get(&PaneId::Terminal(5))
-            .map(|(_, pane)| pane.pid()),
-        Some(PaneId::Terminal(3)),
-        "the edited pane is still restored when the editor closes"
-    );
-    for (key, (_, pane)) in tab.suppressed_panes.iter() {
-        assert!(
-            *key == pane.pid() || *key == PaneId::Terminal(5),
-            "pane {:?} is stored under another pane's id {:?}",
-            pane.pid(),
-            key
-        );
-    }
-}
-
-#[test]
 pub fn reasons_for_panes_that_were_not_created_do_not_accumulate() {
     let size = Size { cols: 121, rows: 4 };
-    let (mut tab, _receivers) = create_new_tab_with_receivers(size, false, true);
+    let (mut tab, _receivers) = create_new_tab_with_receivers(size, true);
     for id in 2..10 {
         tab.horizontal_split(PaneId::Terminal(id), None, 1, None, None)
             .unwrap();
     }
-    assert_eq!(tab.pane_not_created_reasons_count(), 8);
+    assert_eq!(tab.panes_not_created.len(), 8);
     tab.clear_pane_not_created_reasons();
-    assert_eq!(tab.pane_not_created_reasons_count(), 0);
-}
-
-fn tab_with_a_pane_above_a_pane() -> Tab {
-    let size = Size {
-        cols: 121,
-        rows: 20,
-    };
-    let mut tab = create_new_tab(size, true);
-    tab.horizontal_split(PaneId::Terminal(2), None, 1, None, None)
-        .unwrap();
-    tab
-}
-
-fn geom_of(tab: &Tab, pane_id: PaneId) -> PaneGeom {
-    tab.tiled_panes
-        .panes
-        .get(&pane_id)
-        .unwrap()
-        .position_and_size()
-}
-
-#[test]
-fn collapsing_a_pane_gives_its_rows_to_its_neighbor() {
-    let mut tab = tab_with_a_pane_above_a_pane();
-    let rows_before = geom_of(&tab, PaneId::Terminal(1)).rows.as_usize();
-
-    tab.set_pane_collapsed(PaneId::Terminal(2), true);
-
-    assert_eq!(
-        geom_of(&tab, PaneId::Terminal(1)).rows.as_usize(),
-        20,
-        "the pane that stayed should hold every row the tab has"
-    );
-    assert!(
-        rows_before < 20,
-        "the two panes should have been sharing the rows to begin with"
-    );
-}
-
-#[test]
-fn expanding_a_pane_restores_the_geometry_it_had() {
-    let mut tab = tab_with_a_pane_above_a_pane();
-    let before = (
-        geom_of(&tab, PaneId::Terminal(1)),
-        geom_of(&tab, PaneId::Terminal(2)),
-    );
-
-    tab.set_pane_collapsed(PaneId::Terminal(2), true);
-    tab.set_pane_collapsed(PaneId::Terminal(2), false);
-
-    // exact equality rather than a row count: the point of collapsing instead of suppressing
-    // is that the layout comes back as it was, position and constraint included
-    assert_eq!(
-        (
-            geom_of(&tab, PaneId::Terminal(1)),
-            geom_of(&tab, PaneId::Terminal(2))
-        ),
-        before
-    );
-}
-
-#[test]
-fn a_collapsed_pane_keeps_the_geometry_it_will_come_back_to() {
-    let mut tab = tab_with_a_pane_above_a_pane();
-    let before = geom_of(&tab, PaneId::Terminal(2));
-
-    tab.set_pane_collapsed(PaneId::Terminal(2), true);
-
-    assert_eq!(
-        geom_of(&tab, PaneId::Terminal(2)),
-        before,
-        "a collapsed pane holds no space, but it still describes where it will come back, \
-         so collapsing on its own must not move it"
-    );
-}
-
-#[test]
-fn collapsing_a_pane_that_is_already_collapsed_does_nothing() {
-    let mut tab = tab_with_a_pane_above_a_pane();
-    tab.set_pane_collapsed(PaneId::Terminal(2), true);
-    let after_first = geom_of(&tab, PaneId::Terminal(1));
-
-    tab.set_pane_collapsed(PaneId::Terminal(2), true);
-
-    assert_eq!(geom_of(&tab, PaneId::Terminal(1)), after_first);
-}
-
-#[test]
-fn a_collapsed_pane_is_still_collapsed_after_a_fullscreen_comes_and_goes() {
-    let mut tab = tab_with_a_pane_above_a_pane();
-    tab.set_pane_collapsed(PaneId::Terminal(2), true);
-    tab.focus_pane_with_id(PaneId::Terminal(1), false, false, 1)
-        .unwrap();
-
-    // fullscreen rebuilds the hidden set from scratch, so a collapse that lived only there
-    // would be handed its rows back on the way out
-    tab.toggle_active_pane_fullscreen(1);
-    tab.toggle_active_pane_fullscreen(1);
-
-    assert!(tab.tiled_panes.pane_is_collapsed(&PaneId::Terminal(2)));
-    assert_eq!(
-        geom_of(&tab, PaneId::Terminal(1)).rows.as_usize(),
-        20,
-        "the pane that stayed should still hold every row"
-    );
-}
-
-#[test]
-fn closing_a_collapsed_pane_forgets_that_it_was_collapsed() {
-    let mut tab = tab_with_a_pane_above_a_pane();
-    tab.set_pane_collapsed(PaneId::Terminal(2), true);
-
-    tab.close_pane(PaneId::Terminal(2), false, None);
-
-    assert!(
-        !tab.tiled_panes.pane_is_collapsed(&PaneId::Terminal(2)),
-        "a pane id Zellij hands out again must not arrive already invisible"
-    );
-}
-
-#[test]
-fn collapsing_a_pane_that_is_not_in_the_tab_does_nothing() {
-    let mut tab = tab_with_a_pane_above_a_pane();
-    let before = (
-        geom_of(&tab, PaneId::Terminal(1)),
-        geom_of(&tab, PaneId::Terminal(2)),
-    );
-
-    tab.set_pane_collapsed(PaneId::Terminal(99), true);
-
-    assert!(!tab.tiled_panes.pane_is_collapsed(&PaneId::Terminal(99)));
-    assert_eq!(
-        (
-            geom_of(&tab, PaneId::Terminal(1)),
-            geom_of(&tab, PaneId::Terminal(2))
-        ),
-        before
-    );
-}
-
-/// The shape a bar plugin actually has: a full-width pane with a one-row pane pinned
-/// under it, the way `pane size=1 borderless` in a layout arrives.
-fn tab_with_a_one_row_bar_under_a_pane(size: Size) -> Tab {
-    let mut layout = TiledPaneLayout::default();
-    layout.children_split_direction = SplitDirection::Horizontal;
-    let mut bar = TiledPaneLayout::default();
-    bar.split_size = Some(SplitSize::Fixed(1));
-    layout.children = vec![TiledPaneLayout::default(), bar];
-    create_new_tab_with_layout(size, layout)
-}
-
-#[test]
-fn a_collapsed_pane_follows_the_tab_when_it_is_resized() {
-    let mut tab = tab_with_a_one_row_bar_under_a_pane(Size {
-        cols: 121,
-        rows: 20,
-    });
-    let main_pane = PaneId::Terminal(0);
-    let bar = PaneId::Terminal(1);
-    tab.set_pane_collapsed(bar, true);
-
-    // the tab changes shape, the way a nested session's does when its host expands it
-    // over the whole display and takes its own bars off the screen with it
-    tab.resize_whole_tab(Size {
-        cols: 118,
-        rows: 23,
-    })
-    .unwrap();
-
-    // being left out of the solve is what keeps a collapsed pane from holding space, but
-    // it must not leave the pane describing a tab that no longer exists: the solver reads
-    // the layout tree back off pane geometry, so a stale one breaks the next solve
-    assert_eq!(
-        geom_of(&tab, bar).y,
-        22,
-        "the collapsed bar should still be tracking the bottom of the tab"
-    );
-    assert_eq!(
-        geom_of(&tab, bar).cols.as_usize(),
-        118,
-        "the collapsed bar should still be tracking the width of the tab"
-    );
-    assert_eq!(
-        geom_of(&tab, main_pane).rows.as_usize(),
-        23,
-        "the pane that stayed should hold every row of the resized tab"
-    );
-
-    tab.set_pane_collapsed(bar, false);
-
-    assert_eq!(
-        geom_of(&tab, main_pane).rows.as_usize(),
-        22,
-        "the pane that stayed should give the row back"
-    );
-    assert_eq!(
-        geom_of(&tab, bar).y,
-        22,
-        "the bar should come back on the bottom row, not partway up the pane above it"
-    );
-    assert_eq!(geom_of(&tab, bar).rows.as_usize(), 1);
-    assert_eq!(geom_of(&tab, bar).cols.as_usize(), 118);
-}
-
-fn tiled_geoms_as_serialized(tab: &Tab) -> HashMap<PaneId, PaneGeom> {
-    let overrides = tab.tiled_pane_serialization_geoms();
-    tab.get_tiled_panes()
-        .map(|(pane_id, pane)| {
-            (
-                *pane_id,
-                overrides
-                    .get(pane_id)
-                    .copied()
-                    .unwrap_or_else(|| pane.position_and_size()),
-            )
-        })
-        .collect()
-}
-
-fn all_tiled_geoms(tab: &Tab) -> HashMap<PaneId, PaneGeom> {
-    tab.get_tiled_panes()
-        .map(|(pane_id, pane)| (*pane_id, pane.position_and_size()))
-        .collect()
-}
-
-#[test]
-fn a_collapsed_bar_is_serialized_as_if_it_were_expanded() {
-    let mut tab = tab_with_a_one_row_bar_under_a_pane(Size {
-        cols: 121,
-        rows: 20,
-    });
-    let before = all_tiled_geoms(&tab);
-
-    tab.set_pane_collapsed(PaneId::Terminal(1), true);
-
-    assert_ne!(all_tiled_geoms(&tab), before);
-    assert_eq!(tiled_geoms_as_serialized(&tab), before);
-}
-
-#[test]
-fn a_collapsed_column_is_serialized_as_if_it_were_expanded() {
-    let mut tab = create_new_tab(
-        Size {
-            cols: 121,
-            rows: 20,
-        },
-        true,
-    );
-    tab.vertical_split(PaneId::Terminal(2), None, 1, None, None)
-        .unwrap();
-    let before = all_tiled_geoms(&tab);
-
-    tab.set_pane_collapsed(PaneId::Terminal(2), true);
-
-    assert_ne!(all_tiled_geoms(&tab), before);
-    assert_eq!(tiled_geoms_as_serialized(&tab), before);
-}
-
-#[test]
-fn a_collapsed_pane_between_two_panes_is_serialized_as_if_it_were_expanded() {
-    let mut tab = tab_with_a_pane_above_a_pane();
-    tab.horizontal_split(PaneId::Terminal(3), None, 1, None, None)
-        .unwrap();
-    let before = all_tiled_geoms(&tab);
-
-    tab.set_pane_collapsed(PaneId::Terminal(2), true);
-
-    assert_ne!(all_tiled_geoms(&tab), before);
-    assert_eq!(tiled_geoms_as_serialized(&tab), before);
-}
-
-#[test]
-fn a_collapsed_bar_under_a_stack_is_serialized_as_if_it_were_expanded() {
-    let mut layout = TiledPaneLayout::default();
-    layout.children_split_direction = SplitDirection::Horizontal;
-    let mut stack = TiledPaneLayout::default();
-    stack.children_are_stacked = true;
-    stack.children = vec![
-        TiledPaneLayout::default(),
-        TiledPaneLayout::default(),
-        TiledPaneLayout::default(),
-    ];
-    let mut bar = TiledPaneLayout::default();
-    bar.split_size = Some(SplitSize::Fixed(1));
-    layout.children = vec![stack, bar];
-    let mut tab = create_new_tab_with_layout(
-        Size {
-            cols: 121,
-            rows: 20,
-        },
-        layout,
-    );
-    let bar = PaneId::Terminal(3);
-    assert!(geom_of(&tab, PaneId::Terminal(0)).is_stacked());
-    let before = all_tiled_geoms(&tab);
-
-    tab.set_pane_collapsed(bar, true);
-
-    assert_ne!(all_tiled_geoms(&tab), before);
-    assert_eq!(tiled_geoms_as_serialized(&tab), before);
-}
-
-#[test]
-fn nothing_is_overridden_for_serialization_when_no_pane_is_collapsed() {
-    let tab = tab_with_a_pane_above_a_pane();
-
-    assert!(tab.tiled_pane_serialization_geoms().is_empty());
-}
-
-#[test]
-fn collapsing_the_focused_pane_moves_focus_to_a_visible_pane() {
-    let mut tab = tab_with_a_pane_above_a_pane();
-    assert_eq!(tab.get_active_pane_id(1), Some(PaneId::Terminal(2)));
-
-    tab.set_pane_collapsed(PaneId::Terminal(2), true);
-
-    assert_eq!(tab.get_active_pane_id(1), Some(PaneId::Terminal(1)));
-}
-
-#[test]
-fn a_collapsed_pane_cannot_be_focused() {
-    let mut tab = tab_with_a_pane_above_a_pane();
-    tab.set_pane_collapsed(PaneId::Terminal(2), true);
-
-    tab.focus_pane_with_id(PaneId::Terminal(2), false, false, 1)
-        .unwrap();
-
-    assert_eq!(tab.get_active_pane_id(1), Some(PaneId::Terminal(1)));
-}
-
-#[test]
-fn a_collapsed_pane_cannot_be_focused_while_another_pane_is_fullscreen() {
-    let mut tab = tab_with_a_pane_above_a_pane();
-    tab.set_pane_collapsed(PaneId::Terminal(2), true);
-    tab.toggle_active_pane_fullscreen(1);
-    assert!(tab.tiled_panes.fullscreen_is_active());
-
-    tab.focus_pane_with_id(PaneId::Terminal(2), false, false, 1)
-        .unwrap();
-
-    assert_eq!(tab.get_active_pane_id(1), Some(PaneId::Terminal(1)));
-    assert!(
-        tab.tiled_panes.fullscreen_is_active(),
-        "refusing to focus a collapsed pane should leave fullscreen alone"
-    );
-}
-
-#[test]
-fn collapsing_the_only_selectable_pane_keeps_its_focus() {
-    let mut tab = create_new_tab(
-        Size {
-            cols: 121,
-            rows: 20,
-        },
-        true,
-    );
-
-    tab.set_pane_collapsed(PaneId::Terminal(1), true);
-
-    assert_eq!(tab.get_active_pane_id(1), Some(PaneId::Terminal(1)));
-}
-
-#[test]
-fn a_click_on_a_collapsed_panes_space_reaches_the_pane_that_grew_over_it() {
-    let mut tab = tab_with_a_pane_above_a_pane();
-    tab.set_pane_collapsed(PaneId::Terminal(1), true);
-    let point = Position::new(2, 5);
-    assert!(
-        geom_of(&tab, PaneId::Terminal(1)).contains(&point),
-        "the collapsed pane should still describe the space it will come back to"
-    );
-
-    assert_eq!(
-        tab.get_pane_id_at(&point, true).unwrap(),
-        Some(PaneId::Terminal(2))
-    );
-    assert_eq!(
-        tab.get_pane_id_at(&point, false).unwrap(),
-        Some(PaneId::Terminal(2))
-    );
-}
-
-#[test]
-fn closing_a_collapsed_pane_leaves_its_neighbors_where_they_are() {
-    let mut tab = tab_with_a_pane_above_a_pane();
-    tab.horizontal_split(PaneId::Terminal(3), None, 1, None, None)
-        .unwrap();
-    tab.set_pane_collapsed(PaneId::Terminal(2), true);
-    let place_of = |tab: &Tab, pane_id: PaneId| {
-        let geom = geom_of(tab, pane_id);
-        (geom.x, geom.y, geom.cols.as_usize(), geom.rows.as_usize())
-    };
-    let top = place_of(&tab, PaneId::Terminal(1));
-    let bottom = place_of(&tab, PaneId::Terminal(3));
-
-    tab.close_pane(PaneId::Terminal(2), false, None);
-
-    assert_eq!(place_of(&tab, PaneId::Terminal(1)), top);
-    assert_eq!(place_of(&tab, PaneId::Terminal(3)), bottom);
-    assert_eq!(
-        geom_of(&tab, PaneId::Terminal(1)).rows.as_usize()
-            + geom_of(&tab, PaneId::Terminal(3)).rows.as_usize(),
-        20
-    );
-    let percents = geom_of(&tab, PaneId::Terminal(1))
-        .rows
-        .as_percent()
-        .unwrap()
-        + geom_of(&tab, PaneId::Terminal(3))
-            .rows
-            .as_percent()
-            .unwrap();
-    assert!(
-        (percents - 100.0).abs() < 0.001,
-        "the closed pane's share should go to the panes that took its space, got {}",
-        percents
-    );
-}
-
-#[test]
-fn closing_a_collapsed_bar_leaves_the_pane_above_it_holding_the_whole_tab() {
-    let mut tab = tab_with_a_one_row_bar_under_a_pane(Size {
-        cols: 121,
-        rows: 20,
-    });
-    let main_pane = PaneId::Terminal(0);
-    let bar = PaneId::Terminal(1);
-    tab.set_pane_collapsed(bar, true);
-    let before = geom_of(&tab, main_pane);
-
-    tab.close_pane(bar, false, None);
-
-    assert_eq!(geom_of(&tab, main_pane), before);
-    assert_eq!(geom_of(&tab, main_pane).rows.as_usize(), 20);
-}
-
-#[test]
-fn panes_keep_their_place_after_a_collapsed_pane_closes_and_the_tab_resizes() {
-    let mut tab = tab_with_a_pane_above_a_pane();
-    tab.horizontal_split(PaneId::Terminal(3), None, 1, None, None)
-        .unwrap();
-    tab.set_pane_collapsed(PaneId::Terminal(2), true);
-    tab.close_pane(PaneId::Terminal(2), false, None);
-
-    tab.resize_whole_tab(Size {
-        cols: 121,
-        rows: 40,
-    })
-    .unwrap();
-
-    let top = geom_of(&tab, PaneId::Terminal(1));
-    let bottom = geom_of(&tab, PaneId::Terminal(3));
-    assert_eq!(top.y, 0);
-    assert_eq!(bottom.y, top.rows.as_usize());
-    assert_eq!(top.rows.as_usize() + bottom.rows.as_usize(), 40);
-}
-
-#[test]
-fn pane_info_reports_whether_a_pane_is_collapsed() {
-    let mut tab = tab_with_a_pane_above_a_pane();
-    let is_collapsed = |tab: &Tab, id: u32| {
-        tab.tiled_panes
-            .pane_info(&HashMap::new())
-            .into_iter()
-            .find(|info| info.id == id && !info.is_plugin)
-            .map(|info| info.is_collapsed)
-            .unwrap()
-    };
-
-    tab.set_pane_collapsed(PaneId::Terminal(2), true);
-
-    assert!(is_collapsed(&tab, 2));
-    assert!(!is_collapsed(&tab, 1));
-
-    tab.set_pane_collapsed(PaneId::Terminal(2), false);
-
-    assert!(!is_collapsed(&tab, 2));
+    assert_eq!(tab.panes_not_created.len(), 0);
 }
 
 fn left_click_at(row: usize, column: usize, shift: bool) -> zellij_utils::input::mouse::MouseEvent {
@@ -21237,7 +17344,7 @@ pub fn a_click_reaches_a_program_that_asked_for_the_mouse() {
         cols: 121,
         rows: 20,
     };
-    let mut tab = create_new_tab(size, true);
+    let mut tab = create_new_tab(size);
     let rx = install_pty_writer_capture(&mut tab);
     tab.handle_pty_bytes(1, b"\x1b[?1000h\x1b[?1006h".to_vec())
         .unwrap();
@@ -21262,7 +17369,7 @@ pub fn a_shift_click_bypasses_a_program_that_asked_for_the_mouse() {
         cols: 121,
         rows: 20,
     };
-    let mut tab = create_new_tab(size, true);
+    let mut tab = create_new_tab(size);
     let rx = install_pty_writer_capture(&mut tab);
     tab.handle_pty_bytes(1, b"\x1b[?1000h\x1b[?1006h".to_vec())
         .unwrap();
@@ -21281,46 +17388,11 @@ pub fn a_shift_click_bypasses_a_program_that_asked_for_the_mouse() {
     );
 }
 
-#[test]
-pub fn a_shift_right_click_opens_the_context_menu_instead_of_going_to_the_program() {
-    use zellij_utils::input::mouse::{MouseEvent, MouseEventType};
-
-    let size = Size {
-        cols: 121,
-        rows: 20,
-    };
-    let mut tab = create_new_tab(size, true);
-    let rx = install_pty_writer_capture(&mut tab);
-    tab.handle_pty_bytes(1, b"\x1b[?1000h\x1b[?1006h".to_vec())
-        .unwrap();
-
-    let mut event = MouseEvent::new();
-    event.event_type = MouseEventType::Press;
-    event.right = true;
-    event.shift = true;
-    event.position = zellij_utils::position::Position::new(5, 5);
-    let effect = tab.handle_mouse_event(&event, 1).unwrap();
-
-    let writes = drain_pty_writer(&rx);
-    assert!(
-        !writes.iter().any(|write| matches!(
-            write,
-            PtyWriteInstruction::Write(bytes, _, _)
-                if String::from_utf8_lossy(bytes).starts_with("\u{1b}[<")
-        )),
-        "shift must hold the right click back from the program, got {writes:?}"
-    );
-    assert!(
-        effect.open_context_menu.is_some(),
-        "a shift right click over a program that wants the mouse opens the context menu"
-    );
-}
-
 fn counted_wheel_up(
     position: zellij_utils::position::Position,
     lines: u16,
 ) -> zellij_utils::input::mouse::MouseEvent {
-    let mut event = zellij_utils::input::mouse::MouseEvent::new_scroll_up_event(position);
+    let mut event = wheel_event(position, true, false, false);
     event.wheel_lines = lines;
     event
 }
@@ -21329,7 +17401,7 @@ fn counted_wheel_down(
     position: zellij_utils::position::Position,
     lines: u16,
 ) -> zellij_utils::input::mouse::MouseEvent {
-    let mut event = zellij_utils::input::mouse::MouseEvent::new_scroll_down_event(position);
+    let mut event = wheel_event(position, false, false, false);
     event.wheel_lines = lines;
     event
 }
@@ -21339,7 +17411,7 @@ fn tab_with_scrollback() -> Tab {
         cols: 121,
         rows: 20,
     };
-    let mut tab = create_new_tab(size, true);
+    let mut tab = create_new_tab(size);
     let mut content = String::new();
     for i in 0..80 {
         content.push_str(&format!("Line {}\r\n", i));
@@ -21399,7 +17471,7 @@ fn a_counted_wheel_event_sends_that_many_wheel_reports_to_a_mouse_tracking_progr
         cols: 121,
         rows: 20,
     };
-    let mut tab = create_new_tab(size, true);
+    let mut tab = create_new_tab(size);
     let rx = install_pty_writer_capture(&mut tab);
     tab.handle_pty_bytes(1, b"\x1b[?1000h\x1b[?1006h".to_vec())
         .unwrap();
@@ -21423,7 +17495,7 @@ fn a_counted_wheel_event_sends_that_many_arrow_keys_on_the_alternate_screen() {
         cols: 121,
         rows: 20,
     };
-    let mut tab = create_new_tab(size, true);
+    let mut tab = create_new_tab(size);
     let rx = install_pty_writer_capture(&mut tab);
     tab.handle_pty_bytes(1, b"\x1b[?1049h".to_vec()).unwrap();
     let at = zellij_utils::position::Position::new(5, 10);
@@ -21437,51 +17509,14 @@ fn a_counted_wheel_event_sends_that_many_arrow_keys_on_the_alternate_screen() {
 }
 
 #[test]
-fn a_counted_wheel_event_tells_a_plugin_that_many_lines() {
-    let (mut tab, plugin_receiver) = tab_with_floating_plugin_pane(1);
-    let pane = tab.get_pane_with_id(PaneId::Plugin(1)).unwrap();
-    let at = zellij_utils::position::Position::new(
-        pane.get_content_y() as i32 + 1,
-        pane.get_content_x() as u16 + 1,
-    );
-    while plugin_receiver.try_recv().is_ok() {}
-
-    tab.handle_mouse_event(&counted_wheel_up(at, 6), 1).unwrap();
-    tab.handle_mouse_event(&counted_wheel_down(at, 0), 1)
-        .unwrap();
-
-    let mut scrolls = vec![];
-    while let Ok((instruction, _)) = plugin_receiver.try_recv() {
-        if let PluginInstruction::Update(updates) = instruction {
-            for (_pid, _client_id, event) in updates {
-                if let Event::Mouse(
-                    mouse @ (zellij_utils::data::Mouse::ScrollUp(_)
-                    | zellij_utils::data::Mouse::ScrollDown(_)),
-                ) = event
-                {
-                    scrolls.push(mouse);
-                }
-            }
-        }
-    }
-    assert_eq!(
-        scrolls,
-        vec![
-            zellij_utils::data::Mouse::ScrollUp(6),
-            zellij_utils::data::Mouse::ScrollDown(3)
-        ]
-    );
-}
-
-#[test]
 fn ctrl_wheel_resizes_and_alt_wheel_jumps_prompts_regardless_of_the_line_count() {
     let mut tab = tab_with_scrollback();
     let at = zellij_utils::position::Position::new(5, 10);
-    let mut ctrl = zellij_utils::input::mouse::MouseEvent::new_ctrl_scroll_up_event(at);
+    let mut ctrl = wheel_event(at, true, true, false);
     ctrl.wheel_lines = 9;
     tab.handle_mouse_event(&ctrl, 1).unwrap();
     assert_eq!(scrolled_lines(&tab), 0);
-    let mut alt = zellij_utils::input::mouse::MouseEvent::new_alt_scroll_up_event(at);
+    let mut alt = wheel_event(at, true, false, true);
     alt.wheel_lines = 9;
     tab.handle_mouse_event(&alt, 1).unwrap();
     assert_ne!(scrolled_lines(&tab), 9);
@@ -21508,173 +17543,37 @@ fn paste_markers_inside_pasted_text_are_removed() {
     );
 }
 
-fn set_bar_hidden(tab: &mut Tab, bar: PaneId, hidden: bool) {
-    tab.tiled_panes.set_bar_hidden(bar, hidden);
-    let size = tab.size;
-    tab.resize_whole_tab(size).unwrap();
+fn install_pty_writer_capture(
+    tab: &mut Tab,
+) -> Receiver<(PtyWriteInstruction, zellij_utils::errors::ErrorContext)> {
+    let (tx, rx) = unbounded();
+    tab.senders.to_pty_writer = Some(SenderWithContext::new(tx));
+    rx
 }
 
-#[test]
-fn a_hidden_bar_gives_its_row_to_the_pane_above_and_takes_it_back() {
-    let mut tab = tab_with_a_one_row_bar_under_a_pane(Size {
-        cols: 121,
-        rows: 20,
-    });
-    let main_pane = PaneId::Terminal(0);
-    let bar = PaneId::Terminal(1);
-    let before = all_tiled_geoms(&tab);
-
-    set_bar_hidden(&mut tab, bar, true);
-    assert_eq!(geom_of(&tab, main_pane).rows.as_usize(), 20);
-    assert!(tab.tiled_panes.pane_is_hidden_bar(&bar));
-
-    set_bar_hidden(&mut tab, bar, false);
-    assert_eq!(all_tiled_geoms(&tab), before);
-    assert!(!tab.tiled_panes.pane_is_hidden_bar(&bar));
+fn drain_pty_writer(
+    rx: &Receiver<(PtyWriteInstruction, zellij_utils::errors::ErrorContext)>,
+) -> Vec<PtyWriteInstruction> {
+    let mut out = Vec::new();
+    while let Ok((msg, _ctx)) = rx.try_recv() {
+        out.push(msg);
+    }
+    out
 }
 
-#[test]
-fn showing_the_bars_does_not_expand_a_bar_that_collapsed_itself() {
-    let mut tab = tab_with_a_one_row_bar_under_a_pane(Size {
-        cols: 121,
-        rows: 20,
-    });
-    let main_pane = PaneId::Terminal(0);
-    let bar = PaneId::Terminal(1);
-    tab.set_pane_collapsed(bar, true);
-
-    set_bar_hidden(&mut tab, bar, true);
-    set_bar_hidden(&mut tab, bar, false);
-
-    assert!(tab.tiled_panes.pane_is_collapsed(&bar));
-    assert_eq!(geom_of(&tab, main_pane).rows.as_usize(), 20);
-}
-
-#[test]
-fn a_hidden_bar_follows_the_tab_when_it_is_resized() {
-    let mut tab = tab_with_a_one_row_bar_under_a_pane(Size {
-        cols: 121,
-        rows: 20,
-    });
-    let main_pane = PaneId::Terminal(0);
-    let bar = PaneId::Terminal(1);
-    set_bar_hidden(&mut tab, bar, true);
-
-    tab.resize_whole_tab(Size {
-        cols: 118,
-        rows: 23,
-    })
-    .unwrap();
-    assert_eq!(geom_of(&tab, main_pane).rows.as_usize(), 23);
-    assert_eq!(geom_of(&tab, bar).y, 22);
-    assert_eq!(geom_of(&tab, bar).cols.as_usize(), 118);
-
-    set_bar_hidden(&mut tab, bar, false);
-    assert_eq!(geom_of(&tab, main_pane).rows.as_usize(), 22);
-    assert_eq!(geom_of(&tab, bar).y, 22);
-    assert_eq!(geom_of(&tab, bar).rows.as_usize(), 1);
-}
-
-#[test]
-fn a_hidden_bar_is_serialized_as_if_it_were_shown() {
-    let mut tab = tab_with_a_one_row_bar_under_a_pane(Size {
-        cols: 121,
-        rows: 20,
-    });
-    let before = all_tiled_geoms(&tab);
-
-    set_bar_hidden(&mut tab, PaneId::Terminal(1), true);
-
-    assert_ne!(all_tiled_geoms(&tab), before);
-    assert_eq!(tiled_geoms_as_serialized(&tab), before);
-}
-
-#[test]
-fn terminal_panes_are_never_taken_for_bars() {
-    let tab = tab_with_a_one_row_bar_under_a_pane(Size {
-        cols: 121,
-        rows: 20,
-    });
-    assert!(tab.bar_pane_ids().is_empty());
-}
-
-#[test]
-fn showing_bars_above_and_below_split_panes_restores_the_layout() {
-    let mut layout = TiledPaneLayout::default();
-    layout.children_split_direction = SplitDirection::Horizontal;
-    let mut top_bar = TiledPaneLayout::default();
-    top_bar.split_size = Some(SplitSize::Fixed(1));
-    let mut bottom_bar = TiledPaneLayout::default();
-    bottom_bar.split_size = Some(SplitSize::Fixed(1));
-    layout.children = vec![top_bar, TiledPaneLayout::default(), bottom_bar];
-    let mut tab = create_new_tab_with_layout(
-        Size {
-            cols: 120,
-            rows: 24,
-        },
-        layout,
-    );
-    tab.vertical_split(PaneId::Terminal(3), None, 1, None, None)
-        .unwrap();
-    let before = all_tiled_geoms(&tab);
-    let (top_bar, bottom_bar) = (PaneId::Terminal(0), PaneId::Terminal(2));
-
-    tab.tiled_panes.set_bar_hidden(top_bar, true);
-    tab.tiled_panes.set_bar_hidden(bottom_bar, true);
-    let size = tab.size;
-    tab.resize_whole_tab(size).unwrap();
-    assert_ne!(all_tiled_geoms(&tab), before);
-
-    tab.tiled_panes.set_bar_hidden(top_bar, false);
-    tab.tiled_panes.set_bar_hidden(bottom_bar, false);
-    tab.resize_whole_tab(size).unwrap();
-    assert_eq!(all_tiled_geoms(&tab), before);
-}
-
-#[test]
-pub fn making_a_pane_floating_by_pane_id_shows_and_focuses_it() {
-    let size = Size {
-        cols: 121,
-        rows: 20,
-    };
-    let client_id = 1;
-    let mut tab = create_new_tab(size, true);
-    let new_pane_id = PaneId::Terminal(2);
-    tab.horizontal_split(new_pane_id, None, client_id, None, None)
-        .unwrap();
-    tab.focus_pane_with_id(PaneId::Terminal(1), false, false, client_id)
-        .unwrap();
-    assert!(!tab.are_floating_panes_visible());
-    tab.move_pane_between_layers(new_pane_id, Some(client_id))
-        .unwrap();
-    assert!(tab.pane_id_is_floating(&new_pane_id));
-    assert!(tab.are_floating_panes_visible());
-    assert_eq!(tab.get_active_pane_id(client_id), Some(new_pane_id));
-}
-
-#[test]
-pub fn making_a_pane_tiled_by_pane_id_hides_floating_panes_and_focuses_it() {
-    let size = Size {
-        cols: 121,
-        rows: 20,
-    };
-    let client_id = 1;
-    let mut tab = create_new_tab(size, true);
-    let new_pane_id = PaneId::Terminal(2);
-    let other_floating_pane_id = PaneId::Terminal(3);
-    tab.horizontal_split(new_pane_id, None, client_id, None, None)
-        .unwrap();
-    tab.horizontal_split(other_floating_pane_id, None, client_id, None, None)
-        .unwrap();
-    tab.move_pane_between_layers(other_floating_pane_id, Some(client_id))
-        .unwrap();
-    tab.move_pane_between_layers(new_pane_id, Some(client_id))
-        .unwrap();
-    assert!(tab.are_floating_panes_visible());
-    tab.move_pane_between_layers(new_pane_id, Some(client_id))
-        .unwrap();
-    assert!(!tab.pane_id_is_floating(&new_pane_id));
-    assert!(tab.pane_id_is_floating(&other_floating_pane_id));
-    assert!(!tab.are_floating_panes_visible());
-    assert_eq!(tab.get_active_pane_id(client_id), Some(new_pane_id));
+fn wheel_event(
+    position: zellij_utils::position::Position,
+    up: bool,
+    ctrl: bool,
+    alt: bool,
+) -> zellij_utils::input::mouse::MouseEvent {
+    zellij_utils::input::mouse::MouseEvent {
+        event_type: zellij_utils::input::mouse::MouseEventType::Press,
+        wheel_up: up,
+        wheel_down: !up,
+        ctrl,
+        alt,
+        position,
+        ..Default::default()
+    }
 }

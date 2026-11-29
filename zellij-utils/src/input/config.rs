@@ -14,18 +14,11 @@ use thiserror::Error;
 
 use std::convert::TryFrom;
 
-use super::attention::AttentionConfig;
-use super::context_menu::ContextMenuConfig;
 use super::keybind_presets::KeybindsLayers;
 use super::keybinds::Keybinds;
-use super::layout::RunPluginOrAlias;
 use super::mousebinds::Mousebinds;
 use super::options::Options;
-use super::plugins::{PluginAliases, PluginsConfigError};
-use super::session_suggestions::SessionSuggestionsConfig;
-use super::terminal::TerminalConfig;
 use super::theme::{Theme, Themes, UiConfig};
-use super::web_client::WebClientConfig;
 use crate::cli::{CliArgs, Command};
 use crate::consts::{DEFAULT_LIGHT_THEME_NAME, DEFAULT_THEME_NAME};
 use crate::envs::EnvironmentVariables;
@@ -42,22 +35,12 @@ pub struct Config {
     pub keybinds: Arc<Keybinds>,
     pub options: Options,
     pub themes: Themes,
-    pub plugins: PluginAliases,
     pub ui: UiConfig,
     pub env: EnvironmentVariables,
-    pub background_plugins: Vec<RunPluginOrAlias>,
-    pub web_client: WebClientConfig,
-    #[serde(default)]
-    pub context_menu: ContextMenuConfig,
     #[serde(default)]
     pub keybinds_layers: KeybindsLayers,
     #[serde(default, with = "shared_mousebinds")]
     pub mousebinds: Arc<Mousebinds>,
-    pub terminal: TerminalConfig,
-    #[serde(default)]
-    pub session_suggestions: SessionSuggestionsConfig,
-    #[serde(default)]
-    pub attention: AttentionConfig,
 }
 
 mod shared_mousebinds {
@@ -184,13 +167,8 @@ pub enum ConfigError {
     // Internal Deserialization Error
     #[error("FromUtf8Error: {0}")]
     FromUtf8(#[from] std::string::FromUtf8Error),
-    // Plugins have a semantic error, usually trying to parse two of the same tag
-    #[error("PluginsError: {0}")]
-    PluginsError(#[from] PluginsConfigError),
     #[error("{0}")]
     ConversionError(#[from] ConversionError),
-    #[error("{0}")]
-    DownloadError(String),
     #[error("failed to block on async task")]
     Async(#[from] std::io::Error),
 }
@@ -388,13 +366,8 @@ impl Config {
             Arc::make_mut(&mut self.keybinds).merge(Arc::unwrap_or_clone(other.keybinds));
         }
         self.themes = self.themes.merge(other.themes);
-        self.plugins.merge(other.plugins);
         self.ui = self.ui.merge(other.ui);
         self.env = self.env.merge(other.env);
-        self.context_menu = self.context_menu.merge(other.context_menu);
-        self.terminal = self.terminal.merge(other.terminal);
-        self.session_suggestions = self.session_suggestions.merge(other.session_suggestions);
-        self.attention = self.attention.merge(other.attention);
         Ok(())
     }
     pub fn config_file_path(opts: &CliArgs) -> Option<PathBuf> {
@@ -407,9 +380,6 @@ impl Config {
                 })
                 .map(|config_dir| config_dir.join(DEFAULT_CONFIG_FILE_NAME))
         })
-    }
-    pub fn default_config_file_path() -> Option<PathBuf> {
-        home::find_default_config_dir().map(|config_dir| config_dir.join(DEFAULT_CONFIG_FILE_NAME))
     }
     // returns true if the config was not previously written to disk and we successfully wrote it
     pub fn write_config_to_disk_if_it_does_not_exist(
@@ -436,24 +406,6 @@ impl Config {
             }
         }
     }
-    pub fn backup_file_path(config_file_path: &Path) -> PathBuf {
-        let config_file_name = config_file_path
-            .file_name()
-            .and_then(|f| f.to_str())
-            .unwrap_or_else(|| DEFAULT_CONFIG_FILE_NAME);
-        config_file_path.with_file_name(format!("{}.bak", config_file_name))
-    }
-}
-
-#[cfg(not(target_family = "wasm"))]
-pub fn load_config_file(config_file_path: &Path, config_dir: Option<&Path>) -> Option<Config> {
-    let mut cli_args = CliArgs::default();
-    cli_args.config = Some(config_file_path.to_path_buf());
-    cli_args.config_dir = config_dir.map(Path::to_path_buf);
-    crate::setup::Setup::from_cli_args(&cli_args)
-        .map(|(config, ..)| config)
-        .map_err(|e| log::error!("Failed to load {}: {}", config_file_path.display(), e))
-        .ok()
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -861,10 +813,9 @@ pub async fn watch_keybinds_dir_changes<F, Fut>(
 mod config_test {
     use super::*;
     use crate::data::{InputMode, Palette, PaletteColor, StyleDeclaration, Styling};
-    use crate::input::layout::RunPlugin;
     use crate::input::options::{Clipboard, OnForceClose};
     use crate::input::theme::{FrameConfig, Theme, Themes, UiConfig};
-    use std::collections::{BTreeMap, HashMap};
+    use std::collections::HashMap;
     use std::io::Write;
     use tempfile::tempdir;
 
@@ -1695,62 +1646,6 @@ mod config_test {
     }
 
     #[test]
-    fn can_define_plugin_configuration_in_configfile() {
-        let config_contents = r#"
-            plugins {
-                tab-bar location="zellij:tab-bar"
-                status-bar location="zellij:status-bar"
-                strider location="zellij:strider"
-                compact-bar location="zellij:compact-bar"
-                session-manager location="zellij:session-manager"
-                welcome-screen location="zellij:session-manager" {
-                    welcome_screen true
-                }
-                filepicker location="zellij:strider"
-            }
-        "#;
-        let config = Config::from_kdl(config_contents, None).unwrap();
-        let mut expected_plugin_configuration = BTreeMap::new();
-        expected_plugin_configuration.insert(
-            "tab-bar".to_owned(),
-            RunPlugin::from_url("zellij:tab-bar").unwrap(),
-        );
-        expected_plugin_configuration.insert(
-            "status-bar".to_owned(),
-            RunPlugin::from_url("zellij:status-bar").unwrap(),
-        );
-        expected_plugin_configuration.insert(
-            "strider".to_owned(),
-            RunPlugin::from_url("zellij:strider").unwrap(),
-        );
-        expected_plugin_configuration.insert(
-            "compact-bar".to_owned(),
-            RunPlugin::from_url("zellij:compact-bar").unwrap(),
-        );
-        expected_plugin_configuration.insert(
-            "session-manager".to_owned(),
-            RunPlugin::from_url("zellij:session-manager").unwrap(),
-        );
-        let mut welcome_screen_configuration = BTreeMap::new();
-        welcome_screen_configuration.insert("welcome_screen".to_owned(), "true".to_owned());
-        expected_plugin_configuration.insert(
-            "welcome-screen".to_owned(),
-            RunPlugin::from_url("zellij:session-manager")
-                .unwrap()
-                .with_configuration(welcome_screen_configuration),
-        );
-        expected_plugin_configuration.insert(
-            "filepicker".to_owned(),
-            RunPlugin::from_url("zellij:strider").unwrap(),
-        );
-        assert_eq!(
-            config.plugins,
-            PluginAliases::from_data(expected_plugin_configuration),
-            "Plugins defined in config"
-        );
-    }
-
-    #[test]
     fn can_define_ui_configuration_in_configfile() {
         let config_contents = r#"
             ui {
@@ -1944,4 +1839,10 @@ mod config_test {
             "a config change should be reported while a dangling symlink is in the theme dir"
         );
     }
+}
+
+/// The bundled default configuration, parsed once.
+pub fn default_config() -> &'static Config {
+    static DEFAULT_CONFIG: std::sync::OnceLock<Config> = std::sync::OnceLock::new();
+    DEFAULT_CONFIG.get_or_init(|| Config::from_default_assets().unwrap_or_default())
 }

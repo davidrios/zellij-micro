@@ -1,6 +1,6 @@
 ---
 source: zellij-utils/src/session_serialization.rs
-assertion_line: 1799
+assertion_line: 1127
 expression: kdl.0
 ---
 layout {
@@ -15,17 +15,7 @@ layout {
             args "--arg1" "arg\"2" "arg > \\3"
             start_suspended true
         }
-        pane size=10 {
-            plugin location="file:/tmp/\"my/cool cwd/plugin.wasm"
-        }
-        pane size=10 {
-            plugin location="file:/tmp/\"my/cool cwd/plugin.wasm" {
-                "key 1\"\\" "val 1\"\\"
-                "key 2\"\\" "val 2\"\\"
-            }
-        }
         pane size=10 borderless=true
         pane name="my cool \\ \"pane_title\"" focus=true contents_file="initial_contents_1" size=10
     }
 }
-

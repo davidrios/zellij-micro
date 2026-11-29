@@ -1,24 +1,19 @@
 //! Definition of the actions that can be bound to keys.
 
 pub use super::command::{OpenFilePayload, RunCommandAction};
-use super::layout::{
-    FloatingPaneLayout, Layout, PluginAlias, RunPlugin, RunPluginLocation, RunPluginOrAlias,
-    SwapFloatingLayout, SwapTiledLayout, TabLayoutInfo, TiledPaneLayout,
-};
+use super::layout::{Layout, TabLayoutInfo, TiledPaneLayout};
 use crate::cli::CliAction;
+use crate::data::InputMode;
 use crate::data::{
-    BorderStyleOverride, CommandOrPlugin, Direction, KeyWithModifier, LayoutInfo, NewPanePlacement,
-    OriginatingPlugin, PaneId, Resize, UnblockCondition,
+    BorderStyleOverride, Direction, KeyWithModifier, LayoutInfo, NewPanePlacement, PaneId, Resize,
+    UnblockCondition,
 };
-use crate::data::{FloatingPaneCoordinates, InputMode};
 use crate::home::{find_default_config_dir, get_layout_dir};
 use crate::input::config::{Config, ConfigError, KdlError};
 use crate::input::mouse::MouseEvent;
 use crate::input::options::{OnForceClose, PaneFrameStyle};
 use miette::{NamedSource, Report};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
-use uuid::Uuid;
 
 use std::path::PathBuf;
 use std::str::FromStr;
@@ -27,28 +22,11 @@ use crate::position::Position;
 
 pub fn initial_panes_from_cli(
     initial_command: Vec<String>,
-    initial_plugin: Option<String>,
     cwd: Option<PathBuf>,
-    caller_cwd: PathBuf,
     close_on_exit: bool,
     start_suspended: bool,
-) -> Option<Vec<CommandOrPlugin>> {
-    if let Some(plugin_url) = initial_plugin {
-        let plugin = match RunPluginLocation::parse(&plugin_url, cwd.clone()) {
-            Ok(location) => RunPluginOrAlias::RunPlugin(RunPlugin {
-                _allow_exec_host_cmd: false,
-                location,
-                configuration: Default::default(),
-                initial_cwd: cwd,
-            }),
-            Err(_) => {
-                let mut plugin_alias = PluginAlias::new(&plugin_url, &None, cwd);
-                plugin_alias.set_caller_cwd_if_not_set(Some(caller_cwd));
-                RunPluginOrAlias::Alias(plugin_alias)
-            },
-        };
-        Some(vec![CommandOrPlugin::Plugin(plugin)])
-    } else if !initial_command.is_empty() {
+) -> Option<Vec<RunCommandAction>> {
+    if !initial_command.is_empty() {
         let mut initial_command = initial_command;
         let (command, args) = (
             PathBuf::from(initial_command.remove(0)),
@@ -63,17 +41,10 @@ pub fn initial_panes_from_cli(
             hold_on_start: start_suspended,
             ..Default::default()
         };
-        Some(vec![CommandOrPlugin::Command(run_command_action)])
+        Some(vec![run_command_action])
     } else {
         None
     }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
-pub struct ResurrectCommand {
-    pub command: PathBuf,
-    pub args: Vec<String>,
-    pub cwd: Option<PathBuf>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -274,12 +245,6 @@ pub enum Action {
     ToggleFocusNoUiFullscreen,
     /// Toggle frames around panes in the UI
     TogglePaneFrames,
-    /// Switch the focused stack between showing its titles in a column (vertical) and in a row
-    /// (horizontal)
-    ToggleStackListOrientation,
-    ToggleStackListOrientationByPaneId {
-        pane_id: PaneId,
-    },
     SetPaneFrameStyle(PaneFrameStyle),
     /// Toggle between sending text commands to all panes on the current tab and normal mode.
     ToggleActiveSyncTab,
@@ -305,27 +270,17 @@ pub enum Action {
     EditFile {
         payload: OpenFilePayload,
         direction: Option<Direction>,
-        floating: bool,
         in_place: bool,
         close_replaced_pane: bool,
         start_suppressed: bool,
-        coordinates: Option<FloatingPaneCoordinates>,
         near_current_pane: bool,
         no_focus: bool,
-        tab_id: Option<usize>,
-    },
-    /// Open a new floating pane
-    /// Returns: Created pane ID (format: terminal_<id> or plugin_<id>)
-    NewFloatingPane {
-        command: Option<RunCommandAction>,
-        pane_name: Option<String>,
-        coordinates: Option<FloatingPaneCoordinates>,
-        near_current_pane: bool,
-        no_focus: bool,
+        borderless: Option<bool>,
+        border_style: Option<BorderStyleOverride>,
         tab_id: Option<usize>,
     },
     /// Open a new tiled (embedded, non-floating) pane
-    /// Returns: Created pane ID (format: terminal_<id> or plugin_<id>)
+    /// Returns: Created pane ID (format: terminal_<id>)
     NewTiledPane {
         direction: Option<Direction>,
         command: Option<RunCommandAction>,
@@ -337,7 +292,7 @@ pub enum Action {
         tab_id: Option<usize>,
     },
     /// Open a new pane in place of the focused one, suppressing it instead
-    /// Returns: Created pane ID (format: terminal_<id> or plugin_<id>)
+    /// Returns: Created pane ID (format: terminal_<id>)
     NewInPlacePane {
         command: Option<RunCommandAction>,
         pane_name: Option<String>,
@@ -345,30 +300,6 @@ pub enum Action {
         no_focus: bool,
         pane_id_to_replace: Option<PaneId>,
         close_replaced_pane: bool,
-        tab_id: Option<usize>,
-    },
-    /// Returns: Created pane ID (format: terminal_<id> or plugin_<id>)
-    NewStackedPane {
-        command: Option<RunCommandAction>,
-        pane_name: Option<String>,
-        near_current_pane: bool,
-        no_focus: bool,
-        tab_id: Option<usize>,
-    },
-    /// Embed focused pane in tab if floating or float focused pane if embedded
-    TogglePaneEmbedOrFloating,
-    /// Toggle the visibility of all floating panes (if any) in the current Tab
-    ToggleFloatingPanes,
-    /// Show all floating panes in the specified tab (or active tab if tab_id is None)
-    ShowFloatingPanes {
-        tab_id: Option<usize>,
-    },
-    /// Hide all floating panes in the specified tab (or active tab if tab_id is None)
-    HideFloatingPanes {
-        tab_id: Option<usize>,
-    },
-    /// Check if floating panes are visible in the specified tab (or active tab if tab_id is None)
-    AreFloatingPanesVisible {
         tab_id: Option<usize>,
     },
     /// Close the focus pane.
@@ -380,13 +311,10 @@ pub enum Action {
     /// Create a new tab, optionally with a specified tab layout.
     NewTab {
         tiled_layout: Option<TiledPaneLayout>,
-        floating_layouts: Vec<FloatingPaneLayout>,
-        swap_tiled_layouts: Option<Vec<SwapTiledLayout>>,
-        swap_floating_layouts: Option<Vec<SwapFloatingLayout>>,
         tab_name: Option<String>,
         should_change_focus_to_new_tab: bool,
         cwd: Option<PathBuf>,
-        initial_panes: Option<Vec<CommandOrPlugin>>,
+        initial_panes: Option<Vec<RunCommandAction>>,
         first_pane_unblock_condition: Option<UnblockCondition>,
     },
     /// Do nothing.
@@ -431,10 +359,6 @@ pub enum Action {
         fg: Option<String>,
         bg: Option<String>,
     },
-    SetResurrectCommand {
-        pane_id: PaneId,
-        resurrect: Option<ResurrectCommand>,
-    },
     /// Detach session and exit
     Detach,
     /// Switch the host-terminal theme mode to dark (uses configured `theme_dark`).
@@ -447,31 +371,10 @@ pub enum Action {
     SwitchSession {
         name: String,
         tab_position: Option<usize>,
-        pane_id: Option<(u32, bool)>, // (id, is_plugin)
+        pane_id: Option<u32>,
         layout: Option<LayoutInfo>,
         cwd: Option<PathBuf>,
         close_current: bool,
-    },
-    /// Returns: Plugin pane ID (format: plugin_<id>) when creating or focusing plugin
-    LaunchOrFocusPlugin {
-        plugin: RunPluginOrAlias,
-        should_float: bool,
-        move_to_focused_tab: bool,
-        should_open_in_place: bool,
-        close_replaced_pane: bool,
-        skip_cache: bool,
-        tab_id: Option<usize>,
-    },
-    /// Returns: Plugin pane ID (format: plugin_<id>)
-    LaunchPlugin {
-        plugin: RunPluginOrAlias,
-        should_float: bool,
-        should_open_in_place: bool,
-        close_replaced_pane: bool,
-        skip_cache: bool,
-        cwd: Option<PathBuf>,
-        no_focus: bool,
-        tab_id: Option<usize>,
     },
     MouseEvent {
         event: MouseEvent,
@@ -498,59 +401,15 @@ pub enum Action {
         option: SearchOption,
     },
     ToggleMouseMode,
-    PreviousSwapLayout,
-    NextSwapLayout,
-    ApplyTiledSwapLayout {
-        name: String,
-    },
-    ApplyFloatingSwapLayout {
-        name: String,
-    },
     /// Override the layout of the active tab
     OverrideLayout {
         tabs: Vec<TabLayoutInfo>,
         retain_existing_terminal_panes: bool,
-        retain_existing_plugin_panes: bool,
         apply_only_to_active_tab: bool,
     },
     /// Query all tab names
     QueryTabNames,
-    /// Open a new tiled (embedded, non-floating) plugin pane
-    /// Returns: Created pane ID (format: plugin_<id>)
-    NewTiledPluginPane {
-        plugin: RunPluginOrAlias,
-        pane_name: Option<String>,
-        skip_cache: bool,
-        cwd: Option<PathBuf>,
-        no_focus: bool,
-        tab_id: Option<usize>,
-    },
-    /// Returns: Created pane ID (format: plugin_<id>)
-    NewFloatingPluginPane {
-        plugin: RunPluginOrAlias,
-        pane_name: Option<String>,
-        skip_cache: bool,
-        cwd: Option<PathBuf>,
-        coordinates: Option<FloatingPaneCoordinates>,
-        no_focus: bool,
-        tab_id: Option<usize>,
-    },
-    /// Returns: Created pane ID (format: plugin_<id>)
-    NewInPlacePluginPane {
-        plugin: RunPluginOrAlias,
-        pane_name: Option<String>,
-        skip_cache: bool,
-        close_replaced_pane: bool,
-        no_focus: bool,
-        tab_id: Option<usize>,
-    },
-    StartOrReloadPlugin {
-        plugin: RunPluginOrAlias,
-    },
     CloseTerminalPane {
-        pane_id: u32,
-    },
-    ClosePluginPane {
         pane_id: u32,
     },
     FocusTerminalPaneWithId {
@@ -558,16 +417,7 @@ pub enum Action {
         should_float_if_hidden: bool,
         should_be_in_place_if_hidden: bool,
     },
-    FocusPluginPaneWithId {
-        pane_id: u32,
-        should_float_if_hidden: bool,
-        should_be_in_place_if_hidden: bool,
-    },
     RenameTerminalPane {
-        pane_id: u32,
-        name: Vec<u8>,
-    },
-    RenamePluginPane {
         pane_id: u32,
         name: Vec<u8>,
     },
@@ -588,46 +438,8 @@ pub enum Action {
     BreakPane,
     BreakPaneRight,
     BreakPaneLeft,
-    FocusHostSession,
-    FocusGuestSession,
-    ToggleHostFullscreen,
     RenameSession {
         name: String,
-    },
-    CliPipe {
-        pipe_id: String,
-        name: Option<String>,
-        payload: Option<String>,
-        args: Option<BTreeMap<String, String>>,
-        plugin: Option<String>,
-        configuration: Option<BTreeMap<String, String>>,
-        launch_new: bool,
-        skip_cache: bool,
-        floating: Option<bool>,
-        in_place: Option<bool>,
-        cwd: Option<PathBuf>,
-        pane_title: Option<String>,
-        popup: Option<crate::data::PipePopupPlacement>,
-        #[serde(default)]
-        popup_no_focus: bool,
-        #[serde(default)]
-        popup_capture_all_keys: bool,
-        #[serde(default)]
-        popup_outside_click: Option<crate::data::OutsideClick>,
-    },
-    KeybindPipe {
-        name: Option<String>,
-        payload: Option<String>,
-        args: Option<BTreeMap<String, String>>,
-        plugin: Option<String>,
-        plugin_id: Option<u32>, // supersedes plugin if present
-        configuration: Option<BTreeMap<String, String>>,
-        launch_new: bool,
-        skip_cache: bool,
-        floating: Option<bool>,
-        in_place: Option<bool>,
-        cwd: Option<PathBuf>,
-        pane_title: Option<String>,
     },
     ListClients,
     ListPanes {
@@ -642,21 +454,11 @@ pub enum Action {
         show_state: bool,
         show_dimensions: bool,
         show_panes: bool,
-        show_layout: bool,
         show_all: bool,
         output_json: bool,
     },
     CurrentTabInfo {
         output_json: bool,
-    },
-    TogglePanePinned,
-    ToggleMirrorResize,
-    StackPanes {
-        pane_ids: Vec<PaneId>,
-    },
-    ChangeFloatingPaneCoordinates {
-        pane_id: PaneId,
-        coordinates: FloatingPaneCoordinates,
     },
     TogglePaneBorderless {
         pane_id: PaneId,
@@ -669,8 +471,6 @@ pub enum Action {
         pane_id: PaneId,
         border_style: BorderStyleOverride,
     },
-    TogglePaneInGroup,
-    ToggleGroupMarking,
     // Pane-targeting CLI-only variants
     ScrollUpByPaneId {
         pane_id: PaneId,
@@ -721,9 +521,6 @@ pub enum Action {
     ToggleFocusNoUiFullscreenByPaneId {
         pane_id: PaneId,
     },
-    TogglePaneEmbedOrFloatingByPaneId {
-        pane_id: PaneId,
-    },
     CloseFocusByPaneId {
         pane_id: PaneId,
     },
@@ -734,13 +531,7 @@ pub enum Action {
     UndoRenamePaneByPaneId {
         pane_id: PaneId,
     },
-    TogglePanePinnedByPaneId {
-        pane_id: PaneId,
-    },
     FocusPaneByPaneId {
-        pane_id: PaneId,
-    },
-    TogglePaneInGroupByPaneId {
         pane_id: PaneId,
     },
     StartRenamePaneByPaneId {
@@ -753,23 +544,6 @@ pub enum Action {
     ToggleActiveSyncTabByTabId {
         id: u64,
     },
-    ToggleFloatingPanesByTabId {
-        id: u64,
-    },
-    PreviousSwapLayoutByTabId {
-        id: u64,
-    },
-    NextSwapLayoutByTabId {
-        id: u64,
-    },
-    ApplyTiledSwapLayoutByTabId {
-        id: u64,
-        name: String,
-    },
-    ApplyFloatingSwapLayoutByTabId {
-        id: u64,
-        name: String,
-    },
     MoveTabByTabId {
         id: u64,
         direction: Direction,
@@ -781,58 +555,10 @@ pub enum Action {
     StartRenameTabByTabId {
         id: u64,
     },
-    DismissInfoPopups,
-    OpenContextMenu,
-    ToggleSessionCard,
-    MutePane,
-    MutePaneByPaneId {
-        pane_id: PaneId,
-    },
-    IgnorePaneOutput,
-    IgnorePaneOutputByPaneId {
-        pane_id: PaneId,
-    },
-    WatchPane,
-    WatchPaneByPaneId {
-        pane_id: PaneId,
-    },
-    MuteTab,
-    MuteTabByTabId {
-        id: u64,
-    },
-    MuteSession,
     ToggleSession,
     GoToPreviousSession,
     GoToNextSession,
-    GoToNextAttention,
-    ToggleTrayIcon,
-    OpenSessionInTerminal,
-    PasteFromClipboardByPaneId {
-        pane_id: PaneId,
-    },
     WaitForPaneExit {
-        pane_id: PaneId,
-    },
-    MarkPaneSeen {
-        session: Option<String>,
-        pane_id: Option<PaneId>,
-    },
-    MarkAllSeen {
-        session: Option<String>,
-        this_session: bool,
-    },
-    WriteKeyToPaneId {
-        key_with_modifier: Option<KeyWithModifier>,
-        pane_id: PaneId,
-    },
-    ToggleBars {
-        bars: Vec<String>,
-    },
-    HideBars {
-        bars: Vec<String>,
-    },
-    ShowBars,
-    HideBarByPaneId {
         pane_id: PaneId,
     },
 }
@@ -841,14 +567,6 @@ impl Default for Action {
     fn default() -> Self {
         Action::NoOp
     }
-}
-
-fn parse_cli_pane_id(pane_id_str: &str) -> Result<PaneId, String> {
-    PaneId::from_str(pane_id_str).map_err(|_| {
-        format!(
-            "Malformed pane id: {pane_id_str}, expecting either a bare integer (eg. 1), a terminal pane id (eg. terminal_1) or a plugin pane id (eg. plugin_1)"
-        )
-    })
 }
 
 impl Default for SearchDirection {
@@ -864,110 +582,6 @@ impl Default for SearchOption {
 }
 
 impl Action {
-    /// Checks that two Action are match except their mutable attributes.
-    pub fn shallow_eq(&self, other_action: &Action) -> bool {
-        match (self, other_action) {
-            (Action::NewTab { .. }, Action::NewTab { .. }) => true,
-            (Action::LaunchOrFocusPlugin { .. }, Action::LaunchOrFocusPlugin { .. }) => true,
-            (Action::LaunchPlugin { .. }, Action::LaunchPlugin { .. }) => true,
-            (Action::OverrideLayout { .. }, Action::OverrideLayout { .. }) => true,
-            _ => self == other_action,
-        }
-    }
-
-    pub fn keybinding_equivalent(&self) -> Vec<Action> {
-        match self {
-            Action::ToggleFocusFullscreenByPaneId { .. } => vec![Action::ToggleFocusFullscreen],
-            Action::ToggleFocusNoUiFullscreenByPaneId { .. } => {
-                vec![Action::ToggleFocusNoUiFullscreen]
-            },
-            Action::TogglePaneEmbedOrFloatingByPaneId { .. } => {
-                vec![Action::TogglePaneEmbedOrFloating]
-            },
-            Action::CloseFocusByPaneId { .. } => vec![Action::CloseFocus],
-            Action::TogglePanePinnedByPaneId { .. } => vec![Action::TogglePanePinned],
-            Action::MutePaneByPaneId { .. } => vec![Action::MutePane],
-            Action::IgnorePaneOutputByPaneId { .. } => vec![Action::IgnorePaneOutput],
-            Action::WatchPaneByPaneId { .. } => vec![Action::WatchPane],
-            Action::MuteTabByTabId { .. } => vec![Action::MuteTab],
-            Action::ShowBars => vec![Action::ToggleBars { bars: vec![] }],
-            Action::HideBars { bars } if bars.is_empty() => {
-                vec![Action::ToggleBars { bars: vec![] }]
-            },
-            Action::TogglePaneInGroupByPaneId { .. } => vec![Action::TogglePaneInGroup],
-            Action::StartRenamePaneByPaneId { .. } => vec![
-                Action::SwitchToMode {
-                    input_mode: InputMode::RenamePane,
-                },
-                Action::PaneNameInput { input: vec![0] },
-            ],
-            Action::UndoRenamePaneByPaneId { .. } => vec![Action::UndoRenamePane],
-            Action::ScrollUpByPaneId { .. } => vec![Action::ScrollUp],
-            Action::ScrollDownByPaneId { .. } => vec![Action::ScrollDown],
-            Action::ScrollToTopByPaneId { .. } => vec![Action::ScrollToTop],
-            Action::ScrollToBottomByPaneId { .. } => vec![Action::ScrollToBottom],
-            Action::PageScrollUpByPaneId { .. } => vec![Action::PageScrollUp],
-            Action::PageScrollDownByPaneId { .. } => vec![Action::PageScrollDown],
-            Action::HalfPageScrollUpByPaneId { .. } => vec![Action::HalfPageScrollUp],
-            Action::HalfPageScrollDownByPaneId { .. } => vec![Action::HalfPageScrollDown],
-            Action::ResizeByPaneId {
-                resize, direction, ..
-            } => vec![Action::Resize {
-                resize: *resize,
-                direction: *direction,
-            }],
-            Action::MovePaneByPaneId { direction, .. } => vec![Action::MovePane {
-                direction: *direction,
-            }],
-            Action::MovePaneBackwardsByPaneId { .. } => vec![Action::MovePaneBackwards],
-            Action::ClearScreenByPaneId { .. } => vec![Action::ClearScreen],
-            Action::EditScrollbackByPaneId { ansi, .. } => {
-                vec![Action::EditScrollback { ansi: *ansi }]
-            },
-            Action::CloseTabById { .. } => vec![Action::CloseTab],
-            Action::MoveTabByTabId { direction, .. } => vec![Action::MoveTab {
-                direction: *direction,
-            }],
-            Action::StartRenameTabByTabId { .. } => vec![
-                Action::SwitchToMode {
-                    input_mode: InputMode::RenameTab,
-                },
-                Action::TabNameInput { input: vec![0] },
-            ],
-            Action::UndoRenameTabByTabId { .. } => vec![Action::UndoRenameTab],
-            Action::ToggleActiveSyncTabByTabId { .. } => vec![Action::ToggleActiveSyncTab],
-            Action::ToggleFloatingPanesByTabId { .. } => vec![Action::ToggleFloatingPanes],
-            Action::PreviousSwapLayoutByTabId { .. } => vec![Action::PreviousSwapLayout],
-            Action::NextSwapLayoutByTabId { .. } => vec![Action::NextSwapLayout],
-            Action::ApplyTiledSwapLayoutByTabId { name, .. } => {
-                vec![Action::ApplyTiledSwapLayout { name: name.clone() }]
-            },
-            Action::ApplyFloatingSwapLayoutByTabId { name, .. } => {
-                vec![Action::ApplyFloatingSwapLayout { name: name.clone() }]
-            },
-            other => vec![other.clone()],
-        }
-    }
-
-    pub fn matches_binding_for_shortcut(&self, binding: &Action) -> bool {
-        match (self, binding) {
-            (
-                Action::LaunchOrFocusPlugin { plugin, .. },
-                Action::LaunchOrFocusPlugin {
-                    plugin: bound_plugin,
-                    ..
-                },
-            ) => plugin.location_string() == bound_plugin.location_string(),
-            (
-                Action::NewPane {
-                    direction: None, ..
-                },
-                Action::NewPane { .. },
-            ) => true,
-            _ => self == binding,
-        }
-    }
-
     pub fn actions_from_cli(
         cli_action: CliAction,
         get_current_dir: Box<dyn Fn() -> PathBuf>,
@@ -986,7 +600,7 @@ impl Action {
                             },
                             Err(_e) => {
                                 Err(format!(
-                                    "Malformed pane id: {}, expecting either a bare integer (eg. 1), a terminal pane id (eg. terminal_1) or a plugin pane id (eg. plugin_1)",
+                                    "Malformed pane id: {}, expecting either a bare integer (eg. 1) or a terminal pane id (eg. terminal_1)",
                                     pane_id_str
                                 ))
                             }
@@ -1010,7 +624,7 @@ impl Action {
                             },
                             Err(_e) => {
                                 Err(format!(
-                                    "Malformed pane id: {}, expecting either a bare integer (eg. 1), a terminal pane id (eg. terminal_1) or a plugin pane id (eg. plugin_1)",
+                                    "Malformed pane id: {}, expecting either a bare integer (eg. 1) or a terminal pane id (eg. terminal_1)",
                                     pane_id_str
                                 ))
                             }
@@ -1030,7 +644,7 @@ impl Action {
                         },
                         Err(_e) => {
                             Err(format!(
-                                "Malformed pane id: {}, expecting either a bare integer (eg. 1), a terminal pane id (eg. terminal_1) or a plugin pane id (eg. plugin_1)",
+                                "Malformed pane id: {}, expecting either a bare integer (eg. 1) or a terminal pane id (eg. terminal_1)",
                                 pane_id_str
                             ))
                         }
@@ -1067,7 +681,7 @@ impl Action {
                             let bytes = vec![];
                             let parsed_pane_id = PaneId::from_str(pane_id_str)
                                 .map_err(|_| format!(
-                                    "Malformed pane id: {}, expecting either a bare integer (eg. 1), a terminal pane id (eg. terminal_1) or a plugin pane id (eg. plugin_1)",
+                                    "Malformed pane id: {}, expecting either a bare integer (eg. 1) or a terminal pane id (eg. terminal_1)",
                                     pane_id_str
                                 ))?;
                             actions.push(Action::WriteToPaneId {
@@ -1102,7 +716,7 @@ impl Action {
                 Some(pane_id_str) => {
                     let pane_id = PaneId::from_str(&pane_id_str)
                         .map_err(|_| format!(
-                            "Malformed pane id: {pane_id_str}, expecting either a bare integer (eg. 1), a terminal pane id (eg. terminal_1) or a plugin pane id (eg. plugin_1)"
+                            "Malformed pane id: {pane_id_str}, expecting either a bare integer (eg. 1) or a terminal pane id (eg. terminal_1)"
                         ))?;
                     Ok(vec![Action::ResizeByPaneId {
                         pane_id,
@@ -1117,7 +731,7 @@ impl Action {
             CliAction::FocusPaneId { pane_id } => {
                 let pane_id = PaneId::from_str(&pane_id)
                     .map_err(|_| format!(
-                        "Malformed pane id: {pane_id}, expecting either a bare integer (eg. 1), a terminal pane id (eg. terminal_1) or a plugin pane id (eg. plugin_1)"
+                        "Malformed pane id: {pane_id}, expecting either a bare integer (eg. 1) or a terminal pane id (eg. terminal_1)"
                     ))?;
                 Ok(vec![Action::FocusPaneByPaneId { pane_id }])
             },
@@ -1130,7 +744,7 @@ impl Action {
                 Some(pane_id_str) => {
                     let pane_id = PaneId::from_str(&pane_id_str)
                         .map_err(|_| format!(
-                            "Malformed pane id: {pane_id_str}, expecting either a bare integer (eg. 1), a terminal pane id (eg. terminal_1) or a plugin pane id (eg. plugin_1)"
+                            "Malformed pane id: {pane_id_str}, expecting either a bare integer (eg. 1) or a terminal pane id (eg. terminal_1)"
                         ))?;
                     Ok(vec![Action::MovePaneByPaneId { pane_id, direction }])
                 },
@@ -1140,7 +754,7 @@ impl Action {
                 Some(pane_id_str) => {
                     let pane_id = PaneId::from_str(&pane_id_str)
                         .map_err(|_| format!(
-                            "Malformed pane id: {pane_id_str}, expecting either a bare integer (eg. 1), a terminal pane id (eg. terminal_1) or a plugin pane id (eg. plugin_1)"
+                            "Malformed pane id: {pane_id_str}, expecting either a bare integer (eg. 1) or a terminal pane id (eg. terminal_1)"
                         ))?;
                     Ok(vec![Action::MovePaneBackwardsByPaneId { pane_id }])
                 },
@@ -1157,7 +771,7 @@ impl Action {
                 Some(pane_id_str) => {
                     let pane_id = PaneId::from_str(&pane_id_str)
                         .map_err(|_| format!(
-                            "Malformed pane id: {pane_id_str}, expecting either a bare integer (eg. 1), a terminal pane id (eg. terminal_1) or a plugin pane id (eg. plugin_1)"
+                            "Malformed pane id: {pane_id_str}, expecting either a bare integer (eg. 1) or a terminal pane id (eg. terminal_1)"
                         ))?;
                     Ok(vec![Action::ClearScreenByPaneId { pane_id }])
                 },
@@ -1182,7 +796,7 @@ impl Action {
                         },
                         Err(_e) => {
                             Err(format!(
-                                "Malformed pane id: {}, expecting either a bare integer (eg. 1), a terminal pane id (eg. terminal_1) or a plugin pane id (eg. plugin_1)",
+                                "Malformed pane id: {}, expecting either a bare integer (eg. 1) or a terminal pane id (eg. terminal_1)",
                                 pane_id_str
                             ))
                         }
@@ -1201,7 +815,7 @@ impl Action {
                 Some(pane_id_str) => {
                     let pane_id = PaneId::from_str(&pane_id_str)
                         .map_err(|_| format!(
-                            "Malformed pane id: {pane_id_str}, expecting either a bare integer (eg. 1), a terminal pane id (eg. terminal_1) or a plugin pane id (eg. plugin_1)"
+                            "Malformed pane id: {pane_id_str}, expecting either a bare integer (eg. 1) or a terminal pane id (eg. terminal_1)"
                         ))?;
                     Ok(vec![Action::EditScrollbackByPaneId { pane_id, ansi }])
                 },
@@ -1211,7 +825,7 @@ impl Action {
                 Some(pane_id_str) => {
                     let pane_id = PaneId::from_str(&pane_id_str)
                         .map_err(|_| format!(
-                            "Malformed pane id: {pane_id_str}, expecting either a bare integer (eg. 1), a terminal pane id (eg. terminal_1) or a plugin pane id (eg. plugin_1)"
+                            "Malformed pane id: {pane_id_str}, expecting either a bare integer (eg. 1) or a terminal pane id (eg. terminal_1)"
                         ))?;
                     Ok(vec![Action::ScrollUpByPaneId { pane_id }])
                 },
@@ -1221,7 +835,7 @@ impl Action {
                 Some(pane_id_str) => {
                     let pane_id = PaneId::from_str(&pane_id_str)
                         .map_err(|_| format!(
-                            "Malformed pane id: {pane_id_str}, expecting either a bare integer (eg. 1), a terminal pane id (eg. terminal_1) or a plugin pane id (eg. plugin_1)"
+                            "Malformed pane id: {pane_id_str}, expecting either a bare integer (eg. 1) or a terminal pane id (eg. terminal_1)"
                         ))?;
                     Ok(vec![Action::ScrollDownByPaneId { pane_id }])
                 },
@@ -1231,7 +845,7 @@ impl Action {
                 Some(pane_id_str) => {
                     let pane_id = PaneId::from_str(&pane_id_str)
                         .map_err(|_| format!(
-                            "Malformed pane id: {pane_id_str}, expecting either a bare integer (eg. 1), a terminal pane id (eg. terminal_1) or a plugin pane id (eg. plugin_1)"
+                            "Malformed pane id: {pane_id_str}, expecting either a bare integer (eg. 1) or a terminal pane id (eg. terminal_1)"
                         ))?;
                     Ok(vec![Action::ScrollToBottomByPaneId { pane_id }])
                 },
@@ -1241,7 +855,7 @@ impl Action {
                 Some(pane_id_str) => {
                     let pane_id = PaneId::from_str(&pane_id_str)
                         .map_err(|_| format!(
-                            "Malformed pane id: {pane_id_str}, expecting either a bare integer (eg. 1), a terminal pane id (eg. terminal_1) or a plugin pane id (eg. plugin_1)"
+                            "Malformed pane id: {pane_id_str}, expecting either a bare integer (eg. 1) or a terminal pane id (eg. terminal_1)"
                         ))?;
                     Ok(vec![Action::ScrollToTopByPaneId { pane_id }])
                 },
@@ -1251,7 +865,7 @@ impl Action {
                 Some(pane_id_str) => {
                     let pane_id = PaneId::from_str(&pane_id_str)
                         .map_err(|_| format!(
-                            "Malformed pane id: {pane_id_str}, expecting either a bare integer (eg. 1), a terminal pane id (eg. terminal_1) or a plugin pane id (eg. plugin_1)"
+                            "Malformed pane id: {pane_id_str}, expecting either a bare integer (eg. 1) or a terminal pane id (eg. terminal_1)"
                         ))?;
                     Ok(vec![Action::PageScrollUpByPaneId { pane_id }])
                 },
@@ -1261,7 +875,7 @@ impl Action {
                 Some(pane_id_str) => {
                     let pane_id = PaneId::from_str(&pane_id_str)
                         .map_err(|_| format!(
-                            "Malformed pane id: {pane_id_str}, expecting either a bare integer (eg. 1), a terminal pane id (eg. terminal_1) or a plugin pane id (eg. plugin_1)"
+                            "Malformed pane id: {pane_id_str}, expecting either a bare integer (eg. 1) or a terminal pane id (eg. terminal_1)"
                         ))?;
                     Ok(vec![Action::PageScrollDownByPaneId { pane_id }])
                 },
@@ -1271,7 +885,7 @@ impl Action {
                 Some(pane_id_str) => {
                     let pane_id = PaneId::from_str(&pane_id_str)
                         .map_err(|_| format!(
-                            "Malformed pane id: {pane_id_str}, expecting either a bare integer (eg. 1), a terminal pane id (eg. terminal_1) or a plugin pane id (eg. plugin_1)"
+                            "Malformed pane id: {pane_id_str}, expecting either a bare integer (eg. 1) or a terminal pane id (eg. terminal_1)"
                         ))?;
                     Ok(vec![Action::HalfPageScrollUpByPaneId { pane_id }])
                 },
@@ -1281,7 +895,7 @@ impl Action {
                 Some(pane_id_str) => {
                     let pane_id = PaneId::from_str(&pane_id_str)
                         .map_err(|_| format!(
-                            "Malformed pane id: {pane_id_str}, expecting either a bare integer (eg. 1), a terminal pane id (eg. terminal_1) or a plugin pane id (eg. plugin_1)"
+                            "Malformed pane id: {pane_id_str}, expecting either a bare integer (eg. 1) or a terminal pane id (eg. terminal_1)"
                         ))?;
                     Ok(vec![Action::HalfPageScrollDownByPaneId { pane_id }])
                 },
@@ -1291,7 +905,7 @@ impl Action {
                 Some(pane_id_str) => {
                     let pane_id = PaneId::from_str(&pane_id_str)
                         .map_err(|_| format!(
-                            "Malformed pane id: {pane_id_str}, expecting either a bare integer (eg. 1), a terminal pane id (eg. terminal_1) or a plugin pane id (eg. plugin_1)"
+                            "Malformed pane id: {pane_id_str}, expecting either a bare integer (eg. 1) or a terminal pane id (eg. terminal_1)"
                         ))?;
                     Ok(vec![Action::ToggleFocusFullscreenByPaneId { pane_id }])
                 },
@@ -1301,27 +915,14 @@ impl Action {
                 Some(pane_id_str) => {
                     let pane_id = PaneId::from_str(&pane_id_str)
                         .map_err(|_| format!(
-                            "Malformed pane id: {pane_id_str}, expecting either a bare integer (eg. 1), a terminal pane id (eg. terminal_1) or a plugin pane id (eg. plugin_1)"
+                            "Malformed pane id: {pane_id_str}, expecting either a bare integer (eg. 1) or a terminal pane id (eg. terminal_1)"
                         ))?;
                     Ok(vec![Action::ToggleFocusNoUiFullscreenByPaneId { pane_id }])
                 },
                 None => Ok(vec![Action::ToggleFocusNoUiFullscreen]),
             },
             CliAction::TogglePaneFrames => Ok(vec![Action::TogglePaneFrames]),
-            CliAction::ToggleStackListOrientation { pane_id } => match pane_id {
-                Some(pane_id_str) => {
-                    let pane_id = PaneId::from_str(&pane_id_str)
-                        .map_err(|_| format!(
-                            "Malformed pane id: {pane_id_str}, expecting either a bare integer (eg. 1), a terminal pane id (eg. terminal_1) or a plugin pane id (eg. plugin_1)"
-                        ))?;
-                    Ok(vec![Action::ToggleStackListOrientationByPaneId { pane_id }])
-                },
-                None => Ok(vec![Action::ToggleStackListOrientation]),
-            },
             CliAction::SetPaneFrameStyle { style } => Ok(vec![Action::SetPaneFrameStyle(style)]),
-            CliAction::ToggleBars { bars } => Ok(vec![Action::ToggleBars { bars }]),
-            CliAction::HideBars { bars } => Ok(vec![Action::HideBars { bars }]),
-            CliAction::ShowBars => Ok(vec![Action::ShowBars]),
             CliAction::ToggleActiveSyncTab { tab_id } => match tab_id {
                 Some(id) => Ok(vec![Action::ToggleActiveSyncTabByTabId { id: id as u64 }]),
                 None => Ok(vec![Action::ToggleActiveSyncTab]),
@@ -1329,24 +930,13 @@ impl Action {
             CliAction::NewPane {
                 direction,
                 command,
-                plugin,
                 cwd,
-                floating,
                 in_place,
                 close_replaced_pane,
                 pane_id,
                 name,
                 close_on_exit,
                 start_suspended,
-                notify,
-                configuration,
-                skip_plugin_cache,
-                x,
-                y,
-                width,
-                height,
-                pinned,
-                stacked,
                 blocking,
                 block_until_exit_success,
                 block_until_exit_failure,
@@ -1365,7 +955,7 @@ impl Action {
                         Ok(parsed_pane_id) => Some(parsed_pane_id),
                         Err(_e) => {
                             return Err(format!(
-                                "Malformed pane id: {}, expecting either a bare integer (eg. 1), a terminal pane id (eg. terminal_1) or a plugin pane id (eg. plugin_1)",
+                                "Malformed pane id: {}, expecting either a bare integer (eg. 1) or a terminal pane id (eg. terminal_1)",
                                 pane_id_str
                             ))
                         },
@@ -1395,11 +985,6 @@ impl Action {
                     }
                 });
                 if blocking || unblock_condition.is_some() {
-                    // For blocking panes, we don't support plugins
-                    if plugin.is_some() {
-                        return Err("Blocking panes do not support plugin variants".to_string());
-                    }
-
                     let command = if !command.is_empty() {
                         let mut command = command.clone();
                         let (command, args) = (PathBuf::from(command.remove(0)), command);
@@ -1412,28 +997,16 @@ impl Action {
                             direction,
                             hold_on_close,
                             hold_on_start,
-                            notify,
                             ..Default::default()
                         })
                     } else {
                         default_shell_in_cwd
                     };
 
-                    let placement = if floating {
-                        NewPanePlacement::Floating(FloatingPaneCoordinates::merge_border_style(
-                            FloatingPaneCoordinates::new(x, y, width, height, pinned, borderless),
-                            border_style,
-                        ))
-                    } else if in_place {
+                    let placement = if in_place {
                         NewPanePlacement::InPlace {
                             pane_id_to_replace,
                             close_replaced_pane,
-                            borderless,
-                            border_style,
-                        }
-                    } else if stacked {
-                        NewPanePlacement::Stacked {
-                            pane_id_to_stack_under: None,
                             borderless,
                             border_style,
                         }
@@ -1454,69 +1027,6 @@ impl Action {
                         no_focus,
                         tab_id,
                     }])
-                } else if let Some(plugin) = plugin {
-                    let plugin = match RunPluginLocation::parse(&plugin, cwd.clone()) {
-                        Ok(location) => {
-                            let user_configuration = configuration.unwrap_or_default();
-                            RunPluginOrAlias::RunPlugin(RunPlugin {
-                                _allow_exec_host_cmd: false,
-                                location,
-                                configuration: user_configuration,
-                                initial_cwd: cwd.clone(),
-                            })
-                        },
-                        Err(_) => {
-                            let mut plugin_alias = PluginAlias::new(
-                                &plugin,
-                                &configuration.map(|c| c.inner().clone()),
-                                alias_cwd,
-                            );
-                            plugin_alias.set_caller_cwd_if_not_set(Some(current_dir));
-                            RunPluginOrAlias::Alias(plugin_alias)
-                        },
-                    };
-                    if floating {
-                        Ok(vec![Action::NewFloatingPluginPane {
-                            plugin,
-                            pane_name: name,
-                            skip_cache: skip_plugin_cache,
-                            cwd,
-                            coordinates: FloatingPaneCoordinates::merge_border_style(
-                                FloatingPaneCoordinates::new(
-                                    x, y, width, height, pinned, borderless,
-                                ),
-                                border_style,
-                            ),
-                            no_focus,
-                            tab_id,
-                        }])
-                    } else if in_place {
-                        Ok(vec![Action::NewInPlacePluginPane {
-                            plugin,
-                            pane_name: name,
-                            skip_cache: skip_plugin_cache,
-                            close_replaced_pane,
-                            no_focus,
-                            tab_id,
-                        }])
-                    } else {
-                        // it is intentional that a new tiled plugin pane cannot include a
-                        // direction
-                        // this is because the cli client opening a tiled plugin pane is a
-                        // different client than the one opening the pane, and this can potentially
-                        // create very confusing races if the client changes focus while the plugin
-                        // is being loaded
-                        // this is not the case with terminal panes for historical reasons of
-                        // backwards compatibility to a time before we had auto layouts
-                        Ok(vec![Action::NewTiledPluginPane {
-                            plugin,
-                            pane_name: name,
-                            skip_cache: skip_plugin_cache,
-                            cwd,
-                            no_focus,
-                            tab_id,
-                        }])
-                    }
                 } else if !command.is_empty() {
                     let mut command = command.clone();
                     let (command, args) = (PathBuf::from(command.remove(0)), command);
@@ -1529,24 +1039,9 @@ impl Action {
                         direction,
                         hold_on_close,
                         hold_on_start,
-                        notify,
                         ..Default::default()
                     };
-                    if floating {
-                        Ok(vec![Action::NewFloatingPane {
-                            command: Some(run_command_action),
-                            pane_name: name,
-                            coordinates: FloatingPaneCoordinates::merge_border_style(
-                                FloatingPaneCoordinates::new(
-                                    x, y, width, height, pinned, borderless,
-                                ),
-                                border_style,
-                            ),
-                            near_current_pane,
-                            no_focus,
-                            tab_id,
-                        }])
-                    } else if in_place {
+                    if in_place {
                         Ok(vec![Action::NewInPlacePane {
                             command: Some(run_command_action),
                             pane_name: name,
@@ -1554,14 +1049,6 @@ impl Action {
                             no_focus,
                             pane_id_to_replace,
                             close_replaced_pane,
-                            tab_id,
-                        }])
-                    } else if stacked {
-                        Ok(vec![Action::NewStackedPane {
-                            command: Some(run_command_action),
-                            pane_name: name,
-                            near_current_pane,
-                            no_focus,
                             tab_id,
                         }])
                     } else {
@@ -1577,21 +1064,7 @@ impl Action {
                         }])
                     }
                 } else {
-                    if floating {
-                        Ok(vec![Action::NewFloatingPane {
-                            command: default_shell_in_cwd,
-                            pane_name: name,
-                            coordinates: FloatingPaneCoordinates::merge_border_style(
-                                FloatingPaneCoordinates::new(
-                                    x, y, width, height, pinned, borderless,
-                                ),
-                                border_style,
-                            ),
-                            near_current_pane,
-                            no_focus,
-                            tab_id,
-                        }])
-                    } else if in_place {
+                    if in_place {
                         Ok(vec![Action::NewInPlacePane {
                             command: default_shell_in_cwd,
                             pane_name: name,
@@ -1599,14 +1072,6 @@ impl Action {
                             no_focus,
                             pane_id_to_replace,
                             close_replaced_pane,
-                            tab_id,
-                        }])
-                    } else if stacked {
-                        Ok(vec![Action::NewStackedPane {
-                            command: default_shell_in_cwd,
-                            pane_name: name,
-                            near_current_pane,
-                            no_focus,
                             tab_id,
                         }])
                     } else {
@@ -1627,15 +1092,9 @@ impl Action {
                 direction,
                 file,
                 line_number,
-                floating,
                 in_place,
                 close_replaced_pane,
                 cwd,
-                x,
-                y,
-                width,
-                height,
-                pinned,
                 near_current_pane,
                 no_focus,
                 borderless,
@@ -1658,48 +1117,22 @@ impl Action {
                 Ok(vec![Action::EditFile {
                     payload: OpenFilePayload::new(file, line_number, cwd),
                     direction,
-                    floating,
                     in_place,
                     close_replaced_pane,
                     start_suppressed,
-                    coordinates: FloatingPaneCoordinates::merge_border_style(
-                        FloatingPaneCoordinates::new(x, y, width, height, pinned, borderless),
-                        border_style,
-                    ),
                     near_current_pane,
                     no_focus,
+                    borderless,
+                    border_style,
                     tab_id,
                 }])
             },
             CliAction::SwitchMode { input_mode } => Ok(vec![Action::SwitchToMode { input_mode }]),
-            CliAction::TogglePaneEmbedOrFloating { pane_id } => match pane_id {
-                Some(pane_id_str) => {
-                    let pane_id = PaneId::from_str(&pane_id_str)
-                        .map_err(|_| format!(
-                            "Malformed pane id: {pane_id_str}, expecting either a bare integer (eg. 1), a terminal pane id (eg. terminal_1) or a plugin pane id (eg. plugin_1)"
-                        ))?;
-                    Ok(vec![Action::TogglePaneEmbedOrFloatingByPaneId { pane_id }])
-                },
-                None => Ok(vec![Action::TogglePaneEmbedOrFloating]),
-            },
-            CliAction::ToggleFloatingPanes { tab_id } => match tab_id {
-                Some(id) => Ok(vec![Action::ToggleFloatingPanesByTabId { id: id as u64 }]),
-                None => Ok(vec![Action::ToggleFloatingPanes]),
-            },
-            CliAction::ShowFloatingPanes { tab_id } => {
-                Ok(vec![Action::ShowFloatingPanes { tab_id }])
-            },
-            CliAction::HideFloatingPanes { tab_id } => {
-                Ok(vec![Action::HideFloatingPanes { tab_id }])
-            },
-            CliAction::AreFloatingPanesVisible { tab_id } => {
-                Ok(vec![Action::AreFloatingPanesVisible { tab_id }])
-            },
             CliAction::ClosePane { pane_id } => match pane_id {
                 Some(pane_id_str) => {
                     let pane_id = PaneId::from_str(&pane_id_str)
                         .map_err(|_| format!(
-                            "Malformed pane id: {pane_id_str}, expecting either a bare integer (eg. 1), a terminal pane id (eg. terminal_1) or a plugin pane id (eg. plugin_1)"
+                            "Malformed pane id: {pane_id_str}, expecting either a bare integer (eg. 1) or a terminal pane id (eg. terminal_1)"
                         ))?;
                     Ok(vec![Action::CloseFocusByPaneId { pane_id }])
                 },
@@ -1709,7 +1142,7 @@ impl Action {
                 let pane_id = match pane_id {
                     Some(pane_id_str) => Some(
                         PaneId::from_str(&pane_id_str).map_err(|_| format!(
-                            "Malformed pane id: {pane_id_str}, expecting either a bare integer (eg. 1), a terminal pane id (eg. terminal_1) or a plugin pane id (eg. plugin_1)"
+                            "Malformed pane id: {pane_id_str}, expecting either a bare integer (eg. 1) or a terminal pane id (eg. terminal_1)"
                         ))?,
                     ),
                     None => None,
@@ -1723,7 +1156,7 @@ impl Action {
                 Some(pane_id_str) => {
                     let pane_id = PaneId::from_str(&pane_id_str)
                         .map_err(|_| format!(
-                            "Malformed pane id: {pane_id_str}, expecting either a bare integer (eg. 1), a terminal pane id (eg. terminal_1) or a plugin pane id (eg. plugin_1)"
+                            "Malformed pane id: {pane_id_str}, expecting either a bare integer (eg. 1) or a terminal pane id (eg. terminal_1)"
                         ))?;
                     Ok(vec![Action::UndoRenamePaneByPaneId { pane_id }])
                 },
@@ -1765,7 +1198,6 @@ impl Action {
                 layout_dir,
                 cwd,
                 initial_command,
-                initial_plugin,
                 close_on_exit,
                 start_suspended,
                 block_until_exit_success,
@@ -1791,19 +1223,15 @@ impl Action {
 
                 let initial_panes = initial_panes_from_cli(
                     initial_command,
-                    initial_plugin,
                     cwd.clone(),
-                    current_dir.clone(),
                     close_on_exit,
                     start_suspended,
                 );
                 if let Some(raw_layout) = layout_string {
                     let layout_source_name = "layout-string".to_owned();
                     let path_to_raw_layout = layout_source_name.clone();
-                    let swap_layouts: Option<(String, String)> = None;
-                    let should_start_layout_commands_suspended = false;
                     let raw_layout_for_error = raw_layout.clone();
-                    let mut layout = Layout::from_str(&raw_layout, path_to_raw_layout, swap_layouts.as_ref().map(|(f, p)| (f.as_str(), p.as_str())), cwd).map_err(|e| {
+                    let layout = Layout::from_str(&raw_layout, path_to_raw_layout, cwd).map_err(|e| {
                         let stringified_error = match e {
                             ConfigError::KdlError(kdl_error) => {
                                 let error = kdl_error.add_src(layout_source_name.clone(), raw_layout_for_error);
@@ -1835,18 +1263,12 @@ impl Action {
                         };
                         stringified_error
                     })?;
-                    if should_start_layout_commands_suspended {
-                        layout.recursively_add_start_suspended_including_template(Some(true));
-                    }
                     let mut tabs = layout.tabs();
                     if !tabs.is_empty() {
-                        let swap_tiled_layouts = Some(layout.swap_tiled_layouts.clone());
-                        let swap_floating_layouts = Some(layout.swap_floating_layouts.clone());
                         let mut new_tab_actions = vec![];
-                        let mut has_focused_tab = tabs
-                            .iter()
-                            .any(|(_, layout, _)| layout.focus.unwrap_or(false));
-                        for (tab_name, layout, floating_panes_layout) in tabs.drain(..) {
+                        let mut has_focused_tab =
+                            tabs.iter().any(|(_, layout)| layout.focus.unwrap_or(false));
+                        for (tab_name, layout) in tabs.drain(..) {
                             let name = tab_name.or_else(|| name.clone());
                             let should_change_focus_to_new_tab = !no_focus
                                 && layout.focus.unwrap_or_else(|| {
@@ -1859,9 +1281,6 @@ impl Action {
                                 });
                             new_tab_actions.push(Action::NewTab {
                                 tiled_layout: Some(layout),
-                                floating_layouts: floating_panes_layout,
-                                swap_tiled_layouts: swap_tiled_layouts.clone(),
-                                swap_floating_layouts: swap_floating_layouts.clone(),
                                 tab_name: name,
                                 should_change_focus_to_new_tab,
                                 cwd: None,
@@ -1871,15 +1290,10 @@ impl Action {
                         }
                         Ok(new_tab_actions)
                     } else {
-                        let swap_tiled_layouts = Some(layout.swap_tiled_layouts.clone());
-                        let swap_floating_layouts = Some(layout.swap_floating_layouts.clone());
-                        let (layout, floating_panes_layout) = layout.new_tab();
+                        let layout = layout.new_tab();
                         let should_change_focus_to_new_tab = !no_focus;
                         Ok(vec![Action::NewTab {
                             tiled_layout: Some(layout),
-                            floating_layouts: floating_panes_layout,
-                            swap_tiled_layouts,
-                            swap_floating_layouts,
                             tab_name: name,
                             should_change_focus_to_new_tab,
                             cwd: None,
@@ -1892,25 +1306,8 @@ impl Action {
                         .or_else(|| config.and_then(|c| c.options.layout_dir))
                         .or_else(|| get_layout_dir(find_default_config_dir()));
 
-                    let mut should_start_layout_commands_suspended = false;
                     let layout_source_name;
-                    let (path_to_raw_layout, raw_layout, swap_layouts) = if let Some(layout_url) =
-                        layout_path.to_str().and_then(|l| {
-                            if l.starts_with("http://") || l.starts_with("https://") {
-                                Some(l)
-                            } else {
-                                None
-                            }
-                        }) {
-                        should_start_layout_commands_suspended = true;
-                        layout_source_name = layout_url.to_owned();
-                        (
-                            layout_url.to_owned(),
-                            Layout::stringified_from_url(layout_url)
-                                .map_err(|e| format!("Failed to load layout: {}", e))?,
-                            None,
-                        )
-                    } else {
+                    let (path_to_raw_layout, raw_layout) = {
                         layout_source_name = layout_path
                             .as_path()
                             .as_os_str()
@@ -1919,7 +1316,7 @@ impl Action {
                         Layout::stringified_from_path_or_default(Some(&layout_path), layout_dir)
                             .map_err(|e| format!("Failed to load layout: {}", e))?
                     };
-                    let mut layout = Layout::from_str(&raw_layout, path_to_raw_layout, swap_layouts.as_ref().map(|(f, p)| (f.as_str(), p.as_str())), cwd).map_err(|e| {
+                    let layout = Layout::from_str(&raw_layout, path_to_raw_layout, cwd).map_err(|e| {
                         let stringified_error = match e {
                             ConfigError::KdlError(kdl_error) => {
                                 let error = kdl_error.add_src(layout_source_name.clone(), String::from(raw_layout));
@@ -1951,18 +1348,12 @@ impl Action {
                         };
                         stringified_error
                     })?;
-                    if should_start_layout_commands_suspended {
-                        layout.recursively_add_start_suspended_including_template(Some(true));
-                    }
                     let mut tabs = layout.tabs();
                     if !tabs.is_empty() {
-                        let swap_tiled_layouts = Some(layout.swap_tiled_layouts.clone());
-                        let swap_floating_layouts = Some(layout.swap_floating_layouts.clone());
                         let mut new_tab_actions = vec![];
-                        let mut has_focused_tab = tabs
-                            .iter()
-                            .any(|(_, layout, _)| layout.focus.unwrap_or(false));
-                        for (tab_name, layout, floating_panes_layout) in tabs.drain(..) {
+                        let mut has_focused_tab =
+                            tabs.iter().any(|(_, layout)| layout.focus.unwrap_or(false));
+                        for (tab_name, layout) in tabs.drain(..) {
                             let name = tab_name.or_else(|| name.clone());
                             let should_change_focus_to_new_tab = !no_focus
                                 && layout.focus.unwrap_or_else(|| {
@@ -1975,9 +1366,6 @@ impl Action {
                                 });
                             new_tab_actions.push(Action::NewTab {
                                 tiled_layout: Some(layout),
-                                floating_layouts: floating_panes_layout,
-                                swap_tiled_layouts: swap_tiled_layouts.clone(),
-                                swap_floating_layouts: swap_floating_layouts.clone(),
                                 tab_name: name,
                                 should_change_focus_to_new_tab,
                                 cwd: None, // the cwd is done through the layout
@@ -1987,15 +1375,10 @@ impl Action {
                         }
                         Ok(new_tab_actions)
                     } else {
-                        let swap_tiled_layouts = Some(layout.swap_tiled_layouts.clone());
-                        let swap_floating_layouts = Some(layout.swap_floating_layouts.clone());
-                        let (layout, floating_panes_layout) = layout.new_tab();
+                        let layout = layout.new_tab();
                         let should_change_focus_to_new_tab = !no_focus;
                         Ok(vec![Action::NewTab {
                             tiled_layout: Some(layout),
-                            floating_layouts: floating_panes_layout,
-                            swap_tiled_layouts,
-                            swap_floating_layouts,
                             tab_name: name,
                             should_change_focus_to_new_tab,
                             cwd: None, // the cwd is done through the layout
@@ -2007,9 +1390,6 @@ impl Action {
                     let should_change_focus_to_new_tab = !no_focus;
                     Ok(vec![Action::NewTab {
                         tiled_layout: None,
-                        floating_layouts: vec![],
-                        swap_tiled_layouts: None,
-                        swap_floating_layouts: None,
                         tab_name: name,
                         should_change_focus_to_new_tab,
                         cwd,
@@ -2018,34 +1398,11 @@ impl Action {
                     }])
                 }
             },
-            CliAction::PreviousSwapLayout { tab_id } => match tab_id {
-                Some(id) => Ok(vec![Action::PreviousSwapLayoutByTabId { id: id as u64 }]),
-                None => Ok(vec![Action::PreviousSwapLayout]),
-            },
-            CliAction::NextSwapLayout { tab_id } => match tab_id {
-                Some(id) => Ok(vec![Action::NextSwapLayoutByTabId { id: id as u64 }]),
-                None => Ok(vec![Action::NextSwapLayout]),
-            },
-            CliAction::ApplyTiledSwapLayout { name, tab_id } => match tab_id {
-                Some(id) => Ok(vec![Action::ApplyTiledSwapLayoutByTabId {
-                    id: id as u64,
-                    name,
-                }]),
-                None => Ok(vec![Action::ApplyTiledSwapLayout { name }]),
-            },
-            CliAction::ApplyFloatingSwapLayout { name, tab_id } => match tab_id {
-                Some(id) => Ok(vec![Action::ApplyFloatingSwapLayoutByTabId {
-                    id: id as u64,
-                    name,
-                }]),
-                None => Ok(vec![Action::ApplyFloatingSwapLayout { name }]),
-            },
             CliAction::OverrideLayout {
                 layout,
                 layout_string,
                 layout_dir,
                 retain_existing_terminal_panes,
-                retain_existing_plugin_panes,
                 apply_only_to_active_tab,
             } => {
                 // Determine layout_dir: CLI arg > config > default
@@ -2055,35 +1412,17 @@ impl Action {
 
                 // Load layout from string, URL, or file path
                 let layout_source_name;
-                let (path_to_raw_layout, raw_layout, swap_layouts) = if let Some(raw) =
-                    layout_string
-                {
+                let (path_to_raw_layout, raw_layout) = if let Some(raw) = layout_string {
                     layout_source_name = "layout-string".to_owned();
-                    (layout_source_name.clone(), raw, None)
+                    (layout_source_name.clone(), raw)
                 } else if let Some(layout_path) = &layout {
-                    if let Some(layout_url) = layout_path.to_str().and_then(|l| {
-                        if l.starts_with("http://") || l.starts_with("https://") {
-                            Some(l)
-                        } else {
-                            None
-                        }
-                    }) {
-                        layout_source_name = layout_url.to_owned();
-                        (
-                            layout_url.to_owned(),
-                            Layout::stringified_from_url(layout_url)
-                                .map_err(|e| format!("Failed to load layout from URL: {}", e))?,
-                            None,
-                        )
-                    } else {
-                        layout_source_name = layout_path
-                            .as_path()
-                            .as_os_str()
-                            .to_string_lossy()
-                            .to_string();
-                        Layout::stringified_from_path_or_default(Some(layout_path), layout_dir)
-                            .map_err(|e| format!("Failed to load layout: {}", e))?
-                    }
+                    layout_source_name = layout_path
+                        .as_path()
+                        .as_os_str()
+                        .to_string_lossy()
+                        .to_string();
+                    Layout::stringified_from_path_or_default(Some(layout_path), layout_dir)
+                        .map_err(|e| format!("Failed to load layout: {}", e))?
                 } else {
                     return Err("Either layout or layout-string must be provided".to_string());
                 };
@@ -2092,7 +1431,6 @@ impl Action {
                 let layout = Layout::from_str(
                     &raw_layout,
                     path_to_raw_layout,
-                    swap_layouts.as_ref().map(|(f, p)| (f.as_str(), p.as_str())),
                     None, // cwd
                 )
                 .map_err(|e| {
@@ -2117,26 +1455,20 @@ impl Action {
                     .tabs
                     .iter()
                     .enumerate()
-                    .map(|(index, (tab_name, tiled, floating))| TabLayoutInfo {
+                    .map(|(index, (tab_name, tiled))| TabLayoutInfo {
                         tab_index: index,
                         tab_name: tab_name.clone(),
                         tiled_layout: tiled.clone(),
-                        floating_layouts: floating.clone(),
-                        swap_tiled_layouts: Some(layout.swap_tiled_layouts.clone()),
-                        swap_floating_layouts: Some(layout.swap_floating_layouts.clone()),
                     })
                     .collect();
 
                 // If no tabs, create default tab
                 let tabs = if tabs.is_empty() {
-                    let (tiled, floating) = layout.new_tab();
+                    let tiled = layout.new_tab();
                     vec![TabLayoutInfo {
                         tab_index: 0,
                         tab_name: None,
                         tiled_layout: tiled,
-                        floating_layouts: floating,
-                        swap_tiled_layouts: Some(layout.swap_tiled_layouts),
-                        swap_floating_layouts: Some(layout.swap_floating_layouts),
                     }]
                 } else {
                     tabs
@@ -2145,122 +1477,11 @@ impl Action {
                 Ok(vec![Action::OverrideLayout {
                     tabs,
                     retain_existing_terminal_panes,
-                    retain_existing_plugin_panes,
                     apply_only_to_active_tab,
                 }])
             },
             CliAction::QueryTabNames => Ok(vec![Action::QueryTabNames]),
-            CliAction::StartOrReloadPlugin { url, configuration } => {
-                let current_dir = get_current_dir();
-                let run_plugin_or_alias = RunPluginOrAlias::from_url(
-                    &url,
-                    &configuration.map(|c| c.inner().clone()),
-                    None,
-                    Some(current_dir),
-                )?;
-                Ok(vec![Action::StartOrReloadPlugin {
-                    plugin: run_plugin_or_alias,
-                }])
-            },
-            CliAction::LaunchOrFocusPlugin {
-                url,
-                floating,
-                in_place,
-                close_replaced_pane,
-                move_to_focused_tab,
-                configuration,
-                skip_plugin_cache,
-                tab_id,
-            } => {
-                let current_dir = get_current_dir();
-                let run_plugin_or_alias = RunPluginOrAlias::from_url(
-                    url.as_str(),
-                    &configuration.map(|c| c.inner().clone()),
-                    None,
-                    Some(current_dir),
-                )?;
-                Ok(vec![Action::LaunchOrFocusPlugin {
-                    plugin: run_plugin_or_alias,
-                    should_float: floating,
-                    move_to_focused_tab,
-                    should_open_in_place: in_place,
-                    close_replaced_pane,
-                    skip_cache: skip_plugin_cache,
-                    tab_id,
-                }])
-            },
-            CliAction::LaunchPlugin {
-                url,
-                floating,
-                in_place,
-                close_replaced_pane,
-                configuration,
-                skip_plugin_cache,
-                no_focus,
-                tab_id,
-            } => {
-                let current_dir = get_current_dir();
-                let run_plugin_or_alias = RunPluginOrAlias::from_url(
-                    &url.as_str(),
-                    &configuration.map(|c| c.inner().clone()),
-                    None,
-                    Some(current_dir.clone()),
-                )?;
-                Ok(vec![Action::LaunchPlugin {
-                    plugin: run_plugin_or_alias,
-                    should_float: floating,
-                    should_open_in_place: in_place,
-                    close_replaced_pane,
-                    skip_cache: skip_plugin_cache,
-                    cwd: Some(current_dir),
-                    no_focus,
-                    tab_id,
-                }])
-            },
             CliAction::RenameSession { name } => Ok(vec![Action::RenameSession { name }]),
-            CliAction::Pipe {
-                name,
-                payload,
-                args,
-                plugin,
-                plugin_configuration,
-                force_launch_plugin,
-                skip_plugin_cache,
-                floating_plugin,
-                in_place_plugin,
-                plugin_cwd,
-                plugin_title,
-                popup,
-                popup_no_focus,
-                popup_capture_all_keys,
-                popup_outside_click,
-            } => {
-                let current_dir = get_current_dir();
-                let cwd = plugin_cwd
-                    .map(|cwd| current_dir.join(cwd))
-                    .or_else(|| Some(current_dir));
-                let skip_cache = skip_plugin_cache;
-                let pipe_id = Uuid::new_v4().to_string();
-                Ok(vec![Action::CliPipe {
-                    pipe_id,
-                    name,
-                    payload,
-                    args: args.map(|a| a.inner().clone()), // TODO: no clone somehow
-                    plugin,
-                    configuration: plugin_configuration.map(|a| a.inner().clone()), // TODO: no clone
-                    // somehow
-                    launch_new: force_launch_plugin,
-                    floating: floating_plugin,
-                    in_place: in_place_plugin,
-                    cwd,
-                    pane_title: plugin_title,
-                    skip_cache,
-                    popup,
-                    popup_no_focus,
-                    popup_capture_all_keys,
-                    popup_outside_click,
-                }])
-            },
             CliAction::ListClients => Ok(vec![Action::ListClients]),
             CliAction::ListPanes {
                 tab,
@@ -2281,126 +1502,21 @@ impl Action {
                 state,
                 dimensions,
                 panes,
-                layout,
                 all,
                 json,
             } => Ok(vec![Action::ListTabs {
                 show_state: state,
                 show_dimensions: dimensions,
                 show_panes: panes,
-                show_layout: layout,
                 show_all: all,
                 output_json: json,
             }]),
             CliAction::CurrentTabInfo { json } => {
                 Ok(vec![Action::CurrentTabInfo { output_json: json }])
             },
-            CliAction::MutePane { pane_id } => match pane_id {
-                Some(pane_id_str) => Ok(vec![Action::MutePaneByPaneId {
-                    pane_id: parse_cli_pane_id(&pane_id_str)?,
-                }]),
-                None => Ok(vec![Action::MutePane]),
-            },
-            CliAction::IgnorePaneOutput { pane_id } => match pane_id {
-                Some(pane_id_str) => Ok(vec![Action::IgnorePaneOutputByPaneId {
-                    pane_id: parse_cli_pane_id(&pane_id_str)?,
-                }]),
-                None => Ok(vec![Action::IgnorePaneOutput]),
-            },
-            CliAction::WatchPane { pane_id } => match pane_id {
-                Some(pane_id_str) => Ok(vec![Action::WatchPaneByPaneId {
-                    pane_id: parse_cli_pane_id(&pane_id_str)?,
-                }]),
-                None => Ok(vec![Action::WatchPane]),
-            },
-            CliAction::MuteTab { tab_id } => match tab_id {
-                Some(id) => Ok(vec![Action::MuteTabByTabId { id }]),
-                None => Ok(vec![Action::MuteTab]),
-            },
-            CliAction::MuteSession => Ok(vec![Action::MuteSession]),
             CliAction::ToggleSession => Ok(vec![Action::ToggleSession]),
             CliAction::GoToPreviousSession => Ok(vec![Action::GoToPreviousSession]),
             CliAction::GoToNextSession => Ok(vec![Action::GoToNextSession]),
-            CliAction::GoToNextAttention => Ok(vec![Action::GoToNextAttention]),
-            CliAction::ToggleTrayIcon => Ok(vec![Action::ToggleTrayIcon]),
-            CliAction::MarkPaneSeen { pane_id } => Ok(vec![Action::MarkPaneSeen {
-                session: None,
-                pane_id: pane_id.as_deref().map(parse_cli_pane_id).transpose()?,
-            }]),
-            CliAction::MarkAllSeen { this_session } => Ok(vec![Action::MarkAllSeen {
-                session: None,
-                this_session,
-            }]),
-            CliAction::TogglePanePinned { pane_id } => match pane_id {
-                Some(pane_id_str) => {
-                    let pane_id = PaneId::from_str(&pane_id_str)
-                        .map_err(|_| format!(
-                            "Malformed pane id: {pane_id_str}, expecting either a bare integer (eg. 1), a terminal pane id (eg. terminal_1) or a plugin pane id (eg. plugin_1)"
-                        ))?;
-                    Ok(vec![Action::TogglePanePinnedByPaneId { pane_id }])
-                },
-                None => Ok(vec![Action::TogglePanePinned]),
-            },
-            CliAction::ToggleMirrorResize => Ok(vec![Action::ToggleMirrorResize]),
-            CliAction::StackPanes { pane_ids } => {
-                let mut malformed_ids = vec![];
-                let pane_ids = pane_ids
-                    .iter()
-                    .filter_map(
-                        |stringified_pane_id| match PaneId::from_str(stringified_pane_id) {
-                            Ok(pane_id) => Some(pane_id),
-                            Err(_e) => {
-                                malformed_ids.push(stringified_pane_id.to_owned());
-                                None
-                            },
-                        },
-                    )
-                    .collect();
-                if !malformed_ids.is_empty() {
-                    Err(
-                        format!(
-                            "Malformed pane ids: {}, expecting a space separated list of either a bare integer (eg. 1), a terminal pane id (eg. terminal_1) or a plugin pane id (eg. plugin_1)",
-                            malformed_ids.join(", ")
-                        )
-                    )
-                } else {
-                    Ok(vec![Action::StackPanes { pane_ids }])
-                }
-            },
-            CliAction::ChangeFloatingPaneCoordinates {
-                pane_id,
-                x,
-                y,
-                width,
-                height,
-                pinned,
-                borderless,
-                border_style,
-            } => {
-                let border_style =
-                    BorderStyleOverride::from_optional_cli_string(border_style.as_deref())?;
-                let Some(coordinates) = FloatingPaneCoordinates::merge_border_style(
-                    FloatingPaneCoordinates::new(x, y, width, height, pinned, borderless),
-                    border_style,
-                ) else {
-                    return Err(format!("Failed to parse floating pane coordinates"));
-                };
-                let parsed_pane_id = PaneId::from_str(&pane_id);
-                match parsed_pane_id {
-                    Ok(parsed_pane_id) => {
-                        Ok(vec![Action::ChangeFloatingPaneCoordinates {
-                            pane_id: parsed_pane_id,
-                            coordinates,
-                        }])
-                    },
-                    Err(_e) => {
-                        Err(format!(
-                            "Malformed pane id: {}, expecting a space separated list of either a bare integer (eg. 1), a terminal pane id (eg. terminal_1) or a plugin pane id (eg. plugin_1)",
-                            pane_id
-                        ))
-                    }
-                }
-            },
             CliAction::SetPaneBorderStyle {
                 pane_id,
                 border_style,
@@ -2418,7 +1534,7 @@ impl Action {
                     },
                     Err(_e) => {
                         Err(format!(
-                            "Malformed pane id: {}, expecting either a bare integer (eg. 1), a terminal pane id (eg. terminal_1) or a plugin pane id (eg. plugin_1)",
+                            "Malformed pane id: {}, expecting either a bare integer (eg. 1) or a terminal pane id (eg. terminal_1)",
                             pane_id
                         ))
                     }
@@ -2434,7 +1550,7 @@ impl Action {
                     },
                     Err(_e) => {
                         Err(format!(
-                            "Malformed pane id: {}, expecting either a bare integer (eg. 1), a terminal pane id (eg. terminal_1) or a plugin pane id (eg. plugin_1)",
+                            "Malformed pane id: {}, expecting either a bare integer (eg. 1) or a terminal pane id (eg. terminal_1)",
                             pane_id
                         ))
                     }
@@ -2454,7 +1570,7 @@ impl Action {
                     },
                     Err(_e) => {
                         Err(format!(
-                            "Malformed pane id: {}, expecting either a bare integer (eg. 1), a terminal pane id (eg. terminal_1) or a plugin pane id (eg. plugin_1)",
+                            "Malformed pane id: {}, expecting either a bare integer (eg. 1) or a terminal pane id (eg. terminal_1)",
                             pane_id
                         ))
                     }
@@ -2468,7 +1584,7 @@ impl Action {
             } => {
                 let pane_id_str = match pane_id {
                     Some(id) => id,
-                    None => std::env::var("ZELLIJ_PANE_ID").map_err(|_| {
+                    None => std::env::var("UZELLIJ_PANE_ID").map_err(|_| {
                         "No --pane-id provided and ZELLIJ_PANE_ID is not set".to_string()
                     })?,
                 };
@@ -2487,60 +1603,15 @@ impl Action {
                         }])
                     },
                     Err(_e) => Err(format!(
-                        "Malformed pane id: {}, expecting either a bare integer (eg. 1), a terminal pane id (eg. terminal_1) or a plugin pane id (eg. plugin_1)",
+                        "Malformed pane id: {}, expecting either a bare integer (eg. 1) or a terminal pane id (eg. terminal_1)",
                         pane_id_str
                     )),
                 }
-            },
-            CliAction::SetResurrectCommand {
-                pane_id,
-                cwd,
-                clear,
-                mut command,
-            } => {
-                let pane_id_str = match pane_id {
-                    Some(id) => id,
-                    None => std::env::var("ZELLIJ_PANE_ID").map_err(|_| {
-                        "No --pane-id provided and ZELLIJ_PANE_ID is not set".to_string()
-                    })?,
-                };
-                let parsed_pane_id = PaneId::from_str(&pane_id_str).map_err(|_| {
-                    format!(
-                        "Malformed pane id: {}, expecting either a bare integer (eg. 1) or a terminal pane id (eg. terminal_1)",
-                        pane_id_str
-                    )
-                })?;
-                if matches!(parsed_pane_id, PaneId::Plugin(_)) {
-                    return Err(format!(
-                        "Pane {} is a plugin pane, a resurrect command can only be set for terminal panes",
-                        pane_id_str
-                    ));
-                }
-                let resurrect = if clear {
-                    None
-                } else {
-                    if command.is_empty() {
-                        return Err("A command is required unless --clear is given".to_string());
-                    }
-                    let cwd = cwd.map(|cwd| get_current_dir().join(cwd));
-                    let program = PathBuf::from(command.remove(0));
-                    Some(ResurrectCommand {
-                        command: program,
-                        args: command,
-                        cwd,
-                    })
-                };
-                Ok(vec![Action::SetResurrectCommand {
-                    pane_id: parsed_pane_id,
-                    resurrect,
-                }])
             },
             CliAction::Detach => Ok(vec![Action::Detach]),
             CliAction::SetDarkTheme => Ok(vec![Action::SetDarkTheme]),
             CliAction::SetLightTheme => Ok(vec![Action::SetLightTheme]),
             CliAction::ToggleTheme => Ok(vec![Action::ToggleTheme]),
-            CliAction::DismissInfoPopups => Ok(vec![Action::DismissInfoPopups]),
-            CliAction::OpenContextMenu => Ok(vec![Action::OpenContextMenu]),
             CliAction::SwitchSession {
                 name,
                 tab_position,
@@ -2553,11 +1624,10 @@ impl Action {
             } => {
                 let pane_id = match pane_id {
                     Some(stringified_pane_id) => match PaneId::from_str(&stringified_pane_id) {
-                        Ok(PaneId::Terminal(id)) => Some((id, false)),
-                        Ok(PaneId::Plugin(id)) => Some((id, true)),
+                        Ok(PaneId::Terminal(id)) => Some(id),
                         Err(_e) => {
                             return Err(format!(
-                                "Malformed pane id: {}, expecting either a bare integer (eg. 1), a terminal pane id (eg. terminal_1) or a plugin pane id (eg. plugin_1)",
+                                "Malformed pane id: {}, expecting either a bare integer (eg. 1) or a terminal pane id (eg. terminal_1)",
                                 stringified_pane_id
                             ));
                         },
@@ -2579,7 +1649,7 @@ impl Action {
                     // validate the layout string before sending it to the target session
                     let layout_source_name = "layout-string".to_owned();
                     let raw_layout_for_error = layout_string.clone();
-                    Layout::from_str(&layout_string, layout_source_name.clone(), None, None)
+                    Layout::from_str(&layout_string, layout_source_name.clone(), None)
                         .map_err(|e| {
                             match e {
                                 ConfigError::KdlError(kdl_error) => {
@@ -2668,45 +1738,6 @@ impl Action {
             },
         }
     }
-    pub fn populate_originating_plugin(&mut self, originating_plugin: OriginatingPlugin) {
-        match self {
-            Action::NewBlockingPane { command, .. }
-            | Action::NewFloatingPane { command, .. }
-            | Action::NewTiledPane { command, .. }
-            | Action::NewInPlacePane { command, .. }
-            | Action::NewStackedPane { command, .. } => {
-                command
-                    .as_mut()
-                    .map(|c| c.populate_originating_plugin(originating_plugin));
-            },
-            Action::Run { command, .. } | Action::RunInBackground { command } => {
-                command.populate_originating_plugin(originating_plugin);
-            },
-            Action::EditFile { payload, .. } => {
-                payload.originating_plugin = Some(originating_plugin);
-            },
-            Action::NewTab { initial_panes, .. } => {
-                if let Some(initial_panes) = initial_panes.as_mut() {
-                    for pane in initial_panes.iter_mut() {
-                        match pane {
-                            CommandOrPlugin::Command(run_command) => {
-                                run_command.populate_originating_plugin(originating_plugin.clone());
-                            },
-                            _ => {},
-                        }
-                    }
-                }
-            },
-            _ => {},
-        }
-    }
-    pub fn launches_plugin(&self, plugin_url: &str) -> bool {
-        match self {
-            Action::LaunchPlugin { plugin, .. } => &plugin.location_string() == plugin_url,
-            Action::LaunchOrFocusPlugin { plugin, .. } => &plugin.location_string() == plugin_url,
-            _ => false,
-        }
-    }
     pub fn is_mouse_action(&self) -> bool {
         if let Action::MouseEvent { .. } = self {
             return true;
@@ -2758,119 +1789,6 @@ mod tests {
     use crate::data::BareKey;
     use crate::data::KeyModifier;
     use std::path::PathBuf;
-
-    #[test]
-    fn by_id_actions_map_to_their_focused_pane_or_tab_actions() {
-        let pane_id = PaneId::Terminal(3);
-        let pairs = vec![
-            (
-                Action::ToggleFocusFullscreenByPaneId { pane_id },
-                Action::ToggleFocusFullscreen,
-            ),
-            (
-                Action::TogglePaneEmbedOrFloatingByPaneId { pane_id },
-                Action::TogglePaneEmbedOrFloating,
-            ),
-            (Action::CloseFocusByPaneId { pane_id }, Action::CloseFocus),
-            (
-                Action::TogglePanePinnedByPaneId { pane_id },
-                Action::TogglePanePinned,
-            ),
-            (
-                Action::TogglePaneInGroupByPaneId { pane_id },
-                Action::TogglePaneInGroup,
-            ),
-            (
-                Action::ScrollUpByPaneId {
-                    pane_id: PaneId::Terminal(1),
-                },
-                Action::ScrollUp,
-            ),
-            (
-                Action::ResizeByPaneId {
-                    pane_id: PaneId::Terminal(1),
-                    resize: Resize::Increase,
-                    direction: Some(Direction::Left),
-                },
-                Action::Resize {
-                    resize: Resize::Increase,
-                    direction: Some(Direction::Left),
-                },
-            ),
-            (Action::CloseTabById { id: 2 }, Action::CloseTab),
-            (
-                Action::MoveTabByTabId {
-                    id: 2,
-                    direction: Direction::Right,
-                },
-                Action::MoveTab {
-                    direction: Direction::Right,
-                },
-            ),
-            (
-                Action::NextSwapLayoutByTabId { id: 1 },
-                Action::NextSwapLayout,
-            ),
-        ];
-        for (by_id, focused) in pairs {
-            assert_eq!(by_id.keybinding_equivalent(), vec![focused], "{:?}", by_id);
-        }
-    }
-
-    #[test]
-    fn rename_actions_map_to_their_key_sequences() {
-        assert_eq!(
-            Action::StartRenamePaneByPaneId {
-                pane_id: PaneId::Terminal(1)
-            }
-            .keybinding_equivalent(),
-            vec![
-                Action::SwitchToMode {
-                    input_mode: InputMode::RenamePane
-                },
-                Action::PaneNameInput { input: vec![0] },
-            ]
-        );
-        assert_eq!(
-            Action::StartRenameTabByTabId { id: 1 }.keybinding_equivalent(),
-            vec![
-                Action::SwitchToMode {
-                    input_mode: InputMode::RenameTab
-                },
-                Action::TabNameInput { input: vec![0] },
-            ]
-        );
-    }
-
-    #[test]
-    fn other_actions_map_to_themselves() {
-        assert_eq!(Action::Detach.keybinding_equivalent(), vec![Action::Detach]);
-    }
-
-    #[test]
-    fn shortcut_matching_compares_plugins_by_location_and_new_pane_without_direction() {
-        let launch = |name: &str, should_float: bool| Action::LaunchOrFocusPlugin {
-            plugin: RunPluginOrAlias::Alias(PluginAlias::new(name, &None, None)),
-            should_float,
-            move_to_focused_tab: false,
-            should_open_in_place: false,
-            close_replaced_pane: false,
-            skip_cache: false,
-            tab_id: None,
-        };
-        assert!(launch("configuration", true)
-            .matches_binding_for_shortcut(&launch("configuration", false)));
-        assert!(!launch("configuration", true)
-            .matches_binding_for_shortcut(&launch("session-manager", true)));
-        let new_pane = |direction| Action::NewPane {
-            direction,
-            pane_name: None,
-            start_suppressed: false,
-        };
-        assert!(new_pane(None).matches_binding_for_shortcut(&new_pane(Some(Direction::Down))));
-        assert!(!new_pane(Some(Direction::Up))
-            .matches_binding_for_shortcut(&new_pane(Some(Direction::Down))));
-    }
 
     #[test]
     fn test_send_keys_single_key() {
@@ -3459,34 +2377,6 @@ mod tests {
         assert!(matches!(actions[0], Action::ToggleFocusNoUiFullscreen));
     }
 
-    // 15. TogglePaneEmbedOrFloating
-    #[test]
-    fn test_toggle_pane_embed_or_floating_with_pane_id() {
-        let cli_action = CliAction::TogglePaneEmbedOrFloating {
-            pane_id: Some("terminal_17".to_string()),
-        };
-        let result = Action::actions_from_cli(cli_action, Box::new(|| PathBuf::from("/tmp")), None);
-        assert!(result.is_ok());
-        let actions = result.unwrap();
-        assert_eq!(actions.len(), 1);
-        match &actions[0] {
-            Action::TogglePaneEmbedOrFloatingByPaneId { pane_id } => {
-                assert!(matches!(pane_id, PaneId::Terminal(17)));
-            },
-            _ => panic!("Expected TogglePaneEmbedOrFloatingByPaneId action"),
-        }
-    }
-
-    #[test]
-    fn test_toggle_pane_embed_or_floating_without_pane_id() {
-        let cli_action = CliAction::TogglePaneEmbedOrFloating { pane_id: None };
-        let result = Action::actions_from_cli(cli_action, Box::new(|| PathBuf::from("/tmp")), None);
-        assert!(result.is_ok());
-        let actions = result.unwrap();
-        assert_eq!(actions.len(), 1);
-        assert!(matches!(actions[0], Action::TogglePaneEmbedOrFloating));
-    }
-
     // 16. ClosePane
     #[test]
     fn test_close_pane_with_pane_id() {
@@ -3580,62 +2470,6 @@ mod tests {
         let actions = result.unwrap();
         assert_eq!(actions.len(), 1);
         assert!(matches!(actions[0], Action::UndoRenamePane));
-    }
-
-    // 19. TogglePanePinned
-    #[test]
-    fn test_toggle_pane_pinned_with_pane_id() {
-        let cli_action = CliAction::TogglePanePinned {
-            pane_id: Some("terminal_21".to_string()),
-        };
-        let result = Action::actions_from_cli(cli_action, Box::new(|| PathBuf::from("/tmp")), None);
-        assert!(result.is_ok());
-        let actions = result.unwrap();
-        assert_eq!(actions.len(), 1);
-        match &actions[0] {
-            Action::TogglePanePinnedByPaneId { pane_id } => {
-                assert!(matches!(pane_id, PaneId::Terminal(21)));
-            },
-            _ => panic!("Expected TogglePanePinnedByPaneId action"),
-        }
-    }
-
-    #[test]
-    fn test_toggle_pane_pinned_without_pane_id() {
-        let cli_action = CliAction::TogglePanePinned { pane_id: None };
-        let result = Action::actions_from_cli(cli_action, Box::new(|| PathBuf::from("/tmp")), None);
-        assert!(result.is_ok());
-        let actions = result.unwrap();
-        assert_eq!(actions.len(), 1);
-        assert!(matches!(actions[0], Action::TogglePanePinned));
-    }
-
-    #[test]
-    fn test_toggle_mirror_resize() {
-        let cli_action = CliAction::ToggleMirrorResize;
-        let result = Action::actions_from_cli(cli_action, Box::new(|| PathBuf::from("/tmp")), None);
-        assert!(result.is_ok());
-        let actions = result.unwrap();
-        assert_eq!(actions.len(), 1);
-        assert!(matches!(actions[0], Action::ToggleMirrorResize));
-    }
-
-    // Extra pane tests
-    #[test]
-    fn test_scroll_up_with_plugin_pane_id() {
-        let cli_action = CliAction::ScrollUp {
-            pane_id: Some("plugin_3".to_string()),
-        };
-        let result = Action::actions_from_cli(cli_action, Box::new(|| PathBuf::from("/tmp")), None);
-        assert!(result.is_ok());
-        let actions = result.unwrap();
-        assert_eq!(actions.len(), 1);
-        match &actions[0] {
-            Action::ScrollUpByPaneId { pane_id } => {
-                assert!(matches!(pane_id, PaneId::Plugin(3)));
-            },
-            _ => panic!("Expected ScrollUpByPaneId action with plugin pane id"),
-        }
     }
 
     #[test]
@@ -3732,28 +2566,6 @@ mod tests {
         assert!(matches!(actions[0], Action::ToggleTheme));
     }
 
-    #[test]
-    fn test_dismiss_info_popups_cli_to_action() {
-        let actions = Action::actions_from_cli(
-            CliAction::DismissInfoPopups,
-            Box::new(|| PathBuf::from("/tmp")),
-            None,
-        )
-        .unwrap();
-        assert_eq!(actions, vec![Action::DismissInfoPopups]);
-    }
-
-    #[test]
-    fn test_open_context_menu_cli_to_action() {
-        let actions = Action::actions_from_cli(
-            CliAction::OpenContextMenu,
-            Box::new(|| PathBuf::from("/tmp")),
-            None,
-        )
-        .unwrap();
-        assert_eq!(actions, vec![Action::OpenContextMenu]);
-    }
-
     // 21. RenameTab
     #[test]
     fn test_rename_tab_with_tab_id() {
@@ -3838,84 +2650,6 @@ mod tests {
         let actions = result.unwrap();
         assert_eq!(actions.len(), 1);
         assert!(matches!(actions[0], Action::ToggleActiveSyncTab));
-    }
-
-    // 24. ToggleFloatingPanes
-    #[test]
-    fn test_toggle_floating_panes_with_tab_id() {
-        let cli_action = CliAction::ToggleFloatingPanes { tab_id: Some(4) };
-        let result = Action::actions_from_cli(cli_action, Box::new(|| PathBuf::from("/tmp")), None);
-        assert!(result.is_ok());
-        let actions = result.unwrap();
-        assert_eq!(actions.len(), 1);
-        match &actions[0] {
-            Action::ToggleFloatingPanesByTabId { id } => {
-                assert_eq!(*id, 4u64);
-            },
-            _ => panic!("Expected ToggleFloatingPanesByTabId action"),
-        }
-    }
-
-    #[test]
-    fn test_toggle_floating_panes_without_tab_id() {
-        let cli_action = CliAction::ToggleFloatingPanes { tab_id: None };
-        let result = Action::actions_from_cli(cli_action, Box::new(|| PathBuf::from("/tmp")), None);
-        assert!(result.is_ok());
-        let actions = result.unwrap();
-        assert_eq!(actions.len(), 1);
-        assert!(matches!(actions[0], Action::ToggleFloatingPanes));
-    }
-
-    // 25. PreviousSwapLayout
-    #[test]
-    fn test_previous_swap_layout_with_tab_id() {
-        let cli_action = CliAction::PreviousSwapLayout { tab_id: Some(6) };
-        let result = Action::actions_from_cli(cli_action, Box::new(|| PathBuf::from("/tmp")), None);
-        assert!(result.is_ok());
-        let actions = result.unwrap();
-        assert_eq!(actions.len(), 1);
-        match &actions[0] {
-            Action::PreviousSwapLayoutByTabId { id } => {
-                assert_eq!(*id, 6u64);
-            },
-            _ => panic!("Expected PreviousSwapLayoutByTabId action"),
-        }
-    }
-
-    #[test]
-    fn test_previous_swap_layout_without_tab_id() {
-        let cli_action = CliAction::PreviousSwapLayout { tab_id: None };
-        let result = Action::actions_from_cli(cli_action, Box::new(|| PathBuf::from("/tmp")), None);
-        assert!(result.is_ok());
-        let actions = result.unwrap();
-        assert_eq!(actions.len(), 1);
-        assert!(matches!(actions[0], Action::PreviousSwapLayout));
-    }
-
-    // 26. NextSwapLayout
-    #[test]
-    fn test_next_swap_layout_with_tab_id() {
-        let cli_action = CliAction::NextSwapLayout { tab_id: Some(8) };
-        let result = Action::actions_from_cli(cli_action, Box::new(|| PathBuf::from("/tmp")), None);
-        assert!(result.is_ok());
-        let actions = result.unwrap();
-        assert_eq!(actions.len(), 1);
-        match &actions[0] {
-            Action::NextSwapLayoutByTabId { id } => {
-                assert_eq!(*id, 8u64);
-            },
-            _ => panic!("Expected NextSwapLayoutByTabId action"),
-        }
-    }
-
-    #[test]
-    fn test_next_swap_layout_without_tab_id() {
-        let cli_action = CliAction::NextSwapLayout { tab_id: None };
-        let result = Action::actions_from_cli(cli_action, Box::new(|| PathBuf::from("/tmp")), None);
-        assert!(result.is_ok());
-        let actions = result.unwrap();
-        assert_eq!(actions.len(), 1);
-        assert!(matches!(actions[0], Action::NextSwapLayout));
     }
 
     // 27. MoveTab
@@ -4071,23 +2805,6 @@ mod tests {
     }
 
     #[test]
-    fn test_focus_pane_id_plugin() {
-        let cli_action = CliAction::FocusPaneId {
-            pane_id: "plugin_2".to_string(),
-        };
-        let result = Action::actions_from_cli(cli_action, Box::new(|| PathBuf::from("/tmp")), None);
-        assert!(result.is_ok());
-        let actions = result.unwrap();
-        assert_eq!(actions.len(), 1);
-        match &actions[0] {
-            Action::FocusPaneByPaneId { pane_id } => {
-                assert!(matches!(pane_id, PaneId::Plugin(2)));
-            },
-            _ => panic!("Expected FocusPaneByPaneId action"),
-        }
-    }
-
-    #[test]
     fn test_focus_pane_id_malformed() {
         let cli_action = CliAction::FocusPaneId {
             pane_id: "invalid_id".to_string(),
@@ -4105,7 +2822,6 @@ mod tests {
             layout_dir: None,
             cwd: None,
             initial_command: vec![],
-            initial_plugin: None,
             close_on_exit: Default::default(),
             start_suspended: Default::default(),
             block_until_exit: false,
@@ -4118,16 +2834,11 @@ mod tests {
         let actions = result.unwrap();
         assert_eq!(actions.len(), 1);
         match &actions[0] {
-            Action::NewTab {
-                tiled_layout,
-                floating_layouts,
-                ..
-            } => {
+            Action::NewTab { tiled_layout, .. } => {
                 assert!(tiled_layout.is_some());
                 let layout = tiled_layout.as_ref().unwrap();
                 // layout { pane; pane } produces a layout with 2 children
                 assert_eq!(layout.children.len(), 2);
-                assert!(floating_layouts.is_empty());
             },
             _ => panic!("Expected NewTab action"),
         }
@@ -4142,7 +2853,6 @@ mod tests {
             layout_dir: None,
             cwd: None,
             initial_command: vec![],
-            initial_plugin: None,
             close_on_exit: Default::default(),
             start_suspended: Default::default(),
             block_until_exit: false,
@@ -4161,7 +2871,6 @@ mod tests {
             layout_string: Some("layout {\n    pane\n    pane\n}\n".into()),
             layout_dir: None,
             retain_existing_terminal_panes: false,
-            retain_existing_plugin_panes: false,
             apply_only_to_active_tab: false,
         };
         let result = Action::actions_from_cli(cli_action, Box::new(|| PathBuf::from("/tmp")), None);
@@ -4219,27 +2928,17 @@ mod tests {
         assert!(result.is_err());
     }
 
-    fn new_pane_cli_action(floating: bool, border_style: Option<&str>) -> CliAction {
+    fn new_pane_cli_action(border_style: Option<&str>) -> CliAction {
         CliAction::NewPane {
             direction: None,
             command: vec![],
-            plugin: None,
             cwd: None,
-            floating,
             in_place: false,
             close_replaced_pane: false,
             pane_id: None,
             name: None,
             close_on_exit: false,
             start_suspended: false,
-            configuration: None,
-            skip_plugin_cache: false,
-            x: None,
-            y: None,
-            width: None,
-            height: None,
-            pinned: None,
-            stacked: false,
             blocking: false,
             block_until_exit_success: false,
             block_until_exit_failure: false,
@@ -4250,14 +2949,13 @@ mod tests {
             borderless: None,
             tab_id: None,
             border_style: border_style.map(|s| s.to_string()),
-            notify: Default::default(),
         }
     }
 
     #[test]
     fn test_new_tiled_pane_with_border_style() {
         let result = Action::actions_from_cli(
-            new_pane_cli_action(false, Some("top:double,rounded")),
+            new_pane_cli_action(Some("top:double,rounded")),
             Box::new(|| PathBuf::from("/tmp")),
             None,
         );
@@ -4278,12 +2976,8 @@ mod tests {
     }
 
     // The command of the new pane action that `zellij action new-pane` sends, run from /tmp.
-    fn new_pane_command(
-        cwd: Option<&str>,
-        floating: bool,
-        blocking: bool,
-    ) -> Option<RunCommandAction> {
-        let mut cli_action = new_pane_cli_action(floating, None);
+    fn new_pane_command(cwd: Option<&str>, blocking: bool) -> Option<RunCommandAction> {
+        let mut cli_action = new_pane_cli_action(None);
         if let CliAction::NewPane {
             cwd: cli_cwd,
             blocking: cli_blocking,
@@ -4297,7 +2991,6 @@ mod tests {
             Action::actions_from_cli(cli_action, Box::new(|| PathBuf::from("/tmp")), None).unwrap();
         match actions.into_iter().next() {
             Some(Action::NewTiledPane { command, .. })
-            | Some(Action::NewFloatingPane { command, .. })
             | Some(Action::NewBlockingPane { command, .. }) => command,
             other => panic!("Expected a new pane action, got {:?}", other),
         }
@@ -4305,8 +2998,8 @@ mod tests {
 
     #[test]
     fn new_pane_with_a_cwd_and_no_command_asks_for_the_default_shell_there() {
-        for (floating, blocking) in [(false, false), (true, false), (false, true)] {
-            let command = new_pane_command(Some("project"), floating, blocking).unwrap();
+        for blocking in [false, true] {
+            let command = new_pane_command(Some("project"), blocking).unwrap();
             assert!(command.requests_default_shell());
             assert_eq!(command.cwd, Some(PathBuf::from("/tmp").join("project")));
         }
@@ -4314,37 +3007,15 @@ mod tests {
 
     #[test]
     fn new_pane_without_a_cwd_or_command_leaves_the_folder_to_the_server() {
-        for (floating, blocking) in [(false, false), (true, false), (false, true)] {
-            assert_eq!(new_pane_command(None, floating, blocking), None);
-        }
-    }
-
-    #[test]
-    fn test_new_floating_pane_with_border_style() {
-        let result = Action::actions_from_cli(
-            new_pane_cli_action(true, Some("heavy")),
-            Box::new(|| PathBuf::from("/tmp")),
-            None,
-        );
-        let actions = result.unwrap();
-        match &actions[0] {
-            Action::NewFloatingPane { coordinates, .. } => {
-                assert_eq!(
-                    coordinates.as_ref().unwrap().border_style,
-                    Some(BorderStyleOverride {
-                        all: Some(crate::data::LineStyle::Heavy),
-                        ..Default::default()
-                    })
-                );
-            },
-            other => panic!("Expected NewFloatingPane action, got {:?}", other),
+        for blocking in [false, true] {
+            assert_eq!(new_pane_command(None, blocking), None);
         }
     }
 
     #[test]
     fn test_new_pane_without_border_style() {
         let result = Action::actions_from_cli(
-            new_pane_cli_action(false, None),
+            new_pane_cli_action(None),
             Box::new(|| PathBuf::from("/tmp")),
             None,
         );
@@ -4358,7 +3029,7 @@ mod tests {
     #[test]
     fn test_new_pane_with_malformed_border_style_is_an_error() {
         let result = Action::actions_from_cli(
-            new_pane_cli_action(false, Some("squiggly")),
+            new_pane_cli_action(Some("squiggly")),
             Box::new(|| PathBuf::from("/tmp")),
             None,
         );
@@ -4368,7 +3039,7 @@ mod tests {
     #[test]
     fn test_set_pane_border_style() {
         let cli_action = CliAction::SetPaneBorderStyle {
-            pane_id: "plugin_4".to_string(),
+            pane_id: "terminal_4".to_string(),
             border_style: Some("bottom:heavy".to_string()),
         };
         let result = Action::actions_from_cli(cli_action, Box::new(|| PathBuf::from("/tmp")), None);
@@ -4379,7 +3050,7 @@ mod tests {
                 pane_id,
                 border_style,
             } => {
-                assert_eq!(*pane_id, PaneId::Plugin(4));
+                assert_eq!(*pane_id, PaneId::Terminal(4));
                 assert_eq!(
                     *border_style,
                     BorderStyleOverride {
@@ -4419,37 +3090,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn test_change_floating_pane_coordinates_with_border_style() {
-        let cli_action = CliAction::ChangeFloatingPaneCoordinates {
-            pane_id: "terminal_2".to_string(),
-            x: Some("10".to_string()),
-            y: None,
-            width: None,
-            height: None,
-            pinned: None,
-            borderless: None,
-            border_style: Some("double".to_string()),
-        };
-        let actions =
-            Action::actions_from_cli(cli_action, Box::new(|| PathBuf::from("/tmp")), None).unwrap();
-        match &actions[0] {
-            Action::ChangeFloatingPaneCoordinates { coordinates, .. } => {
-                assert_eq!(
-                    coordinates.border_style,
-                    Some(BorderStyleOverride {
-                        all: Some(crate::data::LineStyle::Double),
-                        ..Default::default()
-                    })
-                );
-            },
-            other => panic!(
-                "Expected ChangeFloatingPaneCoordinates action, got {:?}",
-                other
-            ),
-        }
-    }
-
     // Tab-targeting for pane creation commands
 
     #[test]
@@ -4457,23 +3097,13 @@ mod tests {
         let cli_action = CliAction::NewPane {
             direction: Some(Direction::Right),
             command: vec![],
-            plugin: None,
             cwd: None,
-            floating: false,
             in_place: false,
             close_replaced_pane: false,
             pane_id: None,
             name: None,
             close_on_exit: false,
             start_suspended: false,
-            configuration: None,
-            skip_plugin_cache: false,
-            x: None,
-            y: None,
-            width: None,
-            height: None,
-            pinned: None,
-            stacked: false,
             blocking: false,
             block_until_exit_success: false,
             block_until_exit_failure: false,
@@ -4484,7 +3114,6 @@ mod tests {
             borderless: None,
             tab_id: Some(3),
             border_style: None,
-            notify: Default::default(),
         };
         let result = Action::actions_from_cli(cli_action, Box::new(|| PathBuf::from("/tmp")), None);
         assert!(result.is_ok());
@@ -4503,23 +3132,13 @@ mod tests {
         let cli_action = CliAction::NewPane {
             direction: None,
             command: vec![],
-            plugin: None,
             cwd: None,
-            floating: false,
             in_place: false,
             close_replaced_pane: false,
             pane_id: None,
             name: None,
             close_on_exit: false,
             start_suspended: false,
-            configuration: None,
-            skip_plugin_cache: false,
-            x: None,
-            y: None,
-            width: None,
-            height: None,
-            pinned: None,
-            stacked: false,
             blocking: false,
             block_until_exit_success: false,
             block_until_exit_failure: false,
@@ -4530,7 +3149,6 @@ mod tests {
             borderless: None,
             tab_id: None,
             border_style: None,
-            notify: Default::default(),
         };
         let result = Action::actions_from_cli(cli_action, Box::new(|| PathBuf::from("/tmp")), None);
         assert!(result.is_ok());
@@ -4549,23 +3167,13 @@ mod tests {
         let cli_action = CliAction::NewPane {
             direction: None,
             command: vec![],
-            plugin: None,
             cwd: None,
-            floating: false,
             in_place: true,
             close_replaced_pane: true,
             pane_id: Some("terminal_4".to_string()),
             name: None,
             close_on_exit: false,
             start_suspended: false,
-            configuration: None,
-            skip_plugin_cache: false,
-            x: None,
-            y: None,
-            width: None,
-            height: None,
-            pinned: None,
-            stacked: false,
             blocking: false,
             block_until_exit_success: false,
             block_until_exit_failure: false,
@@ -4576,7 +3184,6 @@ mod tests {
             borderless: None,
             tab_id: None,
             border_style: None,
-            notify: Default::default(),
         };
         let result = Action::actions_from_cli(cli_action, Box::new(|| PathBuf::from("/tmp")), None);
         assert!(result.is_ok());
@@ -4597,23 +3204,13 @@ mod tests {
         let cli_action = CliAction::NewPane {
             direction: None,
             command: vec![],
-            plugin: None,
             cwd: None,
-            floating: false,
             in_place: true,
             close_replaced_pane: false,
             pane_id: Some("not_a_pane".to_string()),
             name: None,
             close_on_exit: false,
             start_suspended: false,
-            configuration: None,
-            skip_plugin_cache: false,
-            x: None,
-            y: None,
-            width: None,
-            height: None,
-            pinned: None,
-            stacked: false,
             blocking: false,
             block_until_exit_success: false,
             block_until_exit_failure: false,
@@ -4624,7 +3221,6 @@ mod tests {
             borderless: None,
             tab_id: None,
             border_style: None,
-            notify: Default::default(),
         };
         let result = Action::actions_from_cli(cli_action, Box::new(|| PathBuf::from("/tmp")), None);
         assert!(result.is_err());
@@ -4632,119 +3228,17 @@ mod tests {
     }
 
     #[test]
-    fn test_new_pane_floating_with_tab_id() {
-        let cli_action = CliAction::NewPane {
-            direction: None,
-            command: vec![],
-            plugin: None,
-            cwd: None,
-            floating: true,
-            in_place: false,
-            close_replaced_pane: false,
-            pane_id: None,
-            name: None,
-            close_on_exit: false,
-            start_suspended: false,
-            configuration: None,
-            skip_plugin_cache: false,
-            x: None,
-            y: None,
-            width: None,
-            height: None,
-            pinned: None,
-            stacked: false,
-            blocking: false,
-            block_until_exit_success: false,
-            block_until_exit_failure: false,
-            block_until_exit: false,
-            unblock_condition: None,
-            near_current_pane: false,
-            no_focus: false,
-            borderless: None,
-            tab_id: Some(5),
-            border_style: None,
-            notify: Default::default(),
-        };
-        let result = Action::actions_from_cli(cli_action, Box::new(|| PathBuf::from("/tmp")), None);
-        assert!(result.is_ok());
-        let actions = result.unwrap();
-        assert_eq!(actions.len(), 1);
-        match &actions[0] {
-            Action::NewFloatingPane { tab_id, .. } => {
-                assert_eq!(*tab_id, Some(5));
-            },
-            _ => panic!("Expected NewFloatingPane action"),
-        }
-    }
-
-    #[test]
-    fn test_new_pane_stacked_with_tab_id() {
-        let cli_action = CliAction::NewPane {
-            direction: None,
-            command: vec!["ls".into()],
-            plugin: None,
-            cwd: None,
-            floating: false,
-            in_place: false,
-            close_replaced_pane: false,
-            pane_id: None,
-            name: None,
-            close_on_exit: false,
-            start_suspended: false,
-            configuration: None,
-            skip_plugin_cache: false,
-            x: None,
-            y: None,
-            width: None,
-            height: None,
-            pinned: None,
-            stacked: true,
-            blocking: false,
-            block_until_exit_success: false,
-            block_until_exit_failure: false,
-            block_until_exit: false,
-            unblock_condition: None,
-            near_current_pane: false,
-            no_focus: false,
-            borderless: None,
-            tab_id: Some(1),
-            border_style: None,
-            notify: Default::default(),
-        };
-        let result = Action::actions_from_cli(cli_action, Box::new(|| PathBuf::from("/tmp")), None);
-        assert!(result.is_ok());
-        let actions = result.unwrap();
-        assert_eq!(actions.len(), 1);
-        match &actions[0] {
-            Action::NewStackedPane { tab_id, .. } => {
-                assert_eq!(*tab_id, Some(1));
-            },
-            _ => panic!("Expected NewStackedPane action"),
-        }
-    }
-
-    #[test]
     fn test_new_pane_blocking_with_tab_id() {
         let cli_action = CliAction::NewPane {
             direction: None,
             command: vec!["ls".into()],
-            plugin: None,
             cwd: None,
-            floating: false,
             in_place: false,
             close_replaced_pane: false,
             pane_id: None,
             name: None,
             close_on_exit: false,
             start_suspended: false,
-            configuration: None,
-            skip_plugin_cache: false,
-            x: None,
-            y: None,
-            width: None,
-            height: None,
-            pinned: None,
-            stacked: false,
             blocking: true,
             block_until_exit_success: false,
             block_until_exit_failure: false,
@@ -4755,7 +3249,6 @@ mod tests {
             borderless: None,
             tab_id: Some(2),
             border_style: None,
-            notify: Default::default(),
         };
         let result = Action::actions_from_cli(cli_action, Box::new(|| PathBuf::from("/tmp")), None);
         assert!(result.is_ok());
@@ -4775,15 +3268,9 @@ mod tests {
             file: PathBuf::from("/tmp/test.rs"),
             direction: None,
             line_number: None,
-            floating: false,
             in_place: false,
             close_replaced_pane: false,
             cwd: None,
-            x: None,
-            y: None,
-            width: None,
-            height: None,
-            pinned: None,
             near_current_pane: false,
             no_focus: false,
             borderless: None,
@@ -4808,15 +3295,9 @@ mod tests {
             file: PathBuf::from("/tmp/test.rs"),
             direction: None,
             line_number: None,
-            floating: false,
             in_place: false,
             close_replaced_pane: false,
             cwd: None,
-            x: None,
-            y: None,
-            width: None,
-            height: None,
-            pinned: None,
             near_current_pane: false,
             no_focus: false,
             borderless: None,
@@ -4833,178 +3314,5 @@ mod tests {
             },
             _ => panic!("Expected EditFile action"),
         }
-    }
-
-    #[test]
-    fn test_new_pane_plugin_tiled_with_tab_id() {
-        let cli_action = CliAction::NewPane {
-            direction: None,
-            command: vec![],
-            plugin: Some("zellij:strider".into()),
-            cwd: None,
-            floating: false,
-            in_place: false,
-            close_replaced_pane: false,
-            pane_id: None,
-            name: None,
-            close_on_exit: false,
-            start_suspended: false,
-            configuration: None,
-            skip_plugin_cache: false,
-            x: None,
-            y: None,
-            width: None,
-            height: None,
-            pinned: None,
-            stacked: false,
-            blocking: false,
-            block_until_exit_success: false,
-            block_until_exit_failure: false,
-            block_until_exit: false,
-            unblock_condition: None,
-            near_current_pane: false,
-            no_focus: false,
-            borderless: None,
-            tab_id: Some(2),
-            border_style: None,
-            notify: Default::default(),
-        };
-        let result = Action::actions_from_cli(cli_action, Box::new(|| PathBuf::from("/tmp")), None);
-        assert!(result.is_ok());
-        let actions = result.unwrap();
-        assert_eq!(actions.len(), 1);
-        match &actions[0] {
-            Action::NewTiledPluginPane { tab_id, .. } => {
-                assert_eq!(*tab_id, Some(2));
-            },
-            _ => panic!("Expected NewTiledPluginPane action"),
-        }
-    }
-
-    #[test]
-    fn test_new_pane_plugin_floating_with_tab_id() {
-        let cli_action = CliAction::NewPane {
-            direction: None,
-            command: vec![],
-            plugin: Some("zellij:strider".into()),
-            cwd: None,
-            floating: true,
-            in_place: false,
-            close_replaced_pane: false,
-            pane_id: None,
-            name: None,
-            close_on_exit: false,
-            start_suspended: false,
-            configuration: None,
-            skip_plugin_cache: false,
-            x: None,
-            y: None,
-            width: None,
-            height: None,
-            pinned: None,
-            stacked: false,
-            blocking: false,
-            block_until_exit_success: false,
-            block_until_exit_failure: false,
-            block_until_exit: false,
-            unblock_condition: None,
-            near_current_pane: false,
-            no_focus: false,
-            borderless: None,
-            tab_id: Some(1),
-            border_style: None,
-            notify: Default::default(),
-        };
-        let result = Action::actions_from_cli(cli_action, Box::new(|| PathBuf::from("/tmp")), None);
-        assert!(result.is_ok());
-        let actions = result.unwrap();
-        assert_eq!(actions.len(), 1);
-        match &actions[0] {
-            Action::NewFloatingPluginPane { tab_id, .. } => {
-                assert_eq!(*tab_id, Some(1));
-            },
-            _ => panic!("Expected NewFloatingPluginPane action"),
-        }
-    }
-
-    fn set_resurrect_command_from_cli(
-        pane_id: Option<&str>,
-        cwd: Option<&str>,
-        clear: bool,
-        command: Vec<&str>,
-    ) -> Result<Vec<Action>, String> {
-        let cli_action = CliAction::SetResurrectCommand {
-            pane_id: pane_id.map(|p| p.to_string()),
-            cwd: cwd.map(PathBuf::from),
-            clear,
-            command: command.into_iter().map(|c| c.to_string()).collect(),
-        };
-        Action::actions_from_cli(cli_action, Box::new(|| PathBuf::from("/tmp")), None)
-    }
-
-    #[test]
-    fn test_set_resurrect_command_with_pane_id() {
-        let actions = set_resurrect_command_from_cli(
-            Some("terminal_4"),
-            None,
-            false,
-            vec!["opencode", "-s", "ses_abc"],
-        )
-        .unwrap();
-        assert_eq!(
-            actions,
-            vec![Action::SetResurrectCommand {
-                pane_id: PaneId::Terminal(4),
-                resurrect: Some(ResurrectCommand {
-                    command: PathBuf::from("opencode"),
-                    args: vec!["-s".to_string(), "ses_abc".to_string()],
-                    cwd: None,
-                }),
-            }]
-        );
-    }
-
-    #[test]
-    fn test_set_resurrect_command_resolves_cwd() {
-        let actions =
-            set_resurrect_command_from_cli(Some("4"), Some("project"), false, vec!["opencode"])
-                .unwrap();
-        assert_eq!(
-            actions,
-            vec![Action::SetResurrectCommand {
-                pane_id: PaneId::Terminal(4),
-                resurrect: Some(ResurrectCommand {
-                    command: PathBuf::from("opencode"),
-                    args: vec![],
-                    cwd: Some(PathBuf::from("/tmp/project")),
-                }),
-            }]
-        );
-    }
-
-    #[test]
-    fn test_set_resurrect_command_clear() {
-        let actions =
-            set_resurrect_command_from_cli(Some("terminal_4"), None, true, vec![]).unwrap();
-        assert_eq!(
-            actions,
-            vec![Action::SetResurrectCommand {
-                pane_id: PaneId::Terminal(4),
-                resurrect: None,
-            }]
-        );
-    }
-
-    #[test]
-    fn test_set_resurrect_command_rejects_plugin_pane() {
-        let result =
-            set_resurrect_command_from_cli(Some("plugin_2"), None, false, vec!["opencode"]);
-        assert!(result.is_err());
-    }
-
-    #[test]
-    fn test_set_resurrect_command_rejects_malformed_pane_id() {
-        let result = set_resurrect_command_from_cli(Some("nope"), None, false, vec!["opencode"]);
-        assert!(result.is_err());
     }
 }

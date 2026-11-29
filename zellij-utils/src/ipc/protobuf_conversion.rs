@@ -4,53 +4,33 @@ use crate::data::ClientId;
 
 use crate::{
     client_server_contract::client_server_contract::{
-        client_to_server_msg, server_to_client_msg, ActionMsg, AdoptSessionHistoryMsg,
-        AttachClientMsg, AttachWatcherClientMsg, BackgroundColorMsg, CliPipeOutputMsg,
-        ClientExitedMsg, ClientPaneMirrorMsg, ClientToServerMsg as ProtoClientToServerMsg,
-        ClipboardPasteSupportMsg, ColorRegistersMsg, ConfigFileUpdatedMsg, ConnStatusMsg,
-        ConnectedMsg, DesktopNotificationResponseMsg, DetachSessionMsg, EmitNestedSessionFrameMsg,
-        ExitMsg, ExitReason as ProtoExitReason, FailedToStartWebServerMsg, FirstClientConnectedMsg,
-        FontFamiliesMsg, ForegroundColorMsg, ForwardQueryToHostMsg, ForwardedReplyFromHostMsg,
-        HostProgramStatus as ProtoHostProgramStatus, HostProgramStatusMsg,
-        HostTerminalFocusChangedMsg, HostTerminalThemeChangedMsg,
+        client_to_server_msg, server_to_client_msg, ActionMsg, AttachClientMsg, BackgroundColorMsg,
+        ClientExitedMsg, ClientToServerMsg as ProtoClientToServerMsg, ColorRegistersMsg,
+        ConfigFileUpdatedMsg, ConnStatusMsg, ConnectedMsg, ExitMsg, ExitReason as ProtoExitReason,
+        FirstClientConnectedMsg, ForegroundColorMsg, ForwardQueryToHostMsg,
+        ForwardedReplyFromHostMsg, HostTerminalFocusChangedMsg, HostTerminalThemeChangedMsg,
         HostTerminalThemeIndication as ProtoHostTerminalThemeIndication, HostThemeModeMsg,
         InputMode as ProtoInputMode, KeyMsg, KillSessionMsg, KittyGraphicsSupportMsg,
         KittyZlibSupportMsg, LayoutMetadata as ProtoLayoutMetadata, LogErrorMsg, LogMsg,
-        MobileActivePaneMsg, MobilePaneMsg, MobileRenderPrefsMsg, MobileSessionMsg, MobileSizeMsg,
-        MobileStateMsg, MobileTabMsg, NestedSessionFrameFromHostMsg,
-        PaneMetadata as ProtoPaneMetadata, PaneRenderUpdateMsg, PasteFromClipboardMsg,
-        PeerAttentionChangedMsg, QueryTerminalSizeMsg, RenamedSessionMsg, RenderFrameAckMsg,
-        RenderFrameMsg, RenderMsg, RequestSessionAttentionMsg, RequestSessionListMsg,
-        RequestSessionPreviewMsg, ServerPaneMirrorMsg, ServerToClientMsg as ProtoServerToClientMsg,
-        SessionAttentionMsg, SessionEventMsg, SessionPreviewMsg, SetMobileRenderPreferencesMsg,
-        SetSoftKeyboardMsg, SixelSupportMsg, SoftKeyboardVisibilityChangedMsg, StartWebServerMsg,
-        StructuredRenderSupportMsg, SubscribeToEventsMsg, SubscribeToPaneRendersMsg,
-        SubscribedPaneClosedMsg, SwitchSessionMsg, TabMetadata as ProtoTabMetadata,
-        TerminalPixelDimensionsMsg, TerminalResizeMsg, TerminalSettingsMsg, UnblockCliPipeInputMsg,
-        UnblockInputThreadMsg, WebServerStartedMsg,
+        PaneMetadata as ProtoPaneMetadata, RenamedSessionMsg, RenderMsg,
+        ServerToClientMsg as ProtoServerToClientMsg, SixelSupportMsg, SwitchSessionMsg,
+        TabMetadata as ProtoTabMetadata, TerminalPixelDimensionsMsg, TerminalResizeMsg,
+        UnblockInputThreadMsg,
     },
-    data::{HostTerminalThemeMode, InputMode, PaneId},
+    data::{HostTerminalThemeMode, InputMode},
     errors::prelude::*,
-    input::terminal::TerminalSettings,
     ipc::{
-        ClientToServerMsg, ColorRegister, ExitReason, MobileActivePanePayload, MobilePanePayload,
-        MobileRenderPrefsPayload, MobileSessionPayload, MobileSizePayload, MobileStatePayload,
-        MobileTabPayload, PaneReference, PixelDimensions, ServerToClientMsg,
+        ClientToServerMsg, ColorRegister, ExitReason, PaneReference, PixelDimensions,
+        ServerToClientMsg,
     },
-    session_events::{CliEventFilter, CliEventType},
 };
-use std::collections::BTreeMap;
+
 use std::path::PathBuf;
 
 // Convert Rust ClientToServerMsg to protobuf
 impl From<ClientToServerMsg> for ProtoClientToServerMsg {
     fn from(msg: ClientToServerMsg) -> Self {
         let message = match msg {
-            ClientToServerMsg::DetachSession { client_ids } => {
-                client_to_server_msg::Message::DetachSession(DetachSessionMsg {
-                    client_ids: client_ids.into_iter().map(|id| id as u32).collect(),
-                })
-            },
             ClientToServerMsg::TerminalPixelDimensions { pixel_dimensions } => {
                 client_to_server_msg::Message::TerminalPixelDimensions(TerminalPixelDimensionsMsg {
                     pixel_dimensions: Some(pixel_dimensions.into()),
@@ -72,30 +52,21 @@ impl From<ClientToServerMsg> for ProtoClientToServerMsg {
                     new_size: Some(new_size.into()),
                 })
             },
-            ClientToServerMsg::FirstClientConnected {
-                cli_assets,
-                is_web_client,
-            } => client_to_server_msg::Message::FirstClientConnected(FirstClientConnectedMsg {
-                cli_assets: Some(cli_assets.into()),
-                is_web_client,
-            }),
+            ClientToServerMsg::FirstClientConnected { cli_assets } => {
+                client_to_server_msg::Message::FirstClientConnected(FirstClientConnectedMsg {
+                    cli_assets: Some(cli_assets.into()),
+                    is_web_client: false,
+                })
+            },
             ClientToServerMsg::AttachClient {
                 cli_assets,
                 tab_position_to_focus,
                 pane_to_focus,
-                is_web_client,
             } => client_to_server_msg::Message::AttachClient(AttachClientMsg {
                 cli_assets: Some(cli_assets.into()),
                 tab_position_to_focus: tab_position_to_focus.map(|pos| pos as u32),
                 pane_to_focus: pane_to_focus.map(|p| p.into()),
-                is_web_client,
-            }),
-            ClientToServerMsg::AttachWatcherClient {
-                terminal_size,
-                is_web_client,
-            } => client_to_server_msg::Message::AttachWatcherClient(AttachWatcherClientMsg {
-                terminal_size: Some(terminal_size.into()),
-                is_web_client,
+                is_web_client: false,
             }),
             ClientToServerMsg::Action {
                 action,
@@ -126,28 +97,6 @@ impl From<ClientToServerMsg> for ProtoClientToServerMsg {
             ClientToServerMsg::ConnStatus => {
                 client_to_server_msg::Message::ConnStatus(ConnStatusMsg {})
             },
-            ClientToServerMsg::WebServerStarted { base_url } => {
-                client_to_server_msg::Message::WebServerStarted(WebServerStartedMsg { base_url })
-            },
-            ClientToServerMsg::FailedToStartWebServer { error } => {
-                client_to_server_msg::Message::FailedToStartWebServer(FailedToStartWebServerMsg {
-                    error,
-                })
-            },
-            ClientToServerMsg::SubscribeToPaneRenders {
-                pane_ids,
-                scrollback,
-                ansi,
-            } => client_to_server_msg::Message::SubscribeToPaneRenders(SubscribeToPaneRendersMsg {
-                pane_ids: pane_ids.into_iter().map(|id| id.into()).collect(),
-                scrollback: scrollback.map(|s| s as u32),
-                ansi,
-            }),
-            ClientToServerMsg::DesktopNotificationResponse { raw_bytes } => {
-                client_to_server_msg::Message::DesktopNotificationResponse(
-                    DesktopNotificationResponseMsg { raw_bytes },
-                )
-            },
             ClientToServerMsg::ForwardedReplyFromHost { token, reply_bytes } => {
                 client_to_server_msg::Message::ForwardedReplyFromHost(ForwardedReplyFromHostMsg {
                     token,
@@ -160,16 +109,6 @@ impl From<ClientToServerMsg> for ProtoClientToServerMsg {
                     HostTerminalThemeChangedMsg {
                         mode: proto_mode as i32,
                     },
-                )
-            },
-            ClientToServerMsg::SoftKeyboardVisibilityChanged { visible } => {
-                client_to_server_msg::Message::SoftKeyboardVisibilityChanged(
-                    SoftKeyboardVisibilityChangedMsg { visible },
-                )
-            },
-            ClientToServerMsg::NestedSessionFrameFromHost { payload_bytes } => {
-                client_to_server_msg::Message::NestedSessionFrameFromHost(
-                    NestedSessionFrameFromHostMsg { payload_bytes },
                 )
             },
             ClientToServerMsg::KittyGraphicsSupport {
@@ -185,84 +124,10 @@ impl From<ClientToServerMsg> for ProtoClientToServerMsg {
             ClientToServerMsg::SixelSupport { supported } => {
                 client_to_server_msg::Message::SixelSupport(SixelSupportMsg { supported })
             },
-            ClientToServerMsg::RequestSessionList => {
-                client_to_server_msg::Message::RequestSessionList(RequestSessionListMsg {})
-            },
-            ClientToServerMsg::RequestSessionPreview {
-                tab_index,
-                pane_id,
-                anchor,
-            } => client_to_server_msg::Message::RequestSessionPreview(RequestSessionPreviewMsg {
-                tab_index,
-                pane_id: pane_id.map(|(id, _)| id),
-                pane_is_plugin: pane_id.map(|(_, is_plugin)| is_plugin).unwrap_or(false),
-                anchor: anchor.map(super::attention_conversion::preview_anchor_to_proto),
-            }),
-            ClientToServerMsg::RequestSessionAttention {
-                include_command_text,
-            } => {
-                client_to_server_msg::Message::RequestSessionAttention(RequestSessionAttentionMsg {
-                    include_command_text,
-                })
-            },
-            ClientToServerMsg::PeerAttentionChanged {
-                session_name,
-                attention,
-            } => client_to_server_msg::Message::PeerAttentionChanged(PeerAttentionChangedMsg {
-                session_name,
-                attention: attention.map(|a| a.into()),
-            }),
-            ClientToServerMsg::SetMobileRenderPreferences { single_pane, fit } => {
-                client_to_server_msg::Message::SetMobileRenderPreferences(
-                    SetMobileRenderPreferencesMsg { single_pane, fit },
-                )
-            },
             ClientToServerMsg::HostTerminalFocusChanged { focused } => {
                 client_to_server_msg::Message::HostTerminalFocusChanged(
                     HostTerminalFocusChangedMsg { focused },
                 )
-            },
-            ClientToServerMsg::StructuredRenderSupport {
-                supported,
-                row_shifts,
-            } => {
-                client_to_server_msg::Message::StructuredRenderSupport(StructuredRenderSupportMsg {
-                    supported,
-                    row_shifts,
-                })
-            },
-            ClientToServerMsg::ClipboardPasteSupport {
-                supported,
-                shortcut,
-            } => client_to_server_msg::Message::ClipboardPasteSupport(ClipboardPasteSupportMsg {
-                supported,
-                shortcut,
-            }),
-            ClientToServerMsg::RenderFrameAck { seq } => {
-                client_to_server_msg::Message::RenderFrameAck(RenderFrameAckMsg { seq })
-            },
-            ClientToServerMsg::FontFamilies { families } => {
-                client_to_server_msg::Message::FontFamilies(FontFamiliesMsg { families })
-            },
-            ClientToServerMsg::PaneMirror { payload } => {
-                client_to_server_msg::Message::PaneMirror(ClientPaneMirrorMsg { payload })
-            },
-            ClientToServerMsg::AdoptSessionHistory { history } => {
-                client_to_server_msg::Message::AdoptSessionHistory(AdoptSessionHistoryMsg {
-                    history: Some(history.into()),
-                })
-            },
-            ClientToServerMsg::SubscribeToEvents { filter } => {
-                client_to_server_msg::Message::SubscribeToEvents(SubscribeToEventsMsg {
-                    event_types: filter
-                        .event_types
-                        .iter()
-                        .map(|t| t.as_str().to_owned())
-                        .collect(),
-                    pane_ids: filter.pane_ids.into_iter().map(|id| id.into()).collect(),
-                    tab_ids: filter.tab_ids.into_iter().map(|id| id as u32).collect(),
-                    initial_state: filter.initial_state,
-                })
             },
         };
 
@@ -278,15 +143,6 @@ impl TryFrom<ProtoClientToServerMsg> for ClientToServerMsg {
 
     fn try_from(msg: ProtoClientToServerMsg) -> Result<Self> {
         match msg.message {
-            Some(client_to_server_msg::Message::DetachSession(detach)) => {
-                Ok(ClientToServerMsg::DetachSession {
-                    client_ids: detach
-                        .client_ids
-                        .into_iter()
-                        .map(|id| id as ClientId)
-                        .collect(),
-                })
-            },
             Some(client_to_server_msg::Message::TerminalPixelDimensions(pixel_dims)) => {
                 Ok(ClientToServerMsg::TerminalPixelDimensions {
                     pixel_dimensions: pixel_dims
@@ -328,7 +184,6 @@ impl TryFrom<ProtoClientToServerMsg> for ClientToServerMsg {
                         .cli_assets
                         .ok_or_else(|| anyhow!("Missing cli_assets"))?
                         .try_into()?,
-                    is_web_client: first_client.is_web_client,
                 })
             },
             Some(client_to_server_msg::Message::AttachClient(attach)) => {
@@ -339,16 +194,6 @@ impl TryFrom<ProtoClientToServerMsg> for ClientToServerMsg {
                         .try_into()?,
                     tab_position_to_focus: attach.tab_position_to_focus.map(|pos| pos as usize),
                     pane_to_focus: attach.pane_to_focus.map(|p| p.try_into()).transpose()?,
-                    is_web_client: attach.is_web_client,
-                })
-            },
-            Some(client_to_server_msg::Message::AttachWatcherClient(attach_watcher)) => {
-                Ok(ClientToServerMsg::AttachWatcherClient {
-                    terminal_size: attach_watcher
-                        .terminal_size
-                        .ok_or_else(|| anyhow::anyhow!("Missing terminal_size"))?
-                        .try_into()?,
-                    is_web_client: attach_watcher.is_web_client,
                 })
             },
             Some(client_to_server_msg::Message::Action(action)) => Ok(ClientToServerMsg::Action {
@@ -372,30 +217,6 @@ impl TryFrom<ProtoClientToServerMsg> for ClientToServerMsg {
                 Ok(ClientToServerMsg::KillSession)
             },
             Some(client_to_server_msg::Message::ConnStatus(_)) => Ok(ClientToServerMsg::ConnStatus),
-            Some(client_to_server_msg::Message::WebServerStarted(web_server)) => {
-                Ok(ClientToServerMsg::WebServerStarted {
-                    base_url: web_server.base_url,
-                })
-            },
-            Some(client_to_server_msg::Message::FailedToStartWebServer(failed)) => {
-                Ok(ClientToServerMsg::FailedToStartWebServer {
-                    error: failed.error,
-                })
-            },
-            Some(client_to_server_msg::Message::SubscribeToPaneRenders(msg)) => {
-                let pane_ids: Result<Vec<PaneId>> =
-                    msg.pane_ids.into_iter().map(|p| p.try_into()).collect();
-                Ok(ClientToServerMsg::SubscribeToPaneRenders {
-                    pane_ids: pane_ids?,
-                    scrollback: msg.scrollback.map(|s| s as usize),
-                    ansi: msg.ansi,
-                })
-            },
-            Some(client_to_server_msg::Message::DesktopNotificationResponse(msg)) => {
-                Ok(ClientToServerMsg::DesktopNotificationResponse {
-                    raw_bytes: msg.raw_bytes,
-                })
-            },
             Some(client_to_server_msg::Message::ForwardedReplyFromHost(msg)) => {
                 Ok(ClientToServerMsg::ForwardedReplyFromHost {
                     token: msg.token,
@@ -408,16 +229,6 @@ impl TryFrom<ProtoClientToServerMsg> for ClientToServerMsg {
                     .ok_or_else(|| anyhow!("Unknown HostTerminalThemeIndication: {}", msg.mode))?;
                 Ok(ClientToServerMsg::HostTerminalThemeChanged {
                     mode: proto_mode.into(),
-                })
-            },
-            Some(client_to_server_msg::Message::SoftKeyboardVisibilityChanged(msg)) => {
-                Ok(ClientToServerMsg::SoftKeyboardVisibilityChanged {
-                    visible: msg.visible,
-                })
-            },
-            Some(client_to_server_msg::Message::NestedSessionFrameFromHost(msg)) => {
-                Ok(ClientToServerMsg::NestedSessionFrameFromHost {
-                    payload_bytes: msg.payload_bytes,
                 })
             },
             Some(client_to_server_msg::Message::KittyGraphicsSupport(msg)) => {
@@ -436,91 +247,12 @@ impl TryFrom<ProtoClientToServerMsg> for ClientToServerMsg {
                     supported: msg.supported,
                 })
             },
-            Some(client_to_server_msg::Message::RequestSessionList(_)) => {
-                Ok(ClientToServerMsg::RequestSessionList)
-            },
-            Some(client_to_server_msg::Message::RequestSessionPreview(msg)) => {
-                Ok(ClientToServerMsg::RequestSessionPreview {
-                    tab_index: msg.tab_index,
-                    pane_id: msg.pane_id.map(|id| (id, msg.pane_is_plugin)),
-                    anchor: msg
-                        .anchor
-                        .map(super::attention_conversion::preview_anchor_from_proto)
-                        .transpose()?,
-                })
-            },
-            Some(client_to_server_msg::Message::RequestSessionAttention(msg)) => {
-                Ok(ClientToServerMsg::RequestSessionAttention {
-                    include_command_text: msg.include_command_text,
-                })
-            },
-            Some(client_to_server_msg::Message::PeerAttentionChanged(msg)) => {
-                Ok(ClientToServerMsg::PeerAttentionChanged {
-                    session_name: msg.session_name,
-                    attention: msg.attention.map(|a| a.try_into()).transpose()?,
-                })
-            },
-            Some(client_to_server_msg::Message::SetMobileRenderPreferences(msg)) => {
-                Ok(ClientToServerMsg::SetMobileRenderPreferences {
-                    single_pane: msg.single_pane,
-                    fit: msg.fit,
-                })
-            },
             Some(client_to_server_msg::Message::HostTerminalFocusChanged(msg)) => {
                 Ok(ClientToServerMsg::HostTerminalFocusChanged {
                     focused: msg.focused,
                 })
             },
-            Some(client_to_server_msg::Message::StructuredRenderSupport(msg)) => {
-                Ok(ClientToServerMsg::StructuredRenderSupport {
-                    supported: msg.supported,
-                    row_shifts: msg.row_shifts,
-                })
-            },
-            Some(client_to_server_msg::Message::ClipboardPasteSupport(msg)) => {
-                Ok(ClientToServerMsg::ClipboardPasteSupport {
-                    supported: msg.supported,
-                    shortcut: msg.shortcut,
-                })
-            },
-            Some(client_to_server_msg::Message::RenderFrameAck(msg)) => {
-                Ok(ClientToServerMsg::RenderFrameAck { seq: msg.seq })
-            },
-            Some(client_to_server_msg::Message::FontFamilies(msg)) => {
-                Ok(ClientToServerMsg::FontFamilies {
-                    families: msg.families,
-                })
-            },
-            Some(client_to_server_msg::Message::PaneMirror(msg)) => {
-                Ok(ClientToServerMsg::PaneMirror {
-                    payload: msg.payload,
-                })
-            },
-            Some(client_to_server_msg::Message::AdoptSessionHistory(msg)) => {
-                Ok(ClientToServerMsg::AdoptSessionHistory {
-                    history: msg.history.map(Into::into).unwrap_or_default(),
-                })
-            },
-            Some(client_to_server_msg::Message::SubscribeToEvents(msg)) => {
-                let event_types = msg
-                    .event_types
-                    .iter()
-                    .map(|t| CliEventType::from_str(t).map_err(|e| anyhow!(e)))
-                    .collect::<Result<Vec<_>>>()?;
-                let pane_ids = msg
-                    .pane_ids
-                    .into_iter()
-                    .map(|p| p.try_into())
-                    .collect::<Result<Vec<PaneId>>>()?;
-                Ok(ClientToServerMsg::SubscribeToEvents {
-                    filter: CliEventFilter {
-                        event_types,
-                        pane_ids,
-                        tab_ids: msg.tab_ids.into_iter().map(|id| id as usize).collect(),
-                        initial_state: msg.initial_state,
-                    },
-                })
-            },
+            Some(_) => Err(anyhow!("Unsupported ClientToServerMsg message")),
             None => Err(anyhow!("Empty ClientToServerMsg message")),
         }
     }
@@ -532,9 +264,6 @@ impl From<ServerToClientMsg> for ProtoServerToClientMsg {
         let message = match msg {
             ServerToClientMsg::Render { content } => {
                 server_to_client_msg::Message::Render(RenderMsg { content })
-            },
-            ServerToClientMsg::RenderFrame { frame } => {
-                server_to_client_msg::Message::RenderFrame(RenderFrameMsg { frame })
             },
             ServerToClientMsg::UnblockInputThread => {
                 server_to_client_msg::Message::UnblockInputThread(UnblockInputThreadMsg {})
@@ -566,54 +295,16 @@ impl From<ServerToClientMsg> for ProtoServerToClientMsg {
                     connect_to_session: Some(connect_to_session.into()),
                 })
             },
-            ServerToClientMsg::UnblockCliPipeInput {
-                pipe_name,
-                exit_code,
-            } => server_to_client_msg::Message::UnblockCliPipeInput(UnblockCliPipeInputMsg {
-                pipe_name,
-                exit_code,
-            }),
-            ServerToClientMsg::CliPipeOutput { pipe_name, output } => {
-                server_to_client_msg::Message::CliPipeOutput(CliPipeOutputMsg { pipe_name, output })
-            },
-            ServerToClientMsg::QueryTerminalSize => {
-                server_to_client_msg::Message::QueryTerminalSize(QueryTerminalSizeMsg {})
-            },
-            ServerToClientMsg::StartWebServer => {
-                server_to_client_msg::Message::StartWebServer(StartWebServerMsg {})
-            },
             ServerToClientMsg::RenamedSession { name } => {
                 server_to_client_msg::Message::RenamedSession(RenamedSessionMsg { name })
             },
             ServerToClientMsg::ConfigFileUpdated => {
                 server_to_client_msg::Message::ConfigFileUpdated(ConfigFileUpdatedMsg {})
             },
-            ServerToClientMsg::TerminalSettingsChanged { settings } => {
-                server_to_client_msg::Message::TerminalSettings(TerminalSettingsMsg {
-                    settings_json: settings.to_json().unwrap_or_default(),
-                })
-            },
             ServerToClientMsg::HostTerminalThemeChanged { mode } => {
                 let proto_mode: ProtoHostTerminalThemeIndication = mode.into();
                 server_to_client_msg::Message::HostThemeMode(HostThemeModeMsg {
                     mode: proto_mode as i32,
-                })
-            },
-            ServerToClientMsg::PaneRenderUpdate {
-                pane_id,
-                viewport,
-                scrollback,
-                is_initial,
-            } => server_to_client_msg::Message::PaneRenderUpdate(PaneRenderUpdateMsg {
-                pane_id: Some(pane_id.into()),
-                viewport,
-                scrollback: scrollback.clone().unwrap_or_default(),
-                has_scrollback: scrollback.is_some(),
-                is_initial,
-            }),
-            ServerToClientMsg::SubscribedPaneClosed { pane_id } => {
-                server_to_client_msg::Message::SubscribedPaneClosed(SubscribedPaneClosedMsg {
-                    pane_id: Some(pane_id.into()),
                 })
             },
             ServerToClientMsg::ForwardQueryToHost {
@@ -625,172 +316,11 @@ impl From<ServerToClientMsg> for ProtoServerToClientMsg {
                 query_bytes,
                 resolve_async,
             }),
-            ServerToClientMsg::SetSoftKeyboard { on } => {
-                server_to_client_msg::Message::SetSoftKeyboard(SetSoftKeyboardMsg { on })
-            },
-            ServerToClientMsg::PasteFromClipboard { pane_id } => {
-                server_to_client_msg::Message::PasteFromClipboard(PasteFromClipboardMsg {
-                    pane_id: pane_id.map(Into::into),
-                })
-            },
-            ServerToClientMsg::EmitNestedSessionFrame { payload_bytes } => {
-                server_to_client_msg::Message::EmitNestedSessionFrame(EmitNestedSessionFrameMsg {
-                    payload_bytes,
-                })
-            },
-            ServerToClientMsg::MobileState { payload } => {
-                server_to_client_msg::Message::MobileState(mobile_state_payload_to_proto(payload))
-            },
-            ServerToClientMsg::HostProgramStatus { status } => {
-                server_to_client_msg::Message::HostProgramStatus(HostProgramStatusMsg {
-                    status: status.map(|status| ProtoHostProgramStatus {
-                        state: status.state,
-                        kind: status.kind,
-                        progress: status.progress.map(|p| p as u32),
-                        msg: status.msg,
-                    }),
-                })
-            },
-            ServerToClientMsg::SessionPreview { preview } => {
-                server_to_client_msg::Message::SessionPreview(SessionPreviewMsg {
-                    preview: preview.map(|p| p.into()),
-                })
-            },
-            ServerToClientMsg::SessionAttention { attention } => {
-                server_to_client_msg::Message::SessionAttention(SessionAttentionMsg {
-                    attention: Some(attention.into()),
-                })
-            },
-            ServerToClientMsg::PaneMirror { payload } => {
-                server_to_client_msg::Message::PaneMirror(ServerPaneMirrorMsg { payload })
-            },
-            ServerToClientMsg::SessionEvent { json } => {
-                server_to_client_msg::Message::SessionEvent(SessionEventMsg { json })
-            },
         };
 
         ProtoServerToClientMsg {
             message: Some(message),
         }
-    }
-}
-
-fn mobile_state_payload_to_proto(payload: MobileStatePayload) -> MobileStateMsg {
-    MobileStateMsg {
-        session_name: payload.session_name,
-        now_secs: payload.now_secs,
-        is_welcome_screen: payload.is_welcome_screen,
-        desktop_client_connected: payload.desktop_client_connected,
-        desktop_size: payload.desktop_size.map(|s| MobileSizeMsg {
-            cols: s.cols as u32,
-            rows: s.rows as u32,
-        }),
-        active_pane: payload.active_pane.map(|p| MobileActivePaneMsg {
-            pane_id: p.pane_id,
-            is_plugin: p.is_plugin,
-            tab_position: p.tab_position as u32,
-        }),
-        tabs: payload
-            .tabs
-            .into_iter()
-            .map(|t| MobileTabMsg {
-                position: t.position as u32,
-                name: t.name,
-                active: t.active,
-            })
-            .collect(),
-        panes: payload
-            .panes
-            .into_iter()
-            .map(|p| MobilePaneMsg {
-                tab_position: p.tab_position as u32,
-                pane_id: p.pane_id,
-                is_plugin: p.is_plugin,
-                title: p.title,
-                is_floating: p.is_floating,
-                last_activity_secs_ago: p.last_activity_secs_ago,
-            })
-            .collect(),
-        sessions: payload
-            .sessions
-            .into_iter()
-            .map(|s| MobileSessionMsg {
-                name: s.name,
-                web_clients_allowed: s.web_clients_allowed,
-                tab_count: s.tab_count as u32,
-                pane_count: s.pane_count as u32,
-                connected_clients: s.connected_clients as u32,
-                creation_secs_ago: s.creation_secs_ago,
-            })
-            .collect(),
-        render_prefs: Some(MobileRenderPrefsMsg {
-            single_pane: payload.render_prefs.single_pane,
-            fit: payload.render_prefs.fit,
-            active_pane_is_fullscreen: payload.render_prefs.active_pane_is_fullscreen,
-        }),
-    }
-}
-
-fn mobile_state_payload_from_proto(msg: MobileStateMsg) -> MobileStatePayload {
-    MobileStatePayload {
-        session_name: msg.session_name,
-        now_secs: msg.now_secs,
-        is_welcome_screen: msg.is_welcome_screen,
-        desktop_client_connected: msg.desktop_client_connected,
-        desktop_size: msg.desktop_size.map(|s| MobileSizePayload {
-            cols: s.cols as usize,
-            rows: s.rows as usize,
-        }),
-        active_pane: msg.active_pane.map(|p| MobileActivePanePayload {
-            pane_id: p.pane_id,
-            is_plugin: p.is_plugin,
-            tab_position: p.tab_position as usize,
-        }),
-        tabs: msg
-            .tabs
-            .into_iter()
-            .map(|t| MobileTabPayload {
-                position: t.position as usize,
-                name: t.name,
-                active: t.active,
-            })
-            .collect(),
-        panes: msg
-            .panes
-            .into_iter()
-            .map(|p| MobilePanePayload {
-                tab_position: p.tab_position as usize,
-                pane_id: p.pane_id,
-                is_plugin: p.is_plugin,
-                title: p.title,
-                is_floating: p.is_floating,
-                last_activity_secs_ago: p.last_activity_secs_ago,
-            })
-            .collect(),
-        sessions: msg
-            .sessions
-            .into_iter()
-            .map(|s| MobileSessionPayload {
-                name: s.name,
-                web_clients_allowed: s.web_clients_allowed,
-                tab_count: s.tab_count as usize,
-                pane_count: s.pane_count as usize,
-                connected_clients: s.connected_clients as usize,
-                creation_secs_ago: s.creation_secs_ago,
-            })
-            .collect(),
-        render_prefs: msg
-            .render_prefs
-            .map(|p| MobileRenderPrefsPayload {
-                single_pane: p.single_pane,
-                fit: p.fit,
-                active_pane_is_fullscreen: p.active_pane_is_fullscreen,
-            })
-            .unwrap_or(MobileRenderPrefsPayload {
-                single_pane: true,
-                fit: true,
-                active_pane_is_fullscreen: false,
-            }),
     }
 }
 
@@ -803,9 +333,6 @@ impl TryFrom<ProtoServerToClientMsg> for ServerToClientMsg {
             Some(server_to_client_msg::Message::Render(render)) => Ok(ServerToClientMsg::Render {
                 content: render.content,
             }),
-            Some(server_to_client_msg::Message::RenderFrame(msg)) => {
-                Ok(ServerToClientMsg::RenderFrame { frame: msg.frame })
-            },
             Some(server_to_client_msg::Message::UnblockInputThread(_)) => {
                 Ok(ServerToClientMsg::UnblockInputThread)
             },
@@ -849,24 +376,6 @@ impl TryFrom<ProtoServerToClientMsg> for ServerToClientMsg {
                         .try_into()?,
                 })
             },
-            Some(server_to_client_msg::Message::UnblockCliPipeInput(unblock)) => {
-                Ok(ServerToClientMsg::UnblockCliPipeInput {
-                    pipe_name: unblock.pipe_name,
-                    exit_code: unblock.exit_code,
-                })
-            },
-            Some(server_to_client_msg::Message::CliPipeOutput(pipe_output)) => {
-                Ok(ServerToClientMsg::CliPipeOutput {
-                    pipe_name: pipe_output.pipe_name,
-                    output: pipe_output.output,
-                })
-            },
-            Some(server_to_client_msg::Message::QueryTerminalSize(_)) => {
-                Ok(ServerToClientMsg::QueryTerminalSize)
-            },
-            Some(server_to_client_msg::Message::StartWebServer(_)) => {
-                Ok(ServerToClientMsg::StartWebServer)
-            },
             Some(server_to_client_msg::Message::RenamedSession(renamed)) => {
                 Ok(ServerToClientMsg::RenamedSession { name: renamed.name })
             },
@@ -881,37 +390,6 @@ impl TryFrom<ProtoServerToClientMsg> for ServerToClientMsg {
             Some(server_to_client_msg::Message::ConfigFileUpdated(_)) => {
                 Ok(ServerToClientMsg::ConfigFileUpdated)
             },
-            Some(server_to_client_msg::Message::TerminalSettings(msg)) => {
-                let settings = TerminalSettings::from_json(&msg.settings_json)
-                    .map_err(|e| anyhow!("Unreadable window settings: {}", e))?;
-                Ok(ServerToClientMsg::TerminalSettingsChanged {
-                    settings: Box::new(settings),
-                })
-            },
-            Some(server_to_client_msg::Message::PaneRenderUpdate(msg)) => {
-                let pane_id: PaneId = msg
-                    .pane_id
-                    .ok_or_else(|| anyhow!("Missing pane_id"))?
-                    .try_into()?;
-                let scrollback = if msg.has_scrollback {
-                    Some(msg.scrollback)
-                } else {
-                    None
-                };
-                Ok(ServerToClientMsg::PaneRenderUpdate {
-                    pane_id,
-                    viewport: msg.viewport,
-                    scrollback,
-                    is_initial: msg.is_initial,
-                })
-            },
-            Some(server_to_client_msg::Message::SubscribedPaneClosed(msg)) => {
-                let pane_id: PaneId = msg
-                    .pane_id
-                    .ok_or_else(|| anyhow!("Missing pane_id"))?
-                    .try_into()?;
-                Ok(ServerToClientMsg::SubscribedPaneClosed { pane_id })
-            },
             Some(server_to_client_msg::Message::ForwardQueryToHost(msg)) => {
                 Ok(ServerToClientMsg::ForwardQueryToHost {
                     token: msg.token,
@@ -919,58 +397,7 @@ impl TryFrom<ProtoServerToClientMsg> for ServerToClientMsg {
                     resolve_async: msg.resolve_async,
                 })
             },
-            Some(server_to_client_msg::Message::SetSoftKeyboard(msg)) => {
-                Ok(ServerToClientMsg::SetSoftKeyboard { on: msg.on })
-            },
-            Some(server_to_client_msg::Message::PasteFromClipboard(msg)) => {
-                Ok(ServerToClientMsg::PasteFromClipboard {
-                    pane_id: msg.pane_id.map(TryInto::try_into).transpose()?,
-                })
-            },
-            Some(server_to_client_msg::Message::EmitNestedSessionFrame(msg)) => {
-                Ok(ServerToClientMsg::EmitNestedSessionFrame {
-                    payload_bytes: msg.payload_bytes,
-                })
-            },
-            Some(server_to_client_msg::Message::MobileState(msg)) => {
-                Ok(ServerToClientMsg::MobileState {
-                    payload: mobile_state_payload_from_proto(msg),
-                })
-            },
-            Some(server_to_client_msg::Message::HostProgramStatus(msg)) => {
-                Ok(ServerToClientMsg::HostProgramStatus {
-                    status: msg
-                        .status
-                        .map(|status| crate::attention::HostProgramStatus {
-                            state: status.state,
-                            kind: status.kind,
-                            progress: status.progress.map(|p| p.min(100) as u8),
-                            msg: status.msg,
-                        }),
-                })
-            },
-            Some(server_to_client_msg::Message::SessionPreview(msg)) => {
-                Ok(ServerToClientMsg::SessionPreview {
-                    preview: msg.preview.map(|p| p.into()),
-                })
-            },
-            Some(server_to_client_msg::Message::SessionAttention(msg)) => {
-                Ok(ServerToClientMsg::SessionAttention {
-                    attention: msg
-                        .attention
-                        .map(|a| a.try_into())
-                        .transpose()?
-                        .unwrap_or_default(),
-                })
-            },
-            Some(server_to_client_msg::Message::PaneMirror(msg)) => {
-                Ok(ServerToClientMsg::PaneMirror {
-                    payload: msg.payload,
-                })
-            },
-            Some(server_to_client_msg::Message::SessionEvent(msg)) => {
-                Ok(ServerToClientMsg::SessionEvent { json: msg.json })
-            },
+            Some(_) => Err(anyhow!("Unsupported ServerToClientMsg message")),
             None => Err(anyhow!("Empty ServerToClientMsg message")),
         }
     }
@@ -1047,7 +474,7 @@ impl From<PaneReference> for crate::client_server_contract::client_server_contra
     fn from(pane_ref: PaneReference) -> Self {
         Self {
             pane_id: pane_ref.pane_id,
-            is_plugin: pane_ref.is_plugin,
+            is_plugin: false,
         }
     }
 }
@@ -1061,7 +488,6 @@ impl TryFrom<crate::client_server_contract::client_server_contract::PaneReferenc
     ) -> Result<Self> {
         Ok(Self {
             pane_id: pane_ref.pane_id,
-            is_plugin: pane_ref.is_plugin,
         })
     }
 }
@@ -1104,7 +530,7 @@ impl From<crate::input::cli_assets::CliAssets>
             configuration_options: cli_assets.configuration_options.map(|o| o.into()),
             layout: cli_assets.layout.map(|l| l.into()),
             terminal_window_size: Some(cli_assets.terminal_window_size.into()),
-            data_dir: cli_assets.data_dir.map(|p| p.to_string_lossy().to_string()),
+            data_dir: None,
             is_debug: cli_assets.is_debug,
             max_panes: cli_assets.max_panes.map(|m| m as u32),
             force_run_layout_commands: cli_assets.force_run_layout_commands,
@@ -1139,7 +565,6 @@ impl TryFrom<crate::client_server_contract::client_server_contract::CliAssets>
                 .terminal_window_size
                 .ok_or_else(|| anyhow!("CliAssets missing terminal_window_size"))?
                 .try_into()?,
-            data_dir: cli_assets.data_dir.map(PathBuf::from),
             is_debug: cli_assets.is_debug,
             max_panes: cli_assets.max_panes.map(|m| m as usize),
             force_run_layout_commands: cli_assets.force_run_layout_commands,
@@ -1170,7 +595,6 @@ impl From<crate::input::options::Options>
     fn from(options: crate::input::options::Options) -> Self {
         use crate::client_server_contract::client_server_contract::{
             Clipboard as ProtoClipboard, OnForceClose as ProtoOnForceClose,
-            WebSharing as ProtoWebSharing,
         };
 
         Self {
@@ -1215,7 +639,7 @@ impl From<crate::input::options::Options>
                 .map(|p| p.to_string_lossy().to_string()),
             session_name: options.session_name,
             attach_to_session: options.attach_to_session,
-            auto_layout: options.auto_layout,
+            auto_layout: Default::default(),
             session_serialization: options.session_serialization,
             serialize_pane_viewport: options.serialize_pane_viewport,
             scrollback_lines_to_serialize: options.scrollback_lines_to_serialize.map(|s| s as u32),
@@ -1225,78 +649,49 @@ impl From<crate::input::options::Options>
             support_kitty_keyboard_protocol: options.support_kitty_keyboard_protocol,
             support_kitty_graphics_protocol: options.support_kitty_graphics_protocol,
             grapheme_clusters: options.grapheme_clusters,
-            mirror_resizes_source_pane: options.mirror_resizes_source_pane,
-            live_view_release_key: options.live_view_release_key,
-            web_server: options.web_server,
-            web_sharing: options.web_sharing.map(|w| match w {
-                crate::data::WebSharing::On => ProtoWebSharing::On as i32,
-                crate::data::WebSharing::Off => ProtoWebSharing::Off as i32,
-                crate::data::WebSharing::Disabled => ProtoWebSharing::Disabled as i32,
-            }),
-            stacked_resize: options.stacked_resize,
-            stacked_pane_list: options.stacked_pane_list,
-            stacked_pane_list_orientation: options.stacked_pane_list_orientation.map(|o| o.to_string()),
+            mirror_resizes_source_pane: Default::default(),
+            live_view_release_key: Default::default(),
+            web_server: Default::default(),
+            web_sharing: Default::default(),
+            stacked_resize: None,
+            stacked_pane_list: None,
+            stacked_pane_list_orientation: None,
             dangerously_enable_paste_buffer_read: options.dangerously_enable_paste_buffer_read,
-            session_indicator: options.session_indicator,
-            swap_layout_notification: options.swap_layout_notification,
+            session_indicator: Default::default(),
+            swap_layout_notification: Default::default(),
             on_quit: options.on_quit.map(|on_quit| on_quit.as_str().to_owned()),
-            bars_hidden_on_start: options.bars_hidden_on_start.as_ref().map(|hidden_bars| {
-                let names = hidden_bars.names();
-                if names.is_empty() {
-                    "none".to_owned()
-                } else {
-                    names.join(",")
-                }
-            }),
-            hidden_bars_notification: options.hidden_bars_notification,
-            mode_hints_when_bars_hidden: options.mode_hints_when_bars_hidden,
-            show_startup_tips: options.show_startup_tips,
-            show_release_notes: options.show_release_notes,
-            show_setup_screen: options.show_setup_screen,
-            advanced_mouse_actions: options.advanced_mouse_actions,
+            bars_hidden_on_start: Default::default(),
+            hidden_bars_notification: Default::default(),
+            mode_hints_when_bars_hidden: Default::default(),
+            show_startup_tips: Default::default(),
+            show_release_notes: Default::default(),
+            show_setup_screen: Default::default(),
+            advanced_mouse_actions: Default::default(),
             mouse_scroll_resize: options.mouse_scroll_resize,
             scroll_mode_sync: options.scroll_mode_sync,
-            mouse_hover_effects: options.mouse_hover_effects,
-            mouse_hover_tips: options.mouse_hover_tips,
-            web_server_ip: options.web_server_ip.map(|ip| ip.to_string()),
-            web_server_port: options.web_server_port.map(|p| p as u32),
-            web_server_cert: options
-                .web_server_cert
-                .map(|p| p.to_string_lossy().to_string()),
-            web_server_key: options
-                .web_server_key
-                .map(|p| p.to_string_lossy().to_string()),
-            enforce_https_for_localhost: options.enforce_https_for_localhost,
-            dangerously_allow_web_serving_without_a_certificate: options
-                .dangerously_allow_web_serving_without_a_certificate,
-            post_command_discovery_hook: options.post_command_discovery_hook,
-            client_async_worker_tasks: options.client_async_worker_tasks.map(|v| v as u64),
+            mouse_hover_effects: Default::default(),
+            mouse_hover_tips: Default::default(),
+            web_server_ip: Default::default(),
+            web_server_port: Default::default(),
+            web_server_cert: Default::default(),
+            web_server_key: Default::default(),
+            enforce_https_for_localhost: Default::default(),
+            dangerously_allow_web_serving_without_a_certificate: Default::default(),
+            post_command_discovery_hook: Default::default(),
+            client_async_worker_tasks: Default::default(),
             visual_bell: options.visual_bell,
             focus_follows_mouse: options.focus_follows_mouse,
             mouse_click_through: options.mouse_click_through,
-            context_menu_enabled: options.context_menu_enabled,
+            context_menu_enabled: Default::default(),
             osc133_command_selection: options.osc133_command_selection,
             word_separators: options.word_separators,
-            host_notification_protocol: options
-                .host_notification_protocol
-                .map(|p| p.as_str().to_owned()),
+            host_notification_protocol: Default::default(),
             pane_frame_style: options.pane_frame_style.map(|s| match s {
                 crate::input::options::PaneFrameStyle::Full => "full".to_owned(),
                 crate::input::options::PaneFrameStyle::Titles => "titles".to_owned(),
                 crate::input::options::PaneFrameStyle::None => "none".to_owned(),
             }),
-            nested_session_handling: options.nested_session_handling.map(|n| {
-                use crate::client_server_contract::client_server_contract::NestedSessionHandling as ProtoNestedSessionHandling;
-                use crate::input::options::NestedSessionHandling;
-                match n {
-                    NestedSessionHandling::Ask => ProtoNestedSessionHandling::Ask as i32,
-                    NestedSessionHandling::Fullscreen => {
-                        ProtoNestedSessionHandling::Fullscreen as i32
-                    },
-                    NestedSessionHandling::Descend => ProtoNestedSessionHandling::Descend as i32,
-                    NestedSessionHandling::Never => ProtoNestedSessionHandling::Never as i32,
-                }
-            }),
+            nested_session_handling: Default::default(),
             explicit_theme_hue: options.explicit_theme_hue.map(|hue| {
                 use crate::client_server_contract::client_server_contract::ThemeHue as ProtoThemeHue;
                 match hue {
@@ -1316,8 +711,7 @@ impl TryFrom<crate::client_server_contract::client_server_contract::Options>
         options: crate::client_server_contract::client_server_contract::Options,
     ) -> Result<Self> {
         use crate::client_server_contract::client_server_contract::{
-            Clipboard as ProtoClipboard, NestedSessionHandling as ProtoNestedSessionHandling,
-            OnForceClose as ProtoOnForceClose, WebSharing as ProtoWebSharing,
+            Clipboard as ProtoClipboard, OnForceClose as ProtoOnForceClose,
         };
 
         Ok(Self {
@@ -1373,7 +767,6 @@ impl TryFrom<crate::client_server_contract::client_server_contract::Options>
             scrollback_editor: options.scrollback_editor.map(std::path::PathBuf::from),
             session_name: options.session_name,
             attach_to_session: options.attach_to_session,
-            auto_layout: options.auto_layout,
             session_serialization: options.session_serialization,
             serialize_pane_viewport: options.serialize_pane_viewport,
             scrollback_lines_to_serialize: options
@@ -1385,36 +778,7 @@ impl TryFrom<crate::client_server_contract::client_server_contract::Options>
             support_kitty_keyboard_protocol: options.support_kitty_keyboard_protocol,
             support_kitty_graphics_protocol: options.support_kitty_graphics_protocol,
             grapheme_clusters: options.grapheme_clusters,
-            mirror_resizes_source_pane: options.mirror_resizes_source_pane,
-            live_view_release_key: options.live_view_release_key,
-            web_server: options.web_server,
-            web_sharing: options
-                .web_sharing
-                .map(|w| match ProtoWebSharing::try_from(w).ok() {
-                    Some(ProtoWebSharing::On) => Ok(crate::data::WebSharing::On),
-                    Some(ProtoWebSharing::Off) => Ok(crate::data::WebSharing::Off),
-                    Some(ProtoWebSharing::Disabled) => Ok(crate::data::WebSharing::Disabled),
-                    _ => Err(anyhow!("Invalid WebSharing value: {}", w)),
-                })
-                .transpose()?,
-            stacked_resize: options.stacked_resize,
-            stacked_pane_list: options.stacked_pane_list,
-            stacked_pane_list_orientation: options
-                .stacked_pane_list_orientation
-                .map(|s| {
-                    s.parse::<crate::input::options::StackListOrientation>()
-                        .map_err(|e| {
-                            anyhow!(
-                                "Invalid StackListOrientation value '{}': {}",
-                                s,
-                                e
-                            )
-                        })
-                })
-                .transpose()?,
             dangerously_enable_paste_buffer_read: options.dangerously_enable_paste_buffer_read,
-            session_indicator: options.session_indicator,
-            swap_layout_notification: options.swap_layout_notification,
             on_quit: options
                 .on_quit
                 .map(|on_quit| {
@@ -1423,68 +787,13 @@ impl TryFrom<crate::client_server_contract::client_server_contract::Options>
                         .map_err(|e| anyhow!(e))
                 })
                 .transpose()?,
-            bars_hidden_on_start: options
-                .bars_hidden_on_start
-                .map(|names| {
-                    names
-                        .parse::<crate::data::HiddenBars>()
-                        .map_err(|e| anyhow!(e))
-                })
-                .transpose()?,
-            hidden_bars_notification: options.hidden_bars_notification,
-            mode_hints_when_bars_hidden: options.mode_hints_when_bars_hidden,
-            show_startup_tips: options.show_startup_tips,
-            show_release_notes: options.show_release_notes,
-            show_setup_screen: options.show_setup_screen,
-            advanced_mouse_actions: options.advanced_mouse_actions,
             mouse_scroll_resize: options.mouse_scroll_resize,
             scroll_mode_sync: options.scroll_mode_sync,
-            mouse_hover_effects: options.mouse_hover_effects,
-            mouse_hover_tips: options.mouse_hover_tips,
-            web_server_ip: options
-                .web_server_ip
-                .map(|ip| ip.parse())
-                .transpose()
-                .map_err(|e| anyhow!("Invalid IP address: {}", e))?,
-            web_server_port: options.web_server_port.map(|p| p as u16),
-            web_server_cert: options.web_server_cert.map(std::path::PathBuf::from),
-            web_server_key: options.web_server_key.map(std::path::PathBuf::from),
-            enforce_https_for_localhost: options.enforce_https_for_localhost,
-            dangerously_allow_web_serving_without_a_certificate: options
-                .dangerously_allow_web_serving_without_a_certificate,
-            post_command_discovery_hook: options.post_command_discovery_hook,
-            client_async_worker_tasks: options.client_async_worker_tasks.map(|v| v as usize),
             visual_bell: options.visual_bell,
             focus_follows_mouse: options.focus_follows_mouse,
             mouse_click_through: options.mouse_click_through,
-            context_menu_enabled: options.context_menu_enabled,
             osc133_command_selection: options.osc133_command_selection,
             word_separators: options.word_separators,
-            host_notification_protocol: options
-                .host_notification_protocol
-                .map(|p| {
-                    p.parse::<crate::input::options::HostNotificationProtocol>()
-                        .map_err(|e| anyhow!(e))
-                })
-                .transpose()?,
-            nested_session_handling: options
-                .nested_session_handling
-                .map(|n| match ProtoNestedSessionHandling::try_from(n).ok() {
-                    Some(ProtoNestedSessionHandling::Ask) => {
-                        Ok(crate::input::options::NestedSessionHandling::Ask)
-                    },
-                    Some(ProtoNestedSessionHandling::Fullscreen) => {
-                        Ok(crate::input::options::NestedSessionHandling::Fullscreen)
-                    },
-                    Some(ProtoNestedSessionHandling::Descend) => {
-                        Ok(crate::input::options::NestedSessionHandling::Descend)
-                    },
-                    Some(ProtoNestedSessionHandling::Never) => {
-                        Ok(crate::input::options::NestedSessionHandling::Never)
-                    },
-                    _ => Err(anyhow!("Invalid NestedSessionHandling value: {}", n)),
-                })
-                .transpose()?,
             explicit_theme_hue: options
                 .explicit_theme_hue
                 .map(|hue| {
@@ -1507,21 +816,13 @@ impl From<crate::input::actions::Action>
     fn from(action: crate::input::actions::Action) -> Self {
         use crate::client_server_contract::client_server_contract::{
             action::ActionType,
-            ApplyFloatingSwapLayoutAction,
-            ApplyFloatingSwapLayoutByTabIdAction,
-            ApplyTiledSwapLayoutAction,
-            ApplyTiledSwapLayoutByTabIdAction,
-            AreFloatingPanesVisibleAction,
             BreakPaneAction,
             BreakPaneLeftAction,
             BreakPaneRightAction,
-            ChangeFloatingPaneCoordinatesAction,
             ClearScreenAction,
             ClearScreenByPaneIdAction,
-            CliPipeAction,
             CloseFocusAction,
             CloseFocusByPaneIdAction,
-            ClosePluginPaneAction,
             CloseTabAction,
             CloseTabByIdAction,
             CloseTerminalPaneAction,
@@ -1531,21 +832,16 @@ impl From<crate::input::actions::Action>
             CurrentTabInfoAction,
             DenyAction,
             DetachAction,
-            DismissInfoPopupsAction,
             DumpLayoutAction,
             DumpScreenAction,
             EditFileAction,
             EditScrollbackAction,
             EditScrollbackByPaneIdAction,
-            FocusGuestSessionAction,
-            FocusHostSessionAction,
             FocusLastPaneAction,
             FocusNextPaneAction,
             FocusPaneByPaneIdAction,
-            FocusPluginPaneWithIdAction,
             FocusPreviousPaneAction,
             FocusTerminalPaneWithIdAction,
-            GoToNextAttentionAction,
             GoToNextSessionAction,
             GoToNextTabAction,
             GoToPreviousSessionAction,
@@ -1557,19 +853,9 @@ impl From<crate::input::actions::Action>
             HalfPageScrollDownByPaneIdAction,
             HalfPageScrollUpAction,
             HalfPageScrollUpByPaneIdAction,
-            HideBarByPaneIdAction,
-            HideBarsAction,
-            HideFloatingPanesAction,
-            IgnorePaneOutputAction,
-            IgnorePaneOutputByPaneIdAction,
-            KeybindPipeAction,
-            LaunchOrFocusPluginAction,
-            LaunchPluginAction,
             ListClientsAction,
             ListPanesAction,
             ListTabsAction,
-            MarkAllSeenAction,
-            MarkPaneSeenAction,
             MouseEventAction,
             MoveFocusAction,
             MoveFocusOrTabAction,
@@ -1580,26 +866,12 @@ impl From<crate::input::actions::Action>
             MoveTabAction,
             MoveTabByTabIdAction,
             MoveTabToPositionAction,
-            MutePaneAction,
-            MutePaneByPaneIdAction,
-            MuteSessionAction,
-            MuteTabAction,
-            MuteTabByTabIdAction,
             NewBlockingPaneAction,
-            NewFloatingPaneAction,
-            NewFloatingPluginPaneAction,
             NewInPlacePaneAction,
-            NewInPlacePluginPaneAction,
             NewPaneAction,
-            NewStackedPaneAction,
             NewTabAction,
             NewTiledPaneAction,
-            NewTiledPluginPaneAction,
-            NextSwapLayoutAction,
-            NextSwapLayoutByTabIdAction,
             NoOpAction,
-            OpenContextMenuAction,
-            OpenSessionInTerminalAction,
             OverrideLayoutAction,
             PageScrollDownAction,
             PageScrollDownByPaneIdAction,
@@ -1608,13 +880,9 @@ impl From<crate::input::actions::Action>
             PaneIdWithPlugin,
             PaneNameInputAction,
             PasteAction,
-            PasteFromClipboardByPaneIdAction,
-            PreviousSwapLayoutAction,
-            PreviousSwapLayoutByTabIdAction,
             QueryTabNamesAction,
             QuitAction,
             RenamePaneByPaneIdAction,
-            RenamePluginPaneAction,
             RenameSessionAction,
             RenameTabAction,
             RenameTabByIdAction,
@@ -1648,11 +916,7 @@ impl From<crate::input::actions::Action>
             SetPaneBorderlessAction,
             SetPaneColorAction,
             SetPaneFrameStyleAction,
-            ShowBarsAction,
-            ShowFloatingPanesAction,
             SkipConfirmAction,
-            StackPanesAction,
-            StartOrReloadPluginAction,
             StartRenamePaneByPaneIdAction,
             StartRenameTabByTabIdAction,
             SwitchFocusAction,
@@ -1662,32 +926,16 @@ impl From<crate::input::actions::Action>
             TabNameInputAction,
             ToggleActiveSyncTabAction,
             ToggleActiveSyncTabByTabIdAction,
-            ToggleBarsAction,
-            ToggleFloatingPanesAction,
-            ToggleFloatingPanesByTabIdAction,
             ToggleFocusFullscreenAction,
             ToggleFocusNoUiFullscreenAction,
             ToggleFullscreenByPaneIdAction,
-            ToggleGroupMarkingAction,
-            ToggleHostFullscreenAction,
-            ToggleMirrorResizeAction,
             ToggleMouseModeAction,
             ToggleNoUiFullscreenByPaneIdAction,
             TogglePaneBorderlessAction,
-            TogglePaneEmbedOrFloatingAction,
-            TogglePaneEmbedOrFloatingByPaneIdAction,
             TogglePaneFramesAction,
-            TogglePaneInGroupAction,
-            TogglePaneInGroupByPaneIdAction,
-            TogglePanePinnedAction,
-            TogglePanePinnedByPaneIdAction,
             ToggleSessionAction,
-            ToggleSessionCardAction,
-            ToggleStackListOrientationAction,
-            ToggleStackListOrientationByPaneIdAction,
             ToggleTabAction,
             ToggleThemeAction,
-            ToggleTrayIconAction,
             UndoRenamePaneAction,
             UndoRenamePaneByPaneIdAction,
             UndoRenameSessionAction,
@@ -1695,15 +943,11 @@ impl From<crate::input::actions::Action>
             // Tab-targeting
             UndoRenameTabByTabIdAction,
             WaitForPaneExitAction,
-            WatchPaneAction,
-            WatchPaneByPaneIdAction,
             WriteAction,
             WriteCharsAction,
             WriteCharsToPaneIdAction,
-            WriteKeyToPaneIdAction,
             WriteToPaneIdAction,
         };
-        use std::collections::HashMap;
 
         let action_type = match action {
             crate::input::actions::Action::Quit => ActionType::Quit(QuitAction {}),
@@ -1761,15 +1005,6 @@ impl From<crate::input::actions::Action>
             },
             crate::input::actions::Action::FocusLastPane => {
                 ActionType::FocusLastPane(FocusLastPaneAction {})
-            },
-            crate::input::actions::Action::FocusHostSession => {
-                ActionType::FocusHostSession(FocusHostSessionAction {})
-            },
-            crate::input::actions::Action::FocusGuestSession => {
-                ActionType::FocusGuestSession(FocusGuestSessionAction {})
-            },
-            crate::input::actions::Action::ToggleHostFullscreen => {
-                ActionType::ToggleHostFullscreen(ToggleHostFullscreenAction {})
             },
             crate::input::actions::Action::SwitchFocus => {
                 ActionType::SwitchFocus(SwitchFocusAction {})
@@ -1869,16 +1104,6 @@ impl From<crate::input::actions::Action>
             crate::input::actions::Action::TogglePaneFrames => {
                 ActionType::TogglePaneFrames(TogglePaneFramesAction {})
             },
-            crate::input::actions::Action::ToggleStackListOrientation => {
-                ActionType::ToggleStackListOrientation(ToggleStackListOrientationAction {})
-            },
-            crate::input::actions::Action::ToggleStackListOrientationByPaneId { pane_id } => {
-                ActionType::ToggleStackListOrientationByPaneId(
-                    ToggleStackListOrientationByPaneIdAction {
-                        pane_id: Some(pane_id.into()),
-                    },
-                )
-            },
             crate::input::actions::Action::SetPaneFrameStyle(style) => {
                 let style = match style {
                     crate::input::options::PaneFrameStyle::Full => "full",
@@ -1905,39 +1130,33 @@ impl From<crate::input::actions::Action>
             crate::input::actions::Action::EditFile {
                 payload,
                 direction,
-                floating,
                 in_place,
                 close_replaced_pane,
                 start_suppressed,
-                coordinates,
                 near_current_pane,
                 no_focus,
+                borderless,
+                border_style,
                 tab_id,
-                ..
             } => ActionType::EditFile(EditFileAction {
                 payload: Some(payload.into()),
                 direction: direction.map(|d| direction_to_proto_i32(d)),
-                floating,
+                floating: false,
                 in_place,
                 close_replaced_pane,
                 start_suppressed,
-                coordinates: coordinates.map(|c| c.into()),
-                near_current_pane,
-                tab_id: tab_id.map(|t| t as u32),
-                no_focus,
-            }),
-            crate::input::actions::Action::NewFloatingPane {
-                command,
-                pane_name,
-                coordinates,
-                near_current_pane,
-                no_focus,
-                tab_id,
-                ..
-            } => ActionType::NewFloatingPane(NewFloatingPaneAction {
-                command: command.map(|c| c.into()),
-                pane_name,
-                coordinates: coordinates.map(|c| c.into()),
+                // only the border fields of the floating coordinates still apply
+                coordinates: if borderless.is_some() || border_style.is_some() {
+                    Some(
+                        crate::client_server_contract::client_server_contract::FloatingPaneCoordinates {
+                            borderless,
+                            border_style: border_style.map(|b| b.into()),
+                            ..Default::default()
+                        },
+                    )
+                } else {
+                    None
+                },
                 near_current_pane,
                 tab_id: tab_id.map(|t| t as u32),
                 no_focus,
@@ -1980,20 +1199,6 @@ impl From<crate::input::actions::Action>
                 tab_id: tab_id.map(|t| t as u32),
                 no_focus,
             }),
-            crate::input::actions::Action::NewStackedPane {
-                command,
-                pane_name,
-                near_current_pane,
-                no_focus,
-                tab_id,
-                ..
-            } => ActionType::NewStackedPane(NewStackedPaneAction {
-                command: command.map(|c| c.into()),
-                pane_name,
-                near_current_pane,
-                tab_id: tab_id.map(|t| t as u32),
-                no_focus,
-            }),
             crate::input::actions::Action::NewBlockingPane {
                 placement,
                 pane_name,
@@ -2012,27 +1217,6 @@ impl From<crate::input::actions::Action>
                 tab_id: tab_id.map(|t| t as u32),
                 no_focus,
             }),
-            crate::input::actions::Action::TogglePaneEmbedOrFloating => {
-                ActionType::TogglePaneEmbedOrFloating(TogglePaneEmbedOrFloatingAction {})
-            },
-            crate::input::actions::Action::ToggleFloatingPanes => {
-                ActionType::ToggleFloatingPanes(ToggleFloatingPanesAction {})
-            },
-            crate::input::actions::Action::ShowFloatingPanes { tab_id } => {
-                ActionType::ShowFloatingPanes(ShowFloatingPanesAction {
-                    tab_id: tab_id.map(|id| id as u32),
-                })
-            },
-            crate::input::actions::Action::HideFloatingPanes { tab_id } => {
-                ActionType::HideFloatingPanes(HideFloatingPanesAction {
-                    tab_id: tab_id.map(|id| id as u32),
-                })
-            },
-            crate::input::actions::Action::AreFloatingPanesVisible { tab_id } => {
-                ActionType::AreFloatingPanesVisible(AreFloatingPanesVisibleAction {
-                    tab_id: tab_id.map(|id| id as u32),
-                })
-            },
             crate::input::actions::Action::CloseFocus => {
                 ActionType::CloseFocus(CloseFocusAction {})
             },
@@ -2046,9 +1230,6 @@ impl From<crate::input::actions::Action>
             },
             crate::input::actions::Action::NewTab {
                 tiled_layout,
-                floating_layouts,
-                swap_tiled_layouts,
-                swap_floating_layouts,
                 tab_name,
                 should_change_focus_to_new_tab,
                 cwd,
@@ -2056,13 +1237,9 @@ impl From<crate::input::actions::Action>
                 first_pane_unblock_condition,
             } => ActionType::NewTab(NewTabAction {
                 tiled_layout: tiled_layout.map(|l| l.into()),
-                floating_layouts: floating_layouts.into_iter().map(|l| l.into()).collect(),
-                swap_tiled_layouts: swap_tiled_layouts
-                    .map(|layouts| layouts.into_iter().map(|l| l.into()).collect())
-                    .unwrap_or_default(),
-                swap_floating_layouts: swap_floating_layouts
-                    .map(|layouts| layouts.into_iter().map(|l| l.into()).collect())
-                    .unwrap_or_default(),
+                floating_layouts: vec![],
+                swap_tiled_layouts: vec![],
+                swap_floating_layouts: vec![],
                 tab_name,
                 should_change_focus_to_new_tab,
                 cwd: cwd.map(|p| p.to_string_lossy().to_string()),
@@ -2132,18 +1309,6 @@ impl From<crate::input::actions::Action>
             crate::input::actions::Action::ToggleTheme => {
                 ActionType::ToggleTheme(ToggleThemeAction {})
             },
-            crate::input::actions::Action::DismissInfoPopups => {
-                ActionType::DismissInfoPopups(DismissInfoPopupsAction {})
-            },
-            crate::input::actions::Action::MutePane => ActionType::MutePane(MutePaneAction {}),
-            crate::input::actions::Action::IgnorePaneOutput => {
-                ActionType::IgnorePaneOutput(IgnorePaneOutputAction {})
-            },
-            crate::input::actions::Action::WatchPane => ActionType::WatchPane(WatchPaneAction {}),
-            crate::input::actions::Action::MuteTab => ActionType::MuteTab(MuteTabAction {}),
-            crate::input::actions::Action::MuteSession => {
-                ActionType::MuteSession(MuteSessionAction {})
-            },
             crate::input::actions::Action::ToggleSession => {
                 ActionType::ToggleSession(ToggleSessionAction {})
             },
@@ -2153,83 +1318,10 @@ impl From<crate::input::actions::Action>
             crate::input::actions::Action::GoToNextSession => {
                 ActionType::GoToNextSession(GoToNextSessionAction {})
             },
-            crate::input::actions::Action::GoToNextAttention => {
-                ActionType::GoToNextAttention(GoToNextAttentionAction {})
-            },
-            crate::input::actions::Action::ToggleTrayIcon => {
-                ActionType::ToggleTrayIcon(ToggleTrayIconAction {})
-            },
-            crate::input::actions::Action::OpenSessionInTerminal => {
-                ActionType::OpenSessionInTerminal(OpenSessionInTerminalAction {})
-            },
             crate::input::actions::Action::WaitForPaneExit { pane_id } => {
                 ActionType::WaitForPaneExit(WaitForPaneExitAction {
                     pane_id: Some(pane_id.into()),
                 })
-            },
-            crate::input::actions::Action::ToggleMirrorResize => {
-                ActionType::ToggleMirrorResize(ToggleMirrorResizeAction {})
-            },
-            crate::input::actions::Action::MarkPaneSeen { session, pane_id } => {
-                ActionType::MarkPaneSeen(MarkPaneSeenAction {
-                    session,
-                    pane_id: pane_id.map(|p| p.into()),
-                })
-            },
-            crate::input::actions::Action::MarkAllSeen {
-                session,
-                this_session,
-            } => ActionType::MarkAllSeen(MarkAllSeenAction {
-                session,
-                this_session,
-            }),
-            crate::input::actions::Action::WriteKeyToPaneId {
-                key_with_modifier,
-                pane_id,
-            } => ActionType::WriteKeyToPaneId(WriteKeyToPaneIdAction {
-                key_with_modifier: key_with_modifier.map(|k| k.into()),
-                pane_id: Some(pane_id.into()),
-            }),
-            crate::input::actions::Action::MutePaneByPaneId { pane_id } => {
-                ActionType::MutePaneByPaneId(MutePaneByPaneIdAction {
-                    pane_id: Some(pane_id.into()),
-                })
-            },
-            crate::input::actions::Action::IgnorePaneOutputByPaneId { pane_id } => {
-                ActionType::IgnorePaneOutputByPaneId(IgnorePaneOutputByPaneIdAction {
-                    pane_id: Some(pane_id.into()),
-                })
-            },
-            crate::input::actions::Action::WatchPaneByPaneId { pane_id } => {
-                ActionType::WatchPaneByPaneId(WatchPaneByPaneIdAction {
-                    pane_id: Some(pane_id.into()),
-                })
-            },
-            crate::input::actions::Action::MuteTabByTabId { id } => {
-                ActionType::MuteTabByTabId(MuteTabByTabIdAction { id })
-            },
-            crate::input::actions::Action::ToggleBars { bars } => {
-                ActionType::ToggleBars(ToggleBarsAction { bars })
-            },
-            crate::input::actions::Action::HideBars { bars } => {
-                ActionType::HideBars(HideBarsAction { bars })
-            },
-            crate::input::actions::Action::ShowBars => ActionType::ShowBars(ShowBarsAction {}),
-            crate::input::actions::Action::HideBarByPaneId { pane_id } => {
-                ActionType::HideBarByPaneId(HideBarByPaneIdAction {
-                    pane_id: Some(pane_id.into()),
-                })
-            },
-            crate::input::actions::Action::PasteFromClipboardByPaneId { pane_id } => {
-                ActionType::PasteFromClipboardByPaneId(PasteFromClipboardByPaneIdAction {
-                    pane_id: Some(pane_id.into()),
-                })
-            },
-            crate::input::actions::Action::ToggleSessionCard => {
-                ActionType::ToggleSessionCard(ToggleSessionCardAction {})
-            },
-            crate::input::actions::Action::OpenContextMenu => {
-                ActionType::OpenContextMenu(OpenContextMenuAction {})
             },
             crate::input::actions::Action::SwitchSession {
                 name,
@@ -2242,50 +1334,12 @@ impl From<crate::input::actions::Action>
                 close_current,
                 name: name.clone(),
                 tab_position: tab_position.map(|p| p as u32),
-                pane_id: pane_id.map(|(id, is_plugin)| PaneIdWithPlugin {
+                pane_id: pane_id.map(|id| PaneIdWithPlugin {
                     pane_id: id,
-                    is_plugin: is_plugin,
+                    is_plugin: false,
                 }),
                 layout: layout.as_ref().map(|l| l.clone().into()),
                 cwd: cwd.as_ref().map(|p| p.to_string_lossy().to_string()),
-            }),
-            crate::input::actions::Action::LaunchOrFocusPlugin {
-                plugin,
-                should_float,
-                move_to_focused_tab,
-                should_open_in_place,
-                close_replaced_pane,
-                skip_cache,
-                tab_id,
-                ..
-            } => ActionType::LaunchOrFocusPlugin(LaunchOrFocusPluginAction {
-                plugin: Some(plugin.into()),
-                should_float,
-                move_to_focused_tab,
-                should_open_in_place,
-                close_replaced_pane,
-                skip_cache,
-                tab_id: tab_id.map(|t| t as u32),
-            }),
-            crate::input::actions::Action::LaunchPlugin {
-                plugin,
-                should_float,
-                should_open_in_place,
-                close_replaced_pane,
-                skip_cache,
-                cwd,
-                no_focus,
-                tab_id,
-                ..
-            } => ActionType::LaunchPlugin(LaunchPluginAction {
-                plugin: Some(plugin.into()),
-                should_float,
-                should_open_in_place,
-                close_replaced_pane,
-                skip_cache,
-                cwd: cwd.map(|p| p.to_string_lossy().to_string()),
-                tab_id: tab_id.map(|t| t as u32),
-                no_focus,
             }),
             crate::input::actions::Action::MouseEvent { event } => {
                 ActionType::MouseEvent(MouseEventAction {
@@ -2318,92 +1372,21 @@ impl From<crate::input::actions::Action>
             crate::input::actions::Action::ToggleMouseMode => {
                 ActionType::ToggleMouseMode(ToggleMouseModeAction {})
             },
-            crate::input::actions::Action::PreviousSwapLayout => {
-                ActionType::PreviousSwapLayout(PreviousSwapLayoutAction {})
-            },
-            crate::input::actions::Action::NextSwapLayout => {
-                ActionType::NextSwapLayout(NextSwapLayoutAction {})
-            },
-            crate::input::actions::Action::ApplyTiledSwapLayout { name } => {
-                ActionType::ApplyTiledSwapLayout(ApplyTiledSwapLayoutAction { name })
-            },
-            crate::input::actions::Action::ApplyFloatingSwapLayout { name } => {
-                ActionType::ApplyFloatingSwapLayout(ApplyFloatingSwapLayoutAction { name })
-            },
             crate::input::actions::Action::OverrideLayout {
                 tabs,
                 retain_existing_terminal_panes,
-                retain_existing_plugin_panes,
                 apply_only_to_active_tab,
             } => ActionType::OverrideLayout(OverrideLayoutAction {
                 tabs: tabs.into_iter().map(|t| t.into()).collect(),
                 retain_existing_terminal_panes,
-                retain_existing_plugin_panes,
+                retain_existing_plugin_panes: false,
                 apply_only_to_active_tab,
             }),
             crate::input::actions::Action::QueryTabNames => {
                 ActionType::QueryTabNames(QueryTabNamesAction {})
             },
-            crate::input::actions::Action::NewTiledPluginPane {
-                plugin,
-                pane_name,
-                skip_cache,
-                cwd,
-                no_focus,
-                tab_id,
-                ..
-            } => ActionType::NewTiledPluginPane(NewTiledPluginPaneAction {
-                plugin: Some(plugin.into()),
-                pane_name,
-                skip_cache,
-                cwd: cwd.map(|p| p.to_string_lossy().to_string()),
-                tab_id: tab_id.map(|t| t as u32),
-                no_focus,
-            }),
-            crate::input::actions::Action::NewFloatingPluginPane {
-                plugin,
-                pane_name,
-                skip_cache,
-                cwd,
-                coordinates,
-                no_focus,
-                tab_id,
-                ..
-            } => ActionType::NewFloatingPluginPane(NewFloatingPluginPaneAction {
-                plugin: Some(plugin.into()),
-                pane_name,
-                skip_cache,
-                cwd: cwd.map(|p| p.to_string_lossy().to_string()),
-                coordinates: coordinates.map(|c| c.into()),
-                tab_id: tab_id.map(|t| t as u32),
-                no_focus,
-            }),
-            crate::input::actions::Action::NewInPlacePluginPane {
-                plugin,
-                pane_name,
-                skip_cache,
-                close_replaced_pane,
-                no_focus,
-                tab_id,
-                ..
-            } => ActionType::NewInPlacePluginPane(NewInPlacePluginPaneAction {
-                plugin: Some(plugin.into()),
-                pane_name,
-                skip_cache,
-                close_replaced_pane,
-                tab_id: tab_id.map(|t| t as u32),
-                no_focus,
-            }),
-            crate::input::actions::Action::StartOrReloadPlugin { plugin } => {
-                ActionType::StartOrReloadPlugin(StartOrReloadPluginAction {
-                    plugin: Some(plugin.into()),
-                })
-            },
             crate::input::actions::Action::CloseTerminalPane { pane_id } => {
                 ActionType::CloseTerminalPane(CloseTerminalPaneAction { pane_id })
-            },
-            crate::input::actions::Action::ClosePluginPane { pane_id } => {
-                ActionType::ClosePluginPane(ClosePluginPaneAction { pane_id })
             },
             crate::input::actions::Action::FocusTerminalPaneWithId {
                 pane_id,
@@ -2414,23 +1397,8 @@ impl From<crate::input::actions::Action>
                 should_float_if_hidden,
                 should_be_in_place_if_hidden,
             }),
-            crate::input::actions::Action::FocusPluginPaneWithId {
-                pane_id,
-                should_float_if_hidden,
-                should_be_in_place_if_hidden,
-            } => ActionType::FocusPluginPaneWithId(FocusPluginPaneWithIdAction {
-                pane_id,
-                should_float_if_hidden,
-                should_be_in_place_if_hidden,
-            }),
             crate::input::actions::Action::RenameTerminalPane { pane_id, name } => {
                 ActionType::RenameTerminalPane(RenameTerminalPaneAction {
-                    pane_id,
-                    name: name.into_iter().map(|b| b as u32).collect(),
-                })
-            },
-            crate::input::actions::Action::RenamePluginPane { pane_id, name } => {
-                ActionType::RenamePluginPane(RenamePluginPaneAction {
                     pane_id,
                     name: name.into_iter().map(|b| b as u32).collect(),
                 })
@@ -2460,76 +1428,6 @@ impl From<crate::input::actions::Action>
             crate::input::actions::Action::RenameSession { name } => {
                 ActionType::RenameSession(RenameSessionAction { name })
             },
-            crate::input::actions::Action::CliPipe {
-                pipe_id,
-                name,
-                payload,
-                args,
-                plugin,
-                configuration,
-                launch_new,
-                skip_cache,
-                floating,
-                in_place,
-                cwd,
-                pane_title,
-                popup,
-                popup_no_focus,
-                popup_capture_all_keys,
-                popup_outside_click,
-            } => ActionType::CliPipe(CliPipeAction {
-                pipe_id,
-                name,
-                payload,
-                args: args
-                    .map(|a| a.into_iter().collect::<HashMap<_, _>>())
-                    .unwrap_or_default(),
-                plugin,
-                configuration: configuration
-                    .map(|c| c.into_iter().collect::<HashMap<_, _>>())
-                    .unwrap_or_default(),
-                launch_new,
-                skip_cache,
-                floating,
-                in_place,
-                cwd: cwd.map(|p| p.to_string_lossy().to_string()),
-                pane_title,
-                popup: popup.map(|p| p.to_string()),
-                popup_no_focus,
-                popup_capture_all_keys,
-                popup_outside_click: popup_outside_click.map(|o| o.to_string()),
-            }),
-            crate::input::actions::Action::KeybindPipe {
-                name,
-                payload,
-                args,
-                plugin,
-                plugin_id,
-                configuration,
-                launch_new,
-                skip_cache,
-                floating,
-                in_place,
-                cwd,
-                pane_title,
-            } => ActionType::KeybindPipe(KeybindPipeAction {
-                name,
-                payload,
-                args: args
-                    .map(|a| a.into_iter().collect::<HashMap<_, _>>())
-                    .unwrap_or_default(),
-                plugin,
-                plugin_id,
-                configuration: configuration
-                    .map(|c| c.into_iter().collect::<HashMap<_, _>>())
-                    .unwrap_or_default(),
-                launch_new,
-                skip_cache,
-                floating,
-                in_place,
-                cwd: cwd.map(|p| p.to_string_lossy().to_string()),
-                pane_title,
-            }),
             crate::input::actions::Action::ListClients => {
                 ActionType::ListClients(ListClientsAction {})
             },
@@ -2547,21 +1445,6 @@ impl From<crate::input::actions::Action>
                 show_geometry,
                 show_all,
                 output_json,
-            }),
-            crate::input::actions::Action::TogglePanePinned => {
-                ActionType::TogglePanePinned(TogglePanePinnedAction {})
-            },
-            crate::input::actions::Action::StackPanes { pane_ids } => {
-                ActionType::StackPanes(StackPanesAction {
-                    pane_ids: pane_ids.into_iter().map(|id| id.into()).collect(),
-                })
-            },
-            crate::input::actions::Action::ChangeFloatingPaneCoordinates {
-                pane_id,
-                coordinates,
-            } => ActionType::ChangeFloatingPaneCoordinates(ChangeFloatingPaneCoordinatesAction {
-                pane_id: Some(pane_id.into()),
-                coordinates: Some(coordinates.into()),
             }),
             crate::input::actions::Action::TogglePaneBorderless { pane_id } => {
                 ActionType::TogglePaneBorderless(TogglePaneBorderlessAction {
@@ -2582,12 +1465,6 @@ impl From<crate::input::actions::Action>
                 pane_id: Some(pane_id.into()),
                 border_style: Some(border_style.into()),
             }),
-            crate::input::actions::Action::TogglePaneInGroup => {
-                ActionType::TogglePaneInGroup(TogglePaneInGroupAction {})
-            },
-            crate::input::actions::Action::ToggleGroupMarking => {
-                ActionType::ToggleGroupMarking(ToggleGroupMarkingAction {})
-            },
             crate::input::actions::Action::SaveSession => {
                 ActionType::SaveSession(SaveSessionAction {})
             },
@@ -2595,14 +1472,13 @@ impl From<crate::input::actions::Action>
                 show_state,
                 show_dimensions,
                 show_panes,
-                show_layout,
                 show_all,
                 output_json,
             } => ActionType::ListTabs(ListTabsAction {
                 show_state,
                 show_dimensions,
                 show_panes,
-                show_layout,
+                show_layout: false,
                 show_all,
                 output_json,
             }),
@@ -2615,20 +1491,6 @@ impl From<crate::input::actions::Action>
                     fg,
                     bg,
                 })
-            },
-            crate::input::actions::Action::SetResurrectCommand { pane_id, resurrect } => {
-                ActionType::SetResurrectCommand(
-                    crate::client_server_contract::client_server_contract::SetResurrectCommandAction {
-                        pane_id: Some(pane_id.into()),
-                        resurrect: resurrect.map(|r| {
-                            crate::client_server_contract::client_server_contract::ResurrectCommand {
-                                command: r.command.to_string_lossy().into_owned(),
-                                args: r.args,
-                                cwd: r.cwd.map(|c| c.to_string_lossy().into_owned()),
-                            }
-                        }),
-                    },
-                )
             },
             // Pane-targeting CLI-only variants
             crate::input::actions::Action::ScrollUpByPaneId { pane_id } => {
@@ -2714,13 +1576,6 @@ impl From<crate::input::actions::Action>
                     pane_id: Some(pane_id.into()),
                 })
             },
-            crate::input::actions::Action::TogglePaneEmbedOrFloatingByPaneId { pane_id } => {
-                ActionType::TogglePaneEmbedOrFloatingByPaneId(
-                    TogglePaneEmbedOrFloatingByPaneIdAction {
-                        pane_id: Some(pane_id.into()),
-                    },
-                )
-            },
             crate::input::actions::Action::CloseFocusByPaneId { pane_id } => {
                 ActionType::CloseFocusByPaneId(CloseFocusByPaneIdAction {
                     pane_id: Some(pane_id.into()),
@@ -2734,16 +1589,6 @@ impl From<crate::input::actions::Action>
             },
             crate::input::actions::Action::UndoRenamePaneByPaneId { pane_id } => {
                 ActionType::UndoRenamePaneByPaneId(UndoRenamePaneByPaneIdAction {
-                    pane_id: Some(pane_id.into()),
-                })
-            },
-            crate::input::actions::Action::TogglePanePinnedByPaneId { pane_id } => {
-                ActionType::TogglePanePinnedByPaneId(TogglePanePinnedByPaneIdAction {
-                    pane_id: Some(pane_id.into()),
-                })
-            },
-            crate::input::actions::Action::TogglePaneInGroupByPaneId { pane_id } => {
-                ActionType::TogglePaneInGroupByPaneId(TogglePaneInGroupByPaneIdAction {
                     pane_id: Some(pane_id.into()),
                 })
             },
@@ -2766,27 +1611,6 @@ impl From<crate::input::actions::Action>
             },
             crate::input::actions::Action::ToggleActiveSyncTabByTabId { id } => {
                 ActionType::ToggleActiveSyncTabByTabId(ToggleActiveSyncTabByTabIdAction { id })
-            },
-            crate::input::actions::Action::ToggleFloatingPanesByTabId { id } => {
-                ActionType::ToggleFloatingPanesByTabId(ToggleFloatingPanesByTabIdAction { id })
-            },
-            crate::input::actions::Action::PreviousSwapLayoutByTabId { id } => {
-                ActionType::PreviousSwapLayoutByTabId(PreviousSwapLayoutByTabIdAction { id })
-            },
-            crate::input::actions::Action::NextSwapLayoutByTabId { id } => {
-                ActionType::NextSwapLayoutByTabId(NextSwapLayoutByTabIdAction { id })
-            },
-            crate::input::actions::Action::ApplyTiledSwapLayoutByTabId { id, name } => {
-                ActionType::ApplyTiledSwapLayoutByTabId(ApplyTiledSwapLayoutByTabIdAction {
-                    id,
-                    name,
-                })
-            },
-            crate::input::actions::Action::ApplyFloatingSwapLayoutByTabId { id, name } => {
-                ActionType::ApplyFloatingSwapLayoutByTabId(ApplyFloatingSwapLayoutByTabIdAction {
-                    id,
-                    name,
-                })
             },
             crate::input::actions::Action::MoveTabByTabId { id, direction } => {
                 ActionType::MoveTabByTabId(MoveTabByTabIdAction {
@@ -2967,19 +1791,6 @@ impl TryFrom<crate::client_server_contract::client_server_contract::Action>
                 Ok(crate::input::actions::Action::ToggleFocusNoUiFullscreen)
             },
             ActionType::TogglePaneFrames(_) => Ok(crate::input::actions::Action::TogglePaneFrames),
-            ActionType::ToggleStackListOrientation(_) => {
-                Ok(crate::input::actions::Action::ToggleStackListOrientation)
-            },
-            ActionType::ToggleStackListOrientationByPaneId(a) => Ok(
-                crate::input::actions::Action::ToggleStackListOrientationByPaneId {
-                    pane_id: a
-                        .pane_id
-                        .ok_or_else(|| {
-                            anyhow!("ToggleStackListOrientationByPaneId missing pane_id")
-                        })?
-                        .try_into()?,
-                },
-            ),
             ActionType::SetPaneFrameStyle(set_pane_frame_style_action) => {
                 let style = crate::input::options::PaneFrameStyle::from_str(
                     &set_pane_frame_style_action.style,
@@ -3007,34 +1818,21 @@ impl TryFrom<crate::client_server_contract::client_server_contract::Action>
                     .direction
                     .map(|d| proto_i32_to_direction(d))
                     .transpose()?,
-                floating: edit_file_action.floating,
                 in_place: edit_file_action.in_place,
                 close_replaced_pane: edit_file_action.close_replaced_pane,
                 start_suppressed: edit_file_action.start_suppressed,
-                coordinates: edit_file_action
-                    .coordinates
-                    .map(|c| c.try_into())
-                    .transpose()?,
                 near_current_pane: edit_file_action.near_current_pane,
                 no_focus: edit_file_action.no_focus,
+                borderless: edit_file_action
+                    .coordinates
+                    .as_ref()
+                    .and_then(|c| c.borderless),
+                border_style: edit_file_action
+                    .coordinates
+                    .and_then(|c| c.border_style)
+                    .map(|b| b.into()),
                 tab_id: edit_file_action.tab_id.map(|t| t as usize),
             }),
-            ActionType::NewFloatingPane(new_floating_action) => {
-                Ok(crate::input::actions::Action::NewFloatingPane {
-                    command: new_floating_action
-                        .command
-                        .map(|c| c.try_into())
-                        .transpose()?,
-                    pane_name: new_floating_action.pane_name,
-                    coordinates: new_floating_action
-                        .coordinates
-                        .map(|c| c.try_into())
-                        .transpose()?,
-                    near_current_pane: new_floating_action.near_current_pane,
-                    no_focus: new_floating_action.no_focus,
-                    tab_id: new_floating_action.tab_id.map(|t| t as usize),
-                })
-            },
             ActionType::NewTiledPane(new_tiled_action) => {
                 Ok(crate::input::actions::Action::NewTiledPane {
                     direction: new_tiled_action
@@ -3066,18 +1864,6 @@ impl TryFrom<crate::client_server_contract::client_server_contract::Action>
                     tab_id: new_in_place_action.tab_id.map(|t| t as usize),
                 })
             },
-            ActionType::NewStackedPane(new_stacked_action) => {
-                Ok(crate::input::actions::Action::NewStackedPane {
-                    command: new_stacked_action
-                        .command
-                        .map(|c| c.try_into())
-                        .transpose()?,
-                    pane_name: new_stacked_action.pane_name,
-                    near_current_pane: new_stacked_action.near_current_pane,
-                    no_focus: new_stacked_action.no_focus,
-                    tab_id: new_stacked_action.tab_id.map(|t| t as usize),
-                })
-            },
             ActionType::NewBlockingPane(new_blocking_action) => {
                 Ok(crate::input::actions::Action::NewBlockingPane {
                     placement: new_blocking_action
@@ -3098,27 +1884,6 @@ impl TryFrom<crate::client_server_contract::client_server_contract::Action>
                     tab_id: new_blocking_action.tab_id.map(|t| t as usize),
                 })
             },
-            ActionType::TogglePaneEmbedOrFloating(_) => {
-                Ok(crate::input::actions::Action::TogglePaneEmbedOrFloating)
-            },
-            ActionType::ToggleFloatingPanes(_) => {
-                Ok(crate::input::actions::Action::ToggleFloatingPanes)
-            },
-            ActionType::ShowFloatingPanes(a) => {
-                Ok(crate::input::actions::Action::ShowFloatingPanes {
-                    tab_id: a.tab_id.map(|id| id as usize),
-                })
-            },
-            ActionType::HideFloatingPanes(a) => {
-                Ok(crate::input::actions::Action::HideFloatingPanes {
-                    tab_id: a.tab_id.map(|id| id as usize),
-                })
-            },
-            ActionType::AreFloatingPanesVisible(a) => {
-                Ok(crate::input::actions::Action::AreFloatingPanesVisible {
-                    tab_id: a.tab_id.map(|id| id as usize),
-                })
-            },
             ActionType::CloseFocus(_) => Ok(crate::input::actions::Action::CloseFocus),
             ActionType::PaneNameInput(pane_name_action) => {
                 Ok(crate::input::actions::Action::PaneNameInput {
@@ -3135,33 +1900,6 @@ impl TryFrom<crate::client_server_contract::client_server_contract::Action>
                     .tiled_layout
                     .map(|l| l.try_into())
                     .transpose()?,
-                floating_layouts: new_tab_action
-                    .floating_layouts
-                    .into_iter()
-                    .map(|l| l.try_into())
-                    .collect::<Result<Vec<_>>>()?,
-                swap_tiled_layouts: if new_tab_action.swap_tiled_layouts.is_empty() {
-                    None
-                } else {
-                    Some(
-                        new_tab_action
-                            .swap_tiled_layouts
-                            .into_iter()
-                            .map(|l| l.try_into())
-                            .collect::<Result<Vec<_>>>()?,
-                    )
-                },
-                swap_floating_layouts: if new_tab_action.swap_floating_layouts.is_empty() {
-                    None
-                } else {
-                    Some(
-                        new_tab_action
-                            .swap_floating_layouts
-                            .into_iter()
-                            .map(|l| l.try_into())
-                            .collect::<Result<Vec<_>>>()?,
-                    )
-                },
                 tab_name: new_tab_action.tab_name,
                 should_change_focus_to_new_tab: new_tab_action.should_change_focus_to_new_tab,
                 cwd: new_tab_action.cwd.map(PathBuf::from),
@@ -3237,145 +1975,28 @@ impl TryFrom<crate::client_server_contract::client_server_contract::Action>
             ActionType::SetDarkTheme(_) => Ok(crate::input::actions::Action::SetDarkTheme),
             ActionType::SetLightTheme(_) => Ok(crate::input::actions::Action::SetLightTheme),
             ActionType::ToggleTheme(_) => Ok(crate::input::actions::Action::ToggleTheme),
-            ActionType::DismissInfoPopups(_) => {
-                Ok(crate::input::actions::Action::DismissInfoPopups)
-            },
-            ActionType::OpenContextMenu(_) => Ok(crate::input::actions::Action::OpenContextMenu),
-            ActionType::MutePane(_) => Ok(crate::input::actions::Action::MutePane),
-            ActionType::IgnorePaneOutput(_) => Ok(crate::input::actions::Action::IgnorePaneOutput),
-            ActionType::WatchPane(_) => Ok(crate::input::actions::Action::WatchPane),
-            ActionType::MuteTab(_) => Ok(crate::input::actions::Action::MuteTab),
-            ActionType::MuteSession(_) => Ok(crate::input::actions::Action::MuteSession),
             ActionType::ToggleSession(_) => Ok(crate::input::actions::Action::ToggleSession),
             ActionType::GoToPreviousSession(_) => {
                 Ok(crate::input::actions::Action::GoToPreviousSession)
             },
             ActionType::GoToNextSession(_) => Ok(crate::input::actions::Action::GoToNextSession),
-            ActionType::GoToNextAttention(_) => {
-                Ok(crate::input::actions::Action::GoToNextAttention)
-            },
-            ActionType::ToggleTrayIcon(_) => Ok(crate::input::actions::Action::ToggleTrayIcon),
-            ActionType::OpenSessionInTerminal(_) => {
-                Ok(crate::input::actions::Action::OpenSessionInTerminal)
-            },
             ActionType::WaitForPaneExit(a) => Ok(crate::input::actions::Action::WaitForPaneExit {
                 pane_id: a
                     .pane_id
                     .ok_or_else(|| anyhow!("WaitForPaneExit missing pane_id"))?
                     .try_into()?,
             }),
-            ActionType::ToggleMirrorResize(_) => {
-                Ok(crate::input::actions::Action::ToggleMirrorResize)
-            },
-            ActionType::MarkPaneSeen(a) => Ok(crate::input::actions::Action::MarkPaneSeen {
-                session: a.session,
-                pane_id: a.pane_id.map(|p| p.try_into()).transpose()?,
-            }),
-            ActionType::MarkAllSeen(a) => Ok(crate::input::actions::Action::MarkAllSeen {
-                session: a.session,
-                this_session: a.this_session,
-            }),
-            ActionType::WriteKeyToPaneId(a) => {
-                Ok(crate::input::actions::Action::WriteKeyToPaneId {
-                    key_with_modifier: a.key_with_modifier.map(|k| k.try_into()).transpose()?,
-                    pane_id: a
-                        .pane_id
-                        .ok_or_else(|| anyhow!("WriteKeyToPaneId missing pane_id"))?
-                        .try_into()?,
-                })
-            },
-            ActionType::MutePaneByPaneId(a) => {
-                Ok(crate::input::actions::Action::MutePaneByPaneId {
-                    pane_id: a
-                        .pane_id
-                        .ok_or_else(|| anyhow!("MutePaneByPaneId missing pane_id"))?
-                        .try_into()?,
-                })
-            },
-            ActionType::IgnorePaneOutputByPaneId(a) => {
-                Ok(crate::input::actions::Action::IgnorePaneOutputByPaneId {
-                    pane_id: a
-                        .pane_id
-                        .ok_or_else(|| anyhow!("IgnorePaneOutputByPaneId missing pane_id"))?
-                        .try_into()?,
-                })
-            },
-            ActionType::WatchPaneByPaneId(a) => {
-                Ok(crate::input::actions::Action::WatchPaneByPaneId {
-                    pane_id: a
-                        .pane_id
-                        .ok_or_else(|| anyhow!("WatchPaneByPaneId missing pane_id"))?
-                        .try_into()?,
-                })
-            },
-            ActionType::MuteTabByTabId(a) => {
-                Ok(crate::input::actions::Action::MuteTabByTabId { id: a.id })
-            },
-            ActionType::ToggleBars(a) => {
-                Ok(crate::input::actions::Action::ToggleBars { bars: a.bars })
-            },
-            ActionType::HideBars(a) => Ok(crate::input::actions::Action::HideBars { bars: a.bars }),
-            ActionType::ShowBars(_) => Ok(crate::input::actions::Action::ShowBars),
-            ActionType::HideBarByPaneId(a) => Ok(crate::input::actions::Action::HideBarByPaneId {
-                pane_id: a
-                    .pane_id
-                    .ok_or_else(|| anyhow!("HideBarByPaneId missing pane_id"))?
-                    .try_into()?,
-            }),
-            ActionType::PasteFromClipboardByPaneId(a) => {
-                Ok(crate::input::actions::Action::PasteFromClipboardByPaneId {
-                    pane_id: a
-                        .pane_id
-                        .ok_or_else(|| anyhow!("PasteFromClipboardByPaneId missing pane_id"))?
-                        .try_into()?,
-                })
-            },
-            ActionType::ToggleSessionCard(_) => {
-                Ok(crate::input::actions::Action::ToggleSessionCard)
-            },
             ActionType::SwitchSession(switch_session_action) => {
                 Ok(crate::input::actions::Action::SwitchSession {
                     name: switch_session_action.name.clone(),
                     tab_position: switch_session_action.tab_position.map(|p| p as usize),
-                    pane_id: switch_session_action
-                        .pane_id
-                        .as_ref()
-                        .map(|p| (p.pane_id, p.is_plugin)),
+                    pane_id: switch_session_action.pane_id.as_ref().map(|p| p.pane_id),
                     layout: switch_session_action
                         .layout
                         .map(|l| l.try_into())
                         .transpose()?,
                     cwd: switch_session_action.cwd.map(PathBuf::from),
                     close_current: switch_session_action.close_current,
-                })
-            },
-            ActionType::LaunchOrFocusPlugin(launch_plugin_action) => {
-                Ok(crate::input::actions::Action::LaunchOrFocusPlugin {
-                    plugin: launch_plugin_action
-                        .plugin
-                        .ok_or_else(|| anyhow!("LaunchOrFocusPlugin missing plugin"))?
-                        .try_into()?,
-                    should_float: launch_plugin_action.should_float,
-                    move_to_focused_tab: launch_plugin_action.move_to_focused_tab,
-                    should_open_in_place: launch_plugin_action.should_open_in_place,
-                    close_replaced_pane: launch_plugin_action.close_replaced_pane,
-                    skip_cache: launch_plugin_action.skip_cache,
-                    tab_id: launch_plugin_action.tab_id.map(|t| t as usize),
-                })
-            },
-            ActionType::LaunchPlugin(launch_plugin_action) => {
-                Ok(crate::input::actions::Action::LaunchPlugin {
-                    plugin: launch_plugin_action
-                        .plugin
-                        .ok_or_else(|| anyhow!("LaunchPlugin missing plugin"))?
-                        .try_into()?,
-                    should_float: launch_plugin_action.should_float,
-                    should_open_in_place: launch_plugin_action.should_open_in_place,
-                    close_replaced_pane: launch_plugin_action.close_replaced_pane,
-                    skip_cache: launch_plugin_action.skip_cache,
-                    cwd: launch_plugin_action.cwd.map(PathBuf::from),
-                    no_focus: launch_plugin_action.no_focus,
-                    tab_id: launch_plugin_action.tab_id.map(|t| t as usize),
                 })
             },
             ActionType::MouseEvent(mouse_event_action) => {
@@ -3419,16 +2040,6 @@ impl TryFrom<crate::client_server_contract::client_server_contract::Action>
                 })
             },
             ActionType::ToggleMouseMode(_) => Ok(crate::input::actions::Action::ToggleMouseMode),
-            ActionType::PreviousSwapLayout(_) => {
-                Ok(crate::input::actions::Action::PreviousSwapLayout)
-            },
-            ActionType::NextSwapLayout(_) => Ok(crate::input::actions::Action::NextSwapLayout),
-            ActionType::ApplyTiledSwapLayout(a) => {
-                Ok(crate::input::actions::Action::ApplyTiledSwapLayout { name: a.name })
-            },
-            ActionType::ApplyFloatingSwapLayout(a) => {
-                Ok(crate::input::actions::Action::ApplyFloatingSwapLayout { name: a.name })
-            },
             ActionType::OverrideLayout(override_layout_action) => {
                 Ok(crate::input::actions::Action::OverrideLayout {
                     tabs: override_layout_action
@@ -3438,70 +2049,12 @@ impl TryFrom<crate::client_server_contract::client_server_contract::Action>
                         .collect::<Result<Vec<_>>>()?,
                     retain_existing_terminal_panes: override_layout_action
                         .retain_existing_terminal_panes,
-                    retain_existing_plugin_panes: override_layout_action
-                        .retain_existing_plugin_panes,
                     apply_only_to_active_tab: override_layout_action.apply_only_to_active_tab,
                 })
             },
             ActionType::QueryTabNames(_) => Ok(crate::input::actions::Action::QueryTabNames),
-            ActionType::NewTiledPluginPane(new_tiled_plugin_action) => {
-                Ok(crate::input::actions::Action::NewTiledPluginPane {
-                    plugin: new_tiled_plugin_action
-                        .plugin
-                        .ok_or_else(|| anyhow!("NewTiledPluginPane missing plugin"))?
-                        .try_into()?,
-                    pane_name: new_tiled_plugin_action.pane_name,
-                    skip_cache: new_tiled_plugin_action.skip_cache,
-                    cwd: new_tiled_plugin_action.cwd.map(PathBuf::from),
-                    no_focus: new_tiled_plugin_action.no_focus,
-                    tab_id: new_tiled_plugin_action.tab_id.map(|t| t as usize),
-                })
-            },
-            ActionType::NewFloatingPluginPane(new_floating_plugin_action) => {
-                Ok(crate::input::actions::Action::NewFloatingPluginPane {
-                    plugin: new_floating_plugin_action
-                        .plugin
-                        .ok_or_else(|| anyhow!("NewFloatingPluginPane missing plugin"))?
-                        .try_into()?,
-                    pane_name: new_floating_plugin_action.pane_name,
-                    skip_cache: new_floating_plugin_action.skip_cache,
-                    cwd: new_floating_plugin_action.cwd.map(PathBuf::from),
-                    coordinates: new_floating_plugin_action
-                        .coordinates
-                        .map(|c| c.try_into())
-                        .transpose()?,
-                    no_focus: new_floating_plugin_action.no_focus,
-                    tab_id: new_floating_plugin_action.tab_id.map(|t| t as usize),
-                })
-            },
-            ActionType::NewInPlacePluginPane(new_in_place_plugin_action) => {
-                Ok(crate::input::actions::Action::NewInPlacePluginPane {
-                    plugin: new_in_place_plugin_action
-                        .plugin
-                        .ok_or_else(|| anyhow!("NewInPlacePluginPane missing plugin"))?
-                        .try_into()?,
-                    pane_name: new_in_place_plugin_action.pane_name,
-                    skip_cache: new_in_place_plugin_action.skip_cache,
-                    close_replaced_pane: new_in_place_plugin_action.close_replaced_pane,
-                    no_focus: new_in_place_plugin_action.no_focus,
-                    tab_id: new_in_place_plugin_action.tab_id.map(|t| t as usize),
-                })
-            },
-            ActionType::StartOrReloadPlugin(start_plugin_action) => {
-                Ok(crate::input::actions::Action::StartOrReloadPlugin {
-                    plugin: start_plugin_action
-                        .plugin
-                        .ok_or_else(|| anyhow!("StartOrReloadPlugin missing plugin"))?
-                        .try_into()?,
-                })
-            },
             ActionType::CloseTerminalPane(close_pane_action) => {
                 Ok(crate::input::actions::Action::CloseTerminalPane {
-                    pane_id: close_pane_action.pane_id,
-                })
-            },
-            ActionType::ClosePluginPane(close_pane_action) => {
-                Ok(crate::input::actions::Action::ClosePluginPane {
                     pane_id: close_pane_action.pane_id,
                 })
             },
@@ -3512,25 +2065,8 @@ impl TryFrom<crate::client_server_contract::client_server_contract::Action>
                     should_be_in_place_if_hidden: focus_pane_action.should_be_in_place_if_hidden,
                 })
             },
-            ActionType::FocusPluginPaneWithId(focus_pane_action) => {
-                Ok(crate::input::actions::Action::FocusPluginPaneWithId {
-                    pane_id: focus_pane_action.pane_id,
-                    should_float_if_hidden: focus_pane_action.should_float_if_hidden,
-                    should_be_in_place_if_hidden: focus_pane_action.should_be_in_place_if_hidden,
-                })
-            },
             ActionType::RenameTerminalPane(rename_pane_action) => {
                 Ok(crate::input::actions::Action::RenameTerminalPane {
-                    pane_id: rename_pane_action.pane_id,
-                    name: rename_pane_action
-                        .name
-                        .into_iter()
-                        .map(|b| b as u8)
-                        .collect(),
-                })
-            },
-            ActionType::RenamePluginPane(rename_pane_action) => {
-                Ok(crate::input::actions::Action::RenamePluginPane {
                     pane_id: rename_pane_action.pane_id,
                     name: rename_pane_action
                         .name
@@ -3568,70 +2104,9 @@ impl TryFrom<crate::client_server_contract::client_server_contract::Action>
             ActionType::BreakPane(_) => Ok(crate::input::actions::Action::BreakPane),
             ActionType::BreakPaneRight(_) => Ok(crate::input::actions::Action::BreakPaneRight),
             ActionType::BreakPaneLeft(_) => Ok(crate::input::actions::Action::BreakPaneLeft),
-            ActionType::FocusHostSession(_) => Ok(crate::input::actions::Action::FocusHostSession),
-            ActionType::FocusGuestSession(_) => {
-                Ok(crate::input::actions::Action::FocusGuestSession)
-            },
-            ActionType::ToggleHostFullscreen(_) => {
-                Ok(crate::input::actions::Action::ToggleHostFullscreen)
-            },
             ActionType::RenameSession(rename_session_action) => {
                 Ok(crate::input::actions::Action::RenameSession {
                     name: rename_session_action.name,
-                })
-            },
-            ActionType::CliPipe(cli_pipe_action) => Ok(crate::input::actions::Action::CliPipe {
-                pipe_id: cli_pipe_action.pipe_id,
-                name: cli_pipe_action.name,
-                payload: cli_pipe_action.payload,
-                args: if cli_pipe_action.args.is_empty() {
-                    None
-                } else {
-                    Some(cli_pipe_action.args.into_iter().collect())
-                },
-                plugin: cli_pipe_action.plugin,
-                configuration: if cli_pipe_action.configuration.is_empty() {
-                    None
-                } else {
-                    Some(cli_pipe_action.configuration.into_iter().collect())
-                },
-                launch_new: cli_pipe_action.launch_new,
-                skip_cache: cli_pipe_action.skip_cache,
-                floating: cli_pipe_action.floating,
-                in_place: cli_pipe_action.in_place,
-                cwd: cli_pipe_action.cwd.map(PathBuf::from),
-                pane_title: cli_pipe_action.pane_title,
-                popup: cli_pipe_action
-                    .popup
-                    .and_then(|p| p.parse::<crate::data::PipePopupPlacement>().ok()),
-                popup_no_focus: cli_pipe_action.popup_no_focus,
-                popup_capture_all_keys: cli_pipe_action.popup_capture_all_keys,
-                popup_outside_click: cli_pipe_action
-                    .popup_outside_click
-                    .and_then(|o| o.parse::<crate::data::OutsideClick>().ok()),
-            }),
-            ActionType::KeybindPipe(keybind_pipe_action) => {
-                Ok(crate::input::actions::Action::KeybindPipe {
-                    name: keybind_pipe_action.name,
-                    payload: keybind_pipe_action.payload,
-                    args: if keybind_pipe_action.args.is_empty() {
-                        None
-                    } else {
-                        Some(keybind_pipe_action.args.into_iter().collect())
-                    },
-                    plugin: keybind_pipe_action.plugin,
-                    plugin_id: keybind_pipe_action.plugin_id,
-                    configuration: if keybind_pipe_action.configuration.is_empty() {
-                        None
-                    } else {
-                        Some(keybind_pipe_action.configuration.into_iter().collect())
-                    },
-                    launch_new: keybind_pipe_action.launch_new,
-                    skip_cache: keybind_pipe_action.skip_cache,
-                    floating: keybind_pipe_action.floating,
-                    in_place: keybind_pipe_action.in_place,
-                    cwd: keybind_pipe_action.cwd.map(PathBuf::from),
-                    pane_title: keybind_pipe_action.pane_title,
                 })
             },
             ActionType::ListClients(_) => Ok(crate::input::actions::Action::ListClients),
@@ -3649,7 +2124,6 @@ impl TryFrom<crate::client_server_contract::client_server_contract::Action>
                 show_state: list_tabs_action.show_state,
                 show_dimensions: list_tabs_action.show_dimensions,
                 show_panes: list_tabs_action.show_panes,
-                show_layout: list_tabs_action.show_layout,
                 show_all: list_tabs_action.show_all,
                 output_json: list_tabs_action.output_json,
             }),
@@ -3658,30 +2132,6 @@ impl TryFrom<crate::client_server_contract::client_server_contract::Action>
                     output_json: current_tab_info_action.output_json,
                 })
             },
-            ActionType::TogglePanePinned(_) => Ok(crate::input::actions::Action::TogglePanePinned),
-            ActionType::StackPanes(stack_panes_action) => {
-                Ok(crate::input::actions::Action::StackPanes {
-                    pane_ids: stack_panes_action
-                        .pane_ids
-                        .into_iter()
-                        .map(|id| id.try_into())
-                        .collect::<Result<Vec<_>>>()?,
-                })
-            },
-            ActionType::ChangeFloatingPaneCoordinates(change_coords_action) => Ok(
-                crate::input::actions::Action::ChangeFloatingPaneCoordinates {
-                    pane_id: change_coords_action
-                        .pane_id
-                        .ok_or_else(|| anyhow!("ChangeFloatingPaneCoordinates missing pane_id"))?
-                        .try_into()?,
-                    coordinates: change_coords_action
-                        .coordinates
-                        .ok_or_else(|| {
-                            anyhow!("ChangeFloatingPaneCoordinates missing coordinates")
-                        })?
-                        .try_into()?,
-                },
-            ),
             ActionType::TogglePaneBorderless(toggle_borderless_action) => {
                 Ok(crate::input::actions::Action::TogglePaneBorderless {
                     pane_id: toggle_borderless_action
@@ -3711,12 +2161,6 @@ impl TryFrom<crate::client_server_contract::client_server_contract::Action>
                         .unwrap_or_default(),
                 })
             },
-            ActionType::TogglePaneInGroup(_) => {
-                Ok(crate::input::actions::Action::TogglePaneInGroup)
-            },
-            ActionType::ToggleGroupMarking(_) => {
-                Ok(crate::input::actions::Action::ToggleGroupMarking)
-            },
             ActionType::SetPaneColor(set_pane_color_action) => {
                 Ok(crate::input::actions::Action::SetPaneColor {
                     pane_id: set_pane_color_action
@@ -3725,21 +2169,6 @@ impl TryFrom<crate::client_server_contract::client_server_contract::Action>
                         .try_into()?,
                     fg: set_pane_color_action.fg,
                     bg: set_pane_color_action.bg,
-                })
-            },
-            ActionType::SetResurrectCommand(a) => {
-                Ok(crate::input::actions::Action::SetResurrectCommand {
-                    pane_id: a
-                        .pane_id
-                        .ok_or_else(|| anyhow!("SetResurrectCommand missing pane_id"))?
-                        .try_into()?,
-                    resurrect: a
-                        .resurrect
-                        .map(|r| crate::input::actions::ResurrectCommand {
-                            command: PathBuf::from(r.command),
-                            args: r.args,
-                            cwd: r.cwd.map(PathBuf::from),
-                        }),
                 })
             },
             // Pane-targeting CLI-only variants
@@ -3876,16 +2305,6 @@ impl TryFrom<crate::client_server_contract::client_server_contract::Action>
                         .try_into()?,
                 },
             ),
-            ActionType::TogglePaneEmbedOrFloatingByPaneId(a) => Ok(
-                crate::input::actions::Action::TogglePaneEmbedOrFloatingByPaneId {
-                    pane_id: a
-                        .pane_id
-                        .ok_or_else(|| {
-                            anyhow!("TogglePaneEmbedOrFloatingByPaneId missing pane_id")
-                        })?
-                        .try_into()?,
-                },
-            ),
             ActionType::CloseFocusByPaneId(a) => {
                 Ok(crate::input::actions::Action::CloseFocusByPaneId {
                     pane_id: a
@@ -3905,22 +2324,6 @@ impl TryFrom<crate::client_server_contract::client_server_contract::Action>
                     pane_id: a
                         .pane_id
                         .ok_or_else(|| anyhow!("UndoRenamePaneByPaneId missing pane_id"))?
-                        .try_into()?,
-                })
-            },
-            ActionType::TogglePanePinnedByPaneId(a) => {
-                Ok(crate::input::actions::Action::TogglePanePinnedByPaneId {
-                    pane_id: a
-                        .pane_id
-                        .ok_or_else(|| anyhow!("TogglePanePinnedByPaneId missing pane_id"))?
-                        .try_into()?,
-                })
-            },
-            ActionType::TogglePaneInGroupByPaneId(a) => {
-                Ok(crate::input::actions::Action::TogglePaneInGroupByPaneId {
-                    pane_id: a
-                        .pane_id
-                        .ok_or_else(|| anyhow!("TogglePaneInGroupByPaneId missing pane_id"))?
                         .try_into()?,
                 })
             },
@@ -3950,27 +2353,6 @@ impl TryFrom<crate::client_server_contract::client_server_contract::Action>
             ActionType::ToggleActiveSyncTabByTabId(a) => {
                 Ok(crate::input::actions::Action::ToggleActiveSyncTabByTabId { id: a.id })
             },
-            ActionType::ToggleFloatingPanesByTabId(a) => {
-                Ok(crate::input::actions::Action::ToggleFloatingPanesByTabId { id: a.id })
-            },
-            ActionType::PreviousSwapLayoutByTabId(a) => {
-                Ok(crate::input::actions::Action::PreviousSwapLayoutByTabId { id: a.id })
-            },
-            ActionType::NextSwapLayoutByTabId(a) => {
-                Ok(crate::input::actions::Action::NextSwapLayoutByTabId { id: a.id })
-            },
-            ActionType::ApplyTiledSwapLayoutByTabId(a) => {
-                Ok(crate::input::actions::Action::ApplyTiledSwapLayoutByTabId {
-                    id: a.id,
-                    name: a.name,
-                })
-            },
-            ActionType::ApplyFloatingSwapLayoutByTabId(a) => Ok(
-                crate::input::actions::Action::ApplyFloatingSwapLayoutByTabId {
-                    id: a.id,
-                    name: a.name,
-                },
-            ),
             ActionType::MoveTabByTabId(a) => {
                 let direction = proto_i32_to_direction(a.direction)?;
                 Ok(crate::input::actions::Action::MoveTabByTabId {
@@ -3984,6 +2366,7 @@ impl TryFrom<crate::client_server_contract::client_server_contract::Action>
                     position: a.position,
                 })
             },
+            _ => Err(anyhow!("Unsupported action")),
         }
     }
 }
@@ -4061,10 +2444,10 @@ impl From<crate::data::ConnectToSession>
         Self {
             name: connect.name,
             tab_position: connect.tab_position.map(|p| p as u32),
-            pane_id: connect.pane_id.map(|(id, is_plugin)| {
+            pane_id: connect.pane_id.map(|id| {
                 crate::client_server_contract::client_server_contract::PaneIdWithPlugin {
                     pane_id: id,
-                    is_plugin,
+                    is_plugin: false,
                 }
             }),
             layout: connect.layout.map(|l| l.into()),
@@ -4084,7 +2467,7 @@ impl TryFrom<crate::client_server_contract::client_server_contract::ConnectToSes
         Ok(Self {
             name: connect.name,
             tab_position: connect.tab_position.map(|p| p as usize),
-            pane_id: connect.pane_id.map(|p| (p.pane_id, p.is_plugin)),
+            pane_id: connect.pane_id.map(|p| p.pane_id),
             layout: connect.layout.map(|l| l.try_into()).transpose()?,
             cwd: connect.cwd.map(PathBuf::from),
             switch_context: connect.switch_context.map(|c| c.try_into()).transpose()?,
@@ -4102,7 +2485,6 @@ impl From<crate::data::LayoutInfo>
             crate::data::LayoutInfo::File(path, metadata) => {
                 (LayoutType::FilePath(path), Some(metadata.into()))
             },
-            crate::data::LayoutInfo::Url(url) => (LayoutType::Url(url), None),
             crate::data::LayoutInfo::Stringified(content) => {
                 (LayoutType::Stringified(content), None)
             },
@@ -4132,10 +2514,10 @@ impl TryFrom<crate::client_server_contract::client_server_contract::LayoutInfo>
                     .unwrap_or_default();
                 Ok(crate::data::LayoutInfo::File(path, layout_metadata))
             },
-            Some(LayoutType::Url(url)) => Ok(crate::data::LayoutInfo::Url(url)),
             Some(LayoutType::Stringified(content)) => {
                 Ok(crate::data::LayoutInfo::Stringified(content))
             },
+            Some(LayoutType::Url(_)) => Err(anyhow!("Layouts from URLs are not supported")),
             None => Err(anyhow!("LayoutInfo missing layout_type")),
         }
     }
@@ -4195,8 +2577,8 @@ impl From<crate::data::PaneMetadata> for ProtoPaneMetadata {
     fn from(metadata: crate::data::PaneMetadata) -> Self {
         ProtoPaneMetadata {
             name: metadata.name,
-            is_plugin: metadata.is_plugin,
-            is_builtin_plugin: metadata.is_builtin_plugin,
+            is_plugin: false,
+            is_builtin_plugin: false,
         }
     }
 }
@@ -4206,8 +2588,6 @@ impl TryFrom<ProtoPaneMetadata> for crate::data::PaneMetadata {
     fn try_from(proto_metadata: ProtoPaneMetadata) -> Result<Self> {
         Ok(crate::data::PaneMetadata {
             name: proto_metadata.name,
-            is_plugin: proto_metadata.is_plugin,
-            is_builtin_plugin: proto_metadata.is_builtin_plugin,
         })
     }
 }
@@ -4220,7 +2600,6 @@ impl From<ExitReason> for ProtoExitReason {
             ExitReason::ForceDetached => ProtoExitReason::ForceDetached,
             ExitReason::CannotAttach => ProtoExitReason::CannotAttach,
             ExitReason::Disconnect => ProtoExitReason::Disconnect,
-            ExitReason::WebClientsForbidden => ProtoExitReason::WebClientsForbidden,
             ExitReason::KickedByHost => ProtoExitReason::KickedByHost,
             ExitReason::Error(_msg) => ProtoExitReason::Error,
             ExitReason::CustomExitStatus(_status) => ProtoExitReason::CustomExitStatus,
@@ -4237,7 +2616,7 @@ impl TryFrom<ProtoExitReason> for ExitReason {
             ProtoExitReason::ForceDetached => Ok(ExitReason::ForceDetached),
             ProtoExitReason::CannotAttach => Ok(ExitReason::CannotAttach),
             ProtoExitReason::Disconnect => Ok(ExitReason::Disconnect),
-            ProtoExitReason::WebClientsForbidden => Ok(ExitReason::WebClientsForbidden),
+            ProtoExitReason::WebClientsForbidden => Err(anyhow!("Unsupported exit reason")),
             ProtoExitReason::KickedByHost => Ok(ExitReason::KickedByHost),
             ProtoExitReason::Error => Ok(ExitReason::Error("Protobuf error".to_string())),
             ProtoExitReason::CustomExitStatus => Ok(ExitReason::CustomExitStatus(0)),
@@ -4475,7 +2854,7 @@ impl From<crate::input::command::OpenFilePayload>
             file_to_open: payload.path.to_string_lossy().to_string(),
             line_number: payload.line_number.map(|n| n as u32),
             cwd: payload.cwd.map(|p| p.to_string_lossy().to_string()),
-            originating_plugin: payload.originating_plugin.map(|op| op.into()),
+            originating_plugin: None,
         }
     }
 }
@@ -4492,10 +2871,6 @@ impl TryFrom<crate::client_server_contract::client_server_contract::OpenFilePayl
             path: PathBuf::from(payload.file_to_open),
             line_number: payload.line_number.map(|n| n as usize),
             cwd: payload.cwd.map(PathBuf::from),
-            originating_plugin: payload
-                .originating_plugin
-                .map(|op| op.try_into())
-                .transpose()?,
         })
     }
 }
@@ -4507,9 +2882,6 @@ impl From<crate::data::PaneId> for crate::client_server_contract::client_server_
         match pane_id {
             crate::data::PaneId::Terminal(id) => Self {
                 pane_type: Some(PaneType::Terminal(id)),
-            },
-            crate::data::PaneId::Plugin(id) => Self {
-                pane_type: Some(PaneType::Plugin(id)),
             },
         }
     }
@@ -4529,7 +2901,7 @@ impl TryFrom<crate::client_server_contract::client_server_contract::PaneId>
             .ok_or_else(|| anyhow!("PaneId missing pane_type"))?
         {
             PaneType::Terminal(id) => Ok(crate::data::PaneId::Terminal(id)),
-            PaneType::Plugin(id) => Ok(crate::data::PaneId::Plugin(id)),
+            PaneType::Plugin(_) => Err(anyhow!("plugin panes are not supported")),
         }
     }
 }
@@ -4662,43 +3034,6 @@ impl From<crate::client_server_contract::client_server_contract::BorderStyleOver
     }
 }
 
-// FloatingPaneCoordinates conversion
-impl From<crate::data::FloatingPaneCoordinates>
-    for crate::client_server_contract::client_server_contract::FloatingPaneCoordinates
-{
-    fn from(coords: crate::data::FloatingPaneCoordinates) -> Self {
-        Self {
-            x: coords.x.map(|x| x.into()),
-            y: coords.y.map(|y| y.into()),
-            width: coords.width.map(|w| w.into()),
-            height: coords.height.map(|h| h.into()),
-            pinned: coords.pinned,
-            borderless: coords.borderless,
-            border_style: coords.border_style.map(|b| b.into()),
-        }
-    }
-}
-
-// Reverse FloatingPaneCoordinates conversion
-impl TryFrom<crate::client_server_contract::client_server_contract::FloatingPaneCoordinates>
-    for crate::data::FloatingPaneCoordinates
-{
-    type Error = anyhow::Error;
-    fn try_from(
-        coords: crate::client_server_contract::client_server_contract::FloatingPaneCoordinates,
-    ) -> Result<Self> {
-        Ok(Self {
-            x: coords.x.map(|x| x.try_into()).transpose()?,
-            y: coords.y.map(|y| y.try_into()).transpose()?,
-            width: coords.width.map(|w| w.try_into()).transpose()?,
-            height: coords.height.map(|h| h.try_into()).transpose()?,
-            pinned: coords.pinned,
-            borderless: coords.borderless,
-            border_style: coords.border_style.map(|b| b.into()),
-        })
-    }
-}
-
 // NewPanePlacement conversion
 impl From<crate::data::NewPanePlacement>
     for crate::client_server_contract::client_server_contract::NewPanePlacement
@@ -4706,7 +3041,7 @@ impl From<crate::data::NewPanePlacement>
     fn from(placement: crate::data::NewPanePlacement) -> Self {
         use crate::client_server_contract::client_server_contract::new_pane_placement::PlacementType;
         use crate::client_server_contract::client_server_contract::{
-            NoPreferencePlacement, StackedPlacement, TiledPlacement,
+            NoPreferencePlacement, TiledPlacement,
         };
         let placement_type = match placement {
             crate::data::NewPanePlacement::NoPreference {
@@ -4734,9 +3069,6 @@ impl From<crate::data::NewPanePlacement>
                 borderless,
                 border_style: border_style.map(|b| b.into()),
             }),
-            crate::data::NewPanePlacement::Floating(coords) => {
-                PlacementType::Floating(coords.map(|c| c.into()).unwrap_or_default())
-            },
             crate::data::NewPanePlacement::InPlace {
                 pane_id_to_replace,
                 close_replaced_pane,
@@ -4750,24 +3082,6 @@ impl From<crate::data::NewPanePlacement>
                     border_style: border_style.map(|b| b.into()),
                 },
             ),
-            crate::data::NewPanePlacement::Stacked {
-                pane_id_to_stack_under,
-                borderless: None,
-                border_style: None,
-            } => PlacementType::Stacked(
-                pane_id_to_stack_under
-                    .map(|id| id.into())
-                    .unwrap_or_default(),
-            ),
-            crate::data::NewPanePlacement::Stacked {
-                pane_id_to_stack_under,
-                borderless,
-                border_style,
-            } => PlacementType::StackedWithOptions(StackedPlacement {
-                pane_id_to_stack_under: pane_id_to_stack_under.map(|id| id.into()),
-                borderless,
-                border_style: border_style.map(|b| b.into()),
-            }),
         };
         Self {
             placement_type: Some(placement_type),
@@ -4803,17 +3117,6 @@ impl TryFrom<crate::client_server_contract::client_server_contract::NewPanePlace
                     border_style: opts.border_style.map(|b| b.into()),
                 })
             },
-            PlacementType::StackedWithOptions(opts) => {
-                let pane_id = opts
-                    .pane_id_to_stack_under
-                    .map(|id| id.try_into())
-                    .transpose()?;
-                Ok(crate::data::NewPanePlacement::Stacked {
-                    pane_id_to_stack_under: pane_id,
-                    borderless: opts.borderless,
-                    border_style: opts.border_style.map(|b| b.into()),
-                })
-            },
             // Legacy fields (without borderless support)
             PlacementType::NoPreference(_) => Ok(crate::data::NewPanePlacement::NoPreference {
                 borderless: None,
@@ -4831,14 +3134,7 @@ impl TryFrom<crate::client_server_contract::client_server_contract::NewPanePlace
                     border_style: None,
                 })
             },
-            PlacementType::Floating(coords) => {
-                let coords = if coords == Default::default() {
-                    None
-                } else {
-                    Some(coords.try_into()?)
-                };
-                Ok(crate::data::NewPanePlacement::Floating(coords))
-            },
+            PlacementType::Floating(_) => Err(anyhow!("floating panes are not supported")),
             PlacementType::InPlace(in_place) => Ok(crate::data::NewPanePlacement::InPlace {
                 pane_id_to_replace: in_place
                     .pane_id_to_replace
@@ -4848,17 +3144,8 @@ impl TryFrom<crate::client_server_contract::client_server_contract::NewPanePlace
                 borderless: in_place.borderless,
                 border_style: in_place.border_style.map(|b| b.into()),
             }),
-            PlacementType::Stacked(pane_id) => {
-                let pane_id = if pane_id == Default::default() {
-                    None
-                } else {
-                    Some(pane_id.try_into()?)
-                };
-                Ok(crate::data::NewPanePlacement::Stacked {
-                    pane_id_to_stack_under: pane_id,
-                    borderless: None,
-                    border_style: None,
-                })
+            PlacementType::Stacked(_) | PlacementType::StackedWithOptions(_) => {
+                Err(anyhow!("stacked panes are not supported"))
             },
         }
     }
@@ -4914,47 +3201,10 @@ impl From<crate::input::command::RunCommandAction>
             direction: action.direction.map(|d| direction_to_proto_i32(d)),
             hold_on_close: action.hold_on_close,
             hold_on_start: action.hold_on_start,
-            originating_plugin: action.originating_plugin.map(|op| op.into()),
+            originating_plugin: None,
             use_terminal_title: action.use_terminal_title,
             notify: action.notify,
         }
-    }
-}
-
-// OriginatingPlugin conversion
-impl From<crate::data::OriginatingPlugin>
-    for crate::client_server_contract::client_server_contract::OriginatingPlugin
-{
-    fn from(orig: crate::data::OriginatingPlugin) -> Self {
-        use std::collections::HashMap;
-        let context: HashMap<String, String> =
-            orig.context.into_iter().map(|(k, v)| (k, v)).collect();
-
-        Self {
-            plugin_id: orig.plugin_id,
-            client_id: orig.client_id as u32,
-            context,
-        }
-    }
-}
-
-// OriginatingPlugin reverse conversion
-impl TryFrom<crate::client_server_contract::client_server_contract::OriginatingPlugin>
-    for crate::data::OriginatingPlugin
-{
-    type Error = anyhow::Error;
-
-    fn try_from(
-        orig: crate::client_server_contract::client_server_contract::OriginatingPlugin,
-    ) -> Result<Self> {
-        use std::collections::BTreeMap;
-        let context: BTreeMap<String, String> = orig.context.into_iter().collect();
-
-        Ok(Self {
-            plugin_id: orig.plugin_id,
-            client_id: orig.client_id as ClientId,
-            context,
-        })
     }
 }
 
@@ -5017,14 +3267,11 @@ impl From<crate::input::layout::Run>
                         direction: None, // RunCommand doesn't have direction field
                         hold_on_close: cmd.hold_on_close,
                         hold_on_start: cmd.hold_on_start,
-                        originating_plugin: cmd.originating_plugin.map(|op| op.into()),
+                        originating_plugin: None,
                         use_terminal_title: cmd.use_terminal_title,
                         notify: cmd.notify,
                     },
                 )),
-            },
-            crate::input::layout::Run::Plugin(plugin) => Self {
-                run_type: Some(RunType::Plugin(plugin.into())),
             },
             crate::input::layout::Run::EditFile(path, line_number, cwd) => Self {
                 run_type: Some(RunType::EditFile(
@@ -5051,23 +3298,9 @@ impl From<crate::input::layout::TabLayoutInfo>
             tab_index: tab_info.tab_index as u32,
             tab_name: tab_info.tab_name,
             tiled_layout: Some(tab_info.tiled_layout.into()),
-            floating_layouts: tab_info
-                .floating_layouts
-                .into_iter()
-                .map(|l| l.into())
-                .collect(),
-            swap_tiled_layouts: tab_info
-                .swap_tiled_layouts
-                .unwrap_or_default()
-                .into_iter()
-                .map(|l| l.into())
-                .collect(),
-            swap_floating_layouts: tab_info
-                .swap_floating_layouts
-                .unwrap_or_default()
-                .into_iter()
-                .map(|l| l.into())
-                .collect(),
+            floating_layouts: vec![],
+            swap_tiled_layouts: vec![],
+            swap_floating_layouts: vec![],
         }
     }
 }
@@ -5087,33 +3320,6 @@ impl TryFrom<crate::client_server_contract::client_server_contract::TabLayoutInf
                 .tiled_layout
                 .ok_or_else(|| anyhow!("missing tiled_layout"))?
                 .try_into()?,
-            floating_layouts: protobuf_tab
-                .floating_layouts
-                .into_iter()
-                .map(|l| l.try_into())
-                .collect::<Result<Vec<_>>>()?,
-            swap_tiled_layouts: if protobuf_tab.swap_tiled_layouts.is_empty() {
-                None
-            } else {
-                Some(
-                    protobuf_tab
-                        .swap_tiled_layouts
-                        .into_iter()
-                        .map(|l| l.try_into())
-                        .collect::<Result<Vec<_>>>()?,
-                )
-            },
-            swap_floating_layouts: if protobuf_tab.swap_floating_layouts.is_empty() {
-                None
-            } else {
-                Some(
-                    protobuf_tab
-                        .swap_floating_layouts
-                        .into_iter()
-                        .map(|l| l.try_into())
-                        .collect::<Result<Vec<_>>>()?,
-                )
-            },
         })
     }
 }
@@ -5132,232 +3338,35 @@ impl From<crate::input::layout::TiledPaneLayout>
             borderless: layout.borderless,
             focus: layout.focus.map(|f| f.to_string()),
             exclude_from_sync: layout.exclude_from_sync,
-            children_are_stacked: layout.children_are_stacked,
+            children_are_stacked: false,
             external_children_index: layout.external_children_index.map(|l| l as u32),
-            is_expanded_in_stack: layout.is_expanded_in_stack,
-            hide_floating_panes: layout.hide_floating_panes,
+            is_expanded_in_stack: false,
+            hide_floating_panes: false,
             pane_initial_contents: layout.pane_initial_contents,
             default_fg: layout.default_fg,
             default_bg: layout.default_bg,
             border_style: layout.border_style.map(|b| b.into()),
-            attention_muted: layout.attention_muted,
-            ignore_output: layout.ignore_output,
-            stack_orientation: layout.stack_orientation.map(|d| d.to_string()),
+            attention_muted: None,
+            ignore_output: None,
+            stack_orientation: None,
         }
     }
 }
 
-impl From<crate::input::layout::FloatingPaneLayout>
-    for crate::client_server_contract::client_server_contract::FloatingPaneLayout
-{
-    fn from(layout: crate::input::layout::FloatingPaneLayout) -> Self {
-        Self {
-            name: layout.name,
-            height: layout.height.map(|h| h.into()),
-            width: layout.width.map(|w| w.into()),
-            x: layout.x.map(|x| x.into()),
-            y: layout.y.map(|y| y.into()),
-            pinned: layout.pinned,
-            run: layout.run.map(|r| r.into()),
-            focus: layout.focus,
-            already_running: layout.already_running,
-            pane_initial_contents: layout.pane_initial_contents,
-            logical_position: layout.logical_position.map(|l| l as u32),
-            borderless: layout.borderless,
-            default_fg: layout.default_fg,
-            default_bg: layout.default_bg,
-            border_style: layout.border_style.map(|b| b.into()),
-            attention_muted: layout.attention_muted,
-            ignore_output: layout.ignore_output,
-        }
-    }
-}
-
-impl From<crate::input::layout::SwapTiledLayout>
-    for crate::client_server_contract::client_server_contract::SwapTiledLayout
-{
-    fn from(layout: crate::input::layout::SwapTiledLayout) -> Self {
-        use crate::client_server_contract::client_server_contract::LayoutConstraintTiledPair;
-
-        let constraint_map = layout
-            .0
-            .into_iter()
-            .map(|(constraint, tiled_layout)| LayoutConstraintTiledPair {
-                constraint: Some(constraint.into()),
-                layout: Some(tiled_layout.into()),
-            })
-            .collect();
-
-        Self {
-            constraint_map,
-            name: layout.1,
-        }
-    }
-}
-
-impl From<crate::input::layout::SwapFloatingLayout>
-    for crate::client_server_contract::client_server_contract::SwapFloatingLayout
-{
-    fn from(layout: crate::input::layout::SwapFloatingLayout) -> Self {
-        use crate::client_server_contract::client_server_contract::LayoutConstraintFloatingPair;
-
-        let constraint_map = layout
-            .0
-            .into_iter()
-            .map(
-                |(constraint, floating_layouts)| LayoutConstraintFloatingPair {
-                    constraint: Some(constraint.into()),
-                    layouts: floating_layouts.into_iter().map(|l| l.into()).collect(),
-                },
-            )
-            .collect();
-
-        Self {
-            constraint_map,
-            name: layout.1,
-        }
-    }
-}
-
-// PluginUserConfiguration conversion
-impl From<crate::input::layout::PluginUserConfiguration>
-    for crate::client_server_contract::client_server_contract::PluginUserConfiguration
-{
-    fn from(config: crate::input::layout::PluginUserConfiguration) -> Self {
-        Self {
-            configuration: config.inner().clone().into_iter().collect(), // Convert BTreeMap to HashMap
-        }
-    }
-}
-
-// LayoutConstraint conversion
-impl From<crate::input::layout::LayoutConstraint>
-    for crate::client_server_contract::client_server_contract::LayoutConstraintWithValue
-{
-    fn from(constraint: crate::input::layout::LayoutConstraint) -> Self {
-        use crate::client_server_contract::client_server_contract::LayoutConstraint as ProtoLayoutConstraint;
-        match constraint {
-            crate::input::layout::LayoutConstraint::MaxPanes(n) => Self {
-                constraint_type: ProtoLayoutConstraint::MaxPanes as i32,
-                value: Some(n as u32),
-            },
-            crate::input::layout::LayoutConstraint::MinPanes(n) => Self {
-                constraint_type: ProtoLayoutConstraint::MinPanes as i32,
-                value: Some(n as u32),
-            },
-            crate::input::layout::LayoutConstraint::ExactPanes(n) => Self {
-                constraint_type: ProtoLayoutConstraint::ExactPanes as i32,
-                value: Some(n as u32),
-            },
-            crate::input::layout::LayoutConstraint::NoConstraint => Self {
-                constraint_type: ProtoLayoutConstraint::NoConstraint as i32,
-                value: None,
-            },
-        }
-    }
-}
-
-// RunPlugin conversion
-impl From<crate::input::layout::RunPlugin>
-    for crate::client_server_contract::client_server_contract::RunPlugin
-{
-    fn from(plugin: crate::input::layout::RunPlugin) -> Self {
-        Self {
-            allow_exec_host_cmd: plugin._allow_exec_host_cmd,
-            location: Some(plugin.location.into()),
-            configuration: Some(plugin.configuration.into()),
-            initial_cwd: plugin.initial_cwd.map(|p| p.display().to_string()),
-        }
-    }
-}
-
-// PluginAlias conversion
-impl From<crate::input::layout::PluginAlias>
-    for crate::client_server_contract::client_server_contract::PluginAlias
-{
-    fn from(plugin: crate::input::layout::PluginAlias) -> Self {
-        Self {
-            name: plugin.name,
-            configuration: plugin.configuration.map(|c| c.into()),
-            initial_cwd: plugin.initial_cwd.map(|i| i.display().to_string()),
-            run_plugin: plugin.run_plugin.map(|r| r.into()),
-        }
-    }
-}
-
-// RunPluginLocation conversion
-impl From<crate::input::layout::RunPluginLocation>
-    for crate::client_server_contract::client_server_contract::RunPluginLocationData
-{
-    fn from(location: crate::input::layout::RunPluginLocation) -> Self {
-        use crate::client_server_contract::client_server_contract::{
-            run_plugin_location_data::LocationData, RunPluginLocation as ProtoRunPluginLocation,
-        };
-        match location {
-            crate::input::layout::RunPluginLocation::File(path) => Self {
-                location_type: ProtoRunPluginLocation::File as i32,
-                location_data: Some(LocationData::FilePath(path.to_string_lossy().to_string())),
-            },
-            crate::input::layout::RunPluginLocation::Zellij(tag) => Self {
-                location_type: ProtoRunPluginLocation::Zellij as i32,
-                location_data: Some(LocationData::ZellijTag(
-                    crate::client_server_contract::client_server_contract::PluginTag {
-                        tag: tag.to_string(),
-                    },
-                )),
-            },
-            crate::input::layout::RunPluginLocation::Remote(url) => Self {
-                location_type: ProtoRunPluginLocation::Remote as i32,
-                location_data: Some(LocationData::RemoteUrl(url)),
-            },
-        }
-    }
-}
-
-// RunPluginOrAlias conversion
-impl From<crate::input::layout::RunPluginOrAlias>
-    for crate::client_server_contract::client_server_contract::RunPluginOrAlias
-{
-    fn from(plugin: crate::input::layout::RunPluginOrAlias) -> Self {
-        use crate::client_server_contract::client_server_contract::run_plugin_or_alias::PluginType;
-        match plugin {
-            crate::input::layout::RunPluginOrAlias::RunPlugin(run_plugin) => Self {
-                plugin_type: Some(PluginType::Plugin(run_plugin.into())),
-            },
-            crate::input::layout::RunPluginOrAlias::Alias(alias) => Self {
-                plugin_type: Some(PluginType::Alias(alias.into())),
-            },
-        }
-    }
-}
-
-// CommandOrPlugin conversion
-impl From<crate::data::CommandOrPlugin>
+// Initial pane (command) conversion
+impl From<crate::input::command::RunCommandAction>
     for crate::client_server_contract::client_server_contract::CommandOrPlugin
 {
-    fn from(cmd_or_plugin: crate::data::CommandOrPlugin) -> Self {
+    fn from(cmd: crate::input::command::RunCommandAction) -> Self {
         use crate::client_server_contract::client_server_contract::command_or_plugin::CommandOrPluginType;
-        use crate::client_server_contract::client_server_contract::CommandOrPluginFile;
-        match cmd_or_plugin {
-            crate::data::CommandOrPlugin::Command(cmd) => Self {
-                command_or_plugin_type: Some(CommandOrPluginType::Command(cmd.into())),
-            },
-            crate::data::CommandOrPlugin::Plugin(plugin) => Self {
-                command_or_plugin_type: Some(CommandOrPluginType::Plugin(plugin.into())),
-            },
-            crate::data::CommandOrPlugin::File(f) => Self {
-                command_or_plugin_type: Some(CommandOrPluginType::File(CommandOrPluginFile {
-                    path: f.path.display().to_string(),
-                    line_number: f.line_number.map(|n| n as i32),
-                    cwd: f.cwd.map(|c| c.display().to_string()),
-                })),
-            },
+        Self {
+            command_or_plugin_type: Some(CommandOrPluginType::Command(cmd.into())),
         }
     }
 }
 
 impl TryFrom<crate::client_server_contract::client_server_contract::CommandOrPlugin>
-    for crate::data::CommandOrPlugin
+    for crate::input::command::RunCommandAction
 {
     type Error = anyhow::Error;
 
@@ -5370,20 +3379,9 @@ impl TryFrom<crate::client_server_contract::client_server_contract::CommandOrPlu
             .command_or_plugin_type
             .ok_or_else(|| anyhow!("CommandOrPlugin missing command_or_plugin_type"))?;
         match cmd_or_plugin_type {
-            CommandOrPluginType::Command(cmd) => {
-                Ok(crate::data::CommandOrPlugin::Command(cmd.try_into()?))
-            },
-            CommandOrPluginType::Plugin(plugin) => {
-                Ok(crate::data::CommandOrPlugin::Plugin(plugin.try_into()?))
-            },
-            CommandOrPluginType::File(f) => Ok(crate::data::CommandOrPlugin::File(
-                crate::data::FileToOpen {
-                    path: std::path::PathBuf::from(&f.path),
-                    line_number: f.line_number.map(|n| n as usize),
-                    cwd: f.cwd.map(std::path::PathBuf::from),
-                    border_style: None,
-                },
-            )),
+            CommandOrPluginType::Command(cmd) => Ok(cmd.try_into()?),
+            CommandOrPluginType::Plugin(_) => Err(anyhow!("plugin panes are not supported")),
+            CommandOrPluginType::File(_) => Err(anyhow!("file initial panes are not supported")),
         }
     }
 }
@@ -5408,10 +3406,6 @@ impl TryFrom<crate::client_server_contract::client_server_contract::Run>
                     cwd: cmd.cwd.map(std::path::PathBuf::from),
                     hold_on_close: cmd.hold_on_close,
                     hold_on_start: cmd.hold_on_start,
-                    originating_plugin: cmd
-                        .originating_plugin
-                        .map(|op| op.try_into())
-                        .transpose()?,
                     use_terminal_title: cmd.use_terminal_title,
                     notify: cmd.notify,
                 },
@@ -5424,7 +3418,7 @@ impl TryFrom<crate::client_server_contract::client_server_contract::Run>
             RunType::Cwd(cwd_str) => Ok(crate::input::layout::Run::Cwd(std::path::PathBuf::from(
                 cwd_str,
             ))),
-            RunType::Plugin(plugin) => Ok(crate::input::layout::Run::Plugin(plugin.try_into()?)),
+            RunType::Plugin(_) => Err(anyhow!("plugin panes are not supported")),
         }
     }
 }
@@ -5519,10 +3513,6 @@ impl TryFrom<crate::client_server_contract::client_server_contract::RunCommandAc
             direction: action.direction.map(proto_i32_to_direction).transpose()?,
             hold_on_close: action.hold_on_close,
             hold_on_start: action.hold_on_start,
-            originating_plugin: action
-                .originating_plugin
-                .map(|op| op.try_into())
-                .transpose()?,
             use_terminal_title: action.use_terminal_title,
             notify: action.notify,
         })
@@ -5577,296 +3567,15 @@ impl TryFrom<crate::client_server_contract::client_server_contract::TiledPaneLay
             borderless: layout.borderless,
             focus: layout.focus.map(|f| f == "true"), // Convert string to bool
             external_children_index: layout.external_children_index.map(|l| l as usize),
-            children_are_stacked: layout.children_are_stacked,
-            is_expanded_in_stack: layout.is_expanded_in_stack,
             exclude_from_sync: layout.exclude_from_sync,
             run_instructions_to_ignore: vec![], // not represented in protobuf
-            hide_floating_panes: layout.hide_floating_panes,
             pane_initial_contents: layout.pane_initial_contents,
             default_fg: layout.default_fg,
             default_bg: layout.default_bg,
             border_style: layout.border_style.map(|b| b.into()),
-            attention_muted: layout.attention_muted,
-            ignore_output: layout.ignore_output,
-            stack_orientation: layout
-                .stack_orientation
-                .as_deref()
-                .and_then(|s| s.parse().ok()),
-        })
-    }
-}
-
-// FloatingPaneLayout reverse conversion
-impl TryFrom<crate::client_server_contract::client_server_contract::FloatingPaneLayout>
-    for crate::input::layout::FloatingPaneLayout
-{
-    type Error = anyhow::Error;
-
-    fn try_from(
-        layout: crate::client_server_contract::client_server_contract::FloatingPaneLayout,
-    ) -> Result<Self> {
-        let run = layout.run.map(|r| r.try_into()).transpose()?;
-        let height = layout.height.map(|h| h.try_into()).transpose()?;
-        let width = layout.width.map(|w| w.try_into()).transpose()?;
-        let x = layout.x.map(|x| x.try_into()).transpose()?;
-        let y = layout.y.map(|y| y.try_into()).transpose()?;
-
-        Ok(crate::input::layout::FloatingPaneLayout {
-            name: layout.name,
-            height,
-            width,
-            x,
-            y,
-            pinned: layout.pinned,
-            run,
-            focus: layout.focus,
-            already_running: layout.already_running,
-            pane_initial_contents: layout.pane_initial_contents,
-            logical_position: layout.logical_position.map(|p| p as usize),
-            borderless: layout.borderless,
-            default_fg: layout.default_fg,
-            default_bg: layout.default_bg,
-            border_style: layout.border_style.map(|b| b.into()),
-            attention_muted: layout.attention_muted,
-            ignore_output: layout.ignore_output,
         })
     }
 }
 
 // SwapTiledLayout reverse conversion
-impl TryFrom<crate::client_server_contract::client_server_contract::SwapTiledLayout>
-    for crate::input::layout::SwapTiledLayout
-{
-    type Error = anyhow::Error;
-
-    fn try_from(
-        layout: crate::client_server_contract::client_server_contract::SwapTiledLayout,
-    ) -> Result<Self> {
-        let constraint_map: Result<BTreeMap<_, _>> = layout
-            .constraint_map
-            .into_iter()
-            .map(|pair| {
-                Ok((
-                    pair.constraint
-                        .ok_or_else(|| anyhow!("Missing constraint"))?
-                        .try_into()?,
-                    pair.layout
-                        .ok_or_else(|| anyhow!("Missing layout"))?
-                        .try_into()?,
-                ))
-            })
-            .collect();
-        Ok((constraint_map?, layout.name))
-    }
-}
-
 // SwapFloatingLayout reverse conversion
-impl TryFrom<crate::client_server_contract::client_server_contract::SwapFloatingLayout>
-    for crate::input::layout::SwapFloatingLayout
-{
-    type Error = anyhow::Error;
-
-    fn try_from(
-        layout: crate::client_server_contract::client_server_contract::SwapFloatingLayout,
-    ) -> Result<Self> {
-        let constraint_map: Result<BTreeMap<_, _>> = layout
-            .constraint_map
-            .into_iter()
-            .map(|pair| {
-                let floating_layouts: Result<Vec<_>> =
-                    pair.layouts.into_iter().map(|l| l.try_into()).collect();
-                Ok((
-                    pair.constraint
-                        .ok_or_else(|| anyhow!("Missing constraint"))?
-                        .try_into()?,
-                    floating_layouts?,
-                ))
-            })
-            .collect();
-
-        Ok((constraint_map?, layout.name))
-    }
-}
-
-// PluginUserConfiguration reverse conversion
-impl TryFrom<crate::client_server_contract::client_server_contract::PluginUserConfiguration>
-    for crate::input::layout::PluginUserConfiguration
-{
-    type Error = anyhow::Error;
-
-    fn try_from(
-        config: crate::client_server_contract::client_server_contract::PluginUserConfiguration,
-    ) -> Result<Self> {
-        let btree_map: BTreeMap<String, String> = config.configuration.into_iter().collect();
-        Ok(crate::input::layout::PluginUserConfiguration::new(
-            btree_map,
-        ))
-    }
-}
-
-// LayoutConstraint reverse conversion
-impl TryFrom<crate::client_server_contract::client_server_contract::LayoutConstraintWithValue>
-    for crate::input::layout::LayoutConstraint
-{
-    type Error = anyhow::Error;
-
-    fn try_from(
-        constraint: crate::client_server_contract::client_server_contract::LayoutConstraintWithValue,
-    ) -> Result<Self> {
-        use crate::client_server_contract::client_server_contract::LayoutConstraint as ProtoLayoutConstraint;
-        match constraint.constraint_type {
-            x if x == ProtoLayoutConstraint::MaxPanes as i32 => {
-                let value = constraint
-                    .value
-                    .ok_or_else(|| anyhow!("MaxPanes constraint missing value"))?
-                    as usize;
-                Ok(crate::input::layout::LayoutConstraint::MaxPanes(value))
-            },
-            x if x == ProtoLayoutConstraint::MinPanes as i32 => {
-                let value = constraint
-                    .value
-                    .ok_or_else(|| anyhow!("MinPanes constraint missing value"))?
-                    as usize;
-                Ok(crate::input::layout::LayoutConstraint::MinPanes(value))
-            },
-            x if x == ProtoLayoutConstraint::ExactPanes as i32 => {
-                let value = constraint
-                    .value
-                    .ok_or_else(|| anyhow!("ExactPanes constraint missing value"))?
-                    as usize;
-                Ok(crate::input::layout::LayoutConstraint::ExactPanes(value))
-            },
-            x if x == ProtoLayoutConstraint::NoConstraint as i32 => {
-                Ok(crate::input::layout::LayoutConstraint::NoConstraint)
-            },
-            _ => Err(anyhow!(
-                "Invalid LayoutConstraint type: {}",
-                constraint.constraint_type
-            )),
-        }
-    }
-}
-
-// RunPlugin reverse conversion
-impl TryFrom<crate::client_server_contract::client_server_contract::RunPlugin>
-    for crate::input::layout::RunPlugin
-{
-    type Error = anyhow::Error;
-
-    fn try_from(
-        plugin: crate::client_server_contract::client_server_contract::RunPlugin,
-    ) -> Result<Self> {
-        let location = plugin
-            .location
-            .ok_or_else(|| anyhow!("RunPlugin missing location"))?
-            .try_into()?;
-        let configuration = plugin
-            .configuration
-            .ok_or_else(|| anyhow!("RunPlugin missing configuration"))?
-            .try_into()?;
-        let initial_cwd = plugin.initial_cwd.map(std::path::PathBuf::from);
-
-        Ok(crate::input::layout::RunPlugin {
-            _allow_exec_host_cmd: plugin.allow_exec_host_cmd,
-            location,
-            configuration,
-            initial_cwd,
-        })
-    }
-}
-
-// PluginAlias reverse conversion
-impl TryFrom<crate::client_server_contract::client_server_contract::PluginAlias>
-    for crate::input::layout::PluginAlias
-{
-    type Error = anyhow::Error;
-
-    fn try_from(
-        plugin_alias: crate::client_server_contract::client_server_contract::PluginAlias,
-    ) -> Result<Self> {
-        let run_plugin = plugin_alias.run_plugin.and_then(|r| r.try_into().ok());
-        let configuration = plugin_alias.configuration.and_then(|c| c.try_into().ok());
-        let initial_cwd = plugin_alias.initial_cwd.map(std::path::PathBuf::from);
-        Ok(crate::input::layout::PluginAlias {
-            name: plugin_alias.name,
-            configuration,
-            initial_cwd,
-            run_plugin,
-        })
-    }
-}
-
-// RunPluginLocation reverse conversion
-impl TryFrom<crate::client_server_contract::client_server_contract::RunPluginLocationData>
-    for crate::input::layout::RunPluginLocation
-{
-    type Error = anyhow::Error;
-
-    fn try_from(
-        location: crate::client_server_contract::client_server_contract::RunPluginLocationData,
-    ) -> Result<Self> {
-        use crate::client_server_contract::client_server_contract::{
-            run_plugin_location_data::LocationData, RunPluginLocation as ProtoRunPluginLocation,
-        };
-
-        let location_data = location
-            .location_data
-            .ok_or_else(|| anyhow!("RunPluginLocationData missing location_data"))?;
-        match location.location_type {
-            x if x == ProtoRunPluginLocation::File as i32 => {
-                if let LocationData::FilePath(path) = location_data {
-                    Ok(crate::input::layout::RunPluginLocation::File(
-                        std::path::PathBuf::from(path),
-                    ))
-                } else {
-                    Err(anyhow!("File location type but wrong data variant"))
-                }
-            },
-            x if x == ProtoRunPluginLocation::Zellij as i32 => {
-                if let LocationData::ZellijTag(tag) = location_data {
-                    Ok(crate::input::layout::RunPluginLocation::Zellij(
-                        crate::data::PluginTag::new(tag.tag),
-                    ))
-                } else {
-                    Err(anyhow!("Zellij location type but wrong data variant"))
-                }
-            },
-            x if x == ProtoRunPluginLocation::Remote as i32 => {
-                if let LocationData::RemoteUrl(url) = location_data {
-                    Ok(crate::input::layout::RunPluginLocation::Remote(url))
-                } else {
-                    Err(anyhow!("Remote location type but wrong data variant"))
-                }
-            },
-            _ => Err(anyhow!(
-                "Invalid RunPluginLocation type: {}",
-                location.location_type
-            )),
-        }
-    }
-}
-
-// RunPluginOrAlias reverse conversion
-impl TryFrom<crate::client_server_contract::client_server_contract::RunPluginOrAlias>
-    for crate::input::layout::RunPluginOrAlias
-{
-    type Error = anyhow::Error;
-
-    fn try_from(
-        plugin: crate::client_server_contract::client_server_contract::RunPluginOrAlias,
-    ) -> Result<Self> {
-        use crate::client_server_contract::client_server_contract::run_plugin_or_alias::PluginType;
-
-        let plugin_type = plugin
-            .plugin_type
-            .ok_or_else(|| anyhow!("RunPluginOrAlias missing plugin_type"))?;
-        match plugin_type {
-            PluginType::Plugin(run_plugin) => Ok(
-                crate::input::layout::RunPluginOrAlias::RunPlugin(run_plugin.try_into()?),
-            ),
-            PluginType::Alias(plugin_alias) => Ok(crate::input::layout::RunPluginOrAlias::Alias(
-                plugin_alias.try_into()?,
-            )),
-        }
-    }
-}

@@ -2,18 +2,15 @@ use crate::output::CharacterChunk;
 use crate::panes::{
     AnsiCode, CharacterStyles, RcCharacterStyles, TerminalCharacter, EMPTY_TERMINAL_CHARACTER,
 };
-use crate::tab::GuestChoiceIndicator;
 use crate::ui::border_glyphs::{self, Corner};
 use crate::ui::boundaries::boundary_type;
 use crate::ui::hint_text::{
-    exit_code_segments, hover_segments, rerun_segments, resize_segments, HintExitStatus, HintLevel,
-    HintSegment, HintTier,
+    exit_code_segments, rerun_segments, HintExitStatus, HintLevel, HintSegment,
 };
 use crate::ClientId;
 use zellij_utils::data::{client_slot_to_colors, BorderStyle, LineStyle, PaletteColor, Style};
 use zellij_utils::errors::prelude::*;
-use zellij_utils::pane_size::{Offset, PaneGeom, Viewport};
-use zellij_utils::position::Position;
+use zellij_utils::pane_size::{Offset, Viewport};
 
 use unicode_width::UnicodeWidthStr;
 use zellij_utils::graphemes;
@@ -47,18 +44,6 @@ fn foreground_color(characters: &str, color: Option<PaletteColor>) -> Vec<Termin
     })
 }
 
-fn dimmed_foreground_color(
-    characters: &str,
-    color: Option<PaletteColor>,
-) -> Vec<TerminalCharacter> {
-    styled_characters(characters, |styles| {
-        styles.dim = Some(AnsiCode::On);
-        if let Some(palette_color) = color {
-            styles.foreground = Some(AnsiCode::from(palette_color));
-        }
-    })
-}
-
 fn background_color(characters: &str, color: Option<PaletteColor>) -> Vec<TerminalCharacter> {
     styled_characters(characters, |styles| {
         if let Some(palette_color) = color {
@@ -74,41 +59,6 @@ enum ExitStatus {
     Exited,
 }
 
-#[derive(Clone, PartialEq)]
-pub struct StackListEntry {
-    pub width: usize,
-    pub label: String,
-    pub is_selected: bool,
-    pub is_emphasized: bool,
-    pub stack_is_focused: bool,
-    pub is_in_row: bool,
-}
-
-impl StackListEntry {
-    const SELECTION_MARKER: &'static str = "> ";
-    const CORNER_PADDING: usize = 1;
-    pub const OVERHEAD: usize = Self::SELECTION_MARKER.len() + 2 * (1 + Self::CORNER_PADDING);
-    pub const ROW_PADDING: usize = 1;
-    pub const ROW_OVERHEAD: usize = 2 * Self::ROW_PADDING;
-}
-
-pub fn stack_list_row_filler(
-    text: &str,
-    style: &Style,
-    stack_is_focused: bool,
-) -> Vec<TerminalCharacter> {
-    let color = style.colors.frame_unselected.map(|frame| frame.base);
-    if stack_is_focused {
-        styled_characters(text, |styles| {
-            if let Some(palette_color) = color {
-                styles.foreground = Some(AnsiCode::from(palette_color));
-            }
-        })
-    } else {
-        dimmed_foreground_color(text, color)
-    }
-}
-
 pub struct FrameParams {
     pub focused_client: Option<ClientId>,
     pub is_main_client: bool, // more accurately: is_focused_for_main_client
@@ -118,24 +68,11 @@ pub struct FrameParams {
     pub border_style: BorderStyle,
     pub color: Option<PaletteColor>,
     pub other_cursors_exist_in_session: bool,
-    pub pane_is_stacked_under: bool,
-    pub pane_is_stacked_over: bool,
-    pub pane_is_stacked: bool,
     pub should_draw_pane_frames: bool,
-    pub pane_is_floating: bool,
     pub content_offset: Offset,
-    pub mouse_is_hovering_over_pane: bool,
     pub pane_is_selectable: bool,
-    pub show_help_text: bool,
-    pub highlight_tooltip: Option<String>,
     pub omit_title: bool,
-    pub frame_geom_override: Option<PaneGeom>,
-    pub stack_list_entry: Option<StackListEntry>,
-    pub blank_title: bool,
-    pub mouse_scroll_resize: bool,
-    pub mouse_hover_tips: bool,
     pub dimmed: bool,
-    pub guest_choice_indicator: Option<GuestChoiceIndicator>,
 }
 
 #[derive(Default, PartialEq)]
@@ -153,32 +90,12 @@ pub struct PaneFrame {
     pub other_focused_client_slots: Vec<usize>,
     exit_status: Option<ExitStatus>,
     is_first_run: bool,
-    pane_is_stacked_over: bool,
-    pane_is_stacked_under: bool,
-    pane_is_stacked: bool,
     should_draw_pane_frames: bool,
-    is_pinned: bool,
-    is_floating: bool,
     content_offset: Offset,
-    mouse_is_hovering_over_pane: bool,
     is_selectable: bool,
-    show_help_text: bool,
-    highlight_tooltip: Option<String>,
     omit_title: bool,
-    stack_list_entry: Option<StackListEntry>,
     color_override: Option<PaletteColor>,
-    mouse_scroll_resize: bool,
-    mouse_hover_tips: bool,
     dimmed: bool,
-    guest_choice_indicator: Option<GuestChoiceIndicator>,
-    attention_marker: Option<FrameAttentionMarker>,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct FrameAttentionMarker {
-    pub text: String,
-    pub color: Option<PaletteColor>,
-    pub dim: bool,
 }
 
 impl PaneFrame {
@@ -202,36 +119,16 @@ impl PaneFrame {
             other_cursors_exist_in_session: frame_params.other_cursors_exist_in_session,
             exit_status: None,
             is_first_run: false,
-            pane_is_stacked_over: frame_params.pane_is_stacked_over,
-            pane_is_stacked_under: frame_params.pane_is_stacked_under,
-            pane_is_stacked: frame_params.pane_is_stacked,
             should_draw_pane_frames: frame_params.should_draw_pane_frames,
-            is_pinned: false,
-            is_floating: frame_params.pane_is_floating,
             content_offset: frame_params.content_offset,
-            mouse_is_hovering_over_pane: frame_params.mouse_is_hovering_over_pane,
             is_selectable: frame_params.pane_is_selectable,
-            show_help_text: frame_params.show_help_text,
-            highlight_tooltip: frame_params.highlight_tooltip,
             omit_title: frame_params.omit_title,
-            stack_list_entry: frame_params.stack_list_entry,
             color_override: None,
-            mouse_scroll_resize: frame_params.mouse_scroll_resize,
-            mouse_hover_tips: frame_params.mouse_hover_tips,
             dimmed: frame_params.dimmed,
-            guest_choice_indicator: frame_params.guest_choice_indicator,
-            attention_marker: None,
         }
     }
     pub fn omits_title(&self) -> bool {
         self.omit_title
-    }
-    pub fn set_attention_marker(&mut self, marker: Option<FrameAttentionMarker>) {
-        self.attention_marker = marker;
-    }
-    pub fn is_pinned(mut self, is_pinned: bool) -> Self {
-        self.is_pinned = is_pinned;
-        self
     }
     pub fn add_exit_status(&mut self, exit_status: Option<i32>) {
         self.exit_status = match exit_status {
@@ -292,17 +189,8 @@ impl PaneFrame {
             boundary_type::BOTTOM_LEFT => Corner::BottomLeft,
             _ => Corner::BottomRight,
         };
-        let shape_corner = if self.pane_is_stacked_under {
-            match style_corner {
-                Corner::TopRight => Corner::BottomRight,
-                Corner::TopLeft => Corner::BottomLeft,
-                other => other,
-            }
-        } else {
-            style_corner
-        };
         border_glyphs::corner(
-            shape_corner,
+            style_corner,
             self.horizontal_style_of_corner(style_corner),
             self.vertical_style_of_corner(style_corner),
             self.border_style.rounded_corners,
@@ -321,34 +209,7 @@ impl PaneFrame {
         // string and length because of color
         let has_scroll = self.scroll_position.0 > 0 || self.scroll_position.1 > 0;
         if has_scroll && self.is_selectable {
-            // TODO: don't show SCROLL at all for plugins
-            let pin_indication = if self.is_floating && self.is_selectable {
-                self.render_pinned_indication(max_length)
-            } else {
-                None
-            }; // no pin indication for tiled panes
-            let space_for_scroll_indication = pin_indication
-                .as_ref()
-                .map(|(_, length)| max_length.saturating_sub(*length + 1))
-                .unwrap_or(max_length);
-            let scroll_indication = self.render_scroll_indication(space_for_scroll_indication);
-            match (pin_indication, scroll_indication) {
-                (
-                    Some((mut pin_indication, pin_indication_len)),
-                    Some((mut scroll_indication, scroll_indication_len)),
-                ) => {
-                    let mut characters: Vec<_> = scroll_indication.drain(..).collect();
-                    let mut separator = foreground_color(&format!("|"), self.color);
-                    characters.append(&mut separator);
-                    characters.append(&mut pin_indication);
-                    Some((characters, pin_indication_len + scroll_indication_len + 1))
-                },
-                (Some(pin_indication), None) => Some(pin_indication),
-                (None, Some(scroll_indication)) => Some(scroll_indication),
-                _ => None,
-            }
-        } else if self.is_floating && self.is_selectable {
-            self.render_pinned_indication(max_length)
+            self.render_scroll_indication(max_length)
         } else {
             None
         }
@@ -377,22 +238,6 @@ impl PaneFrame {
             Some((
                 foreground_color(&short_indication, self.color),
                 short_indication_len,
-            ))
-        } else {
-            None
-        }
-    }
-    fn render_pinned_indication(
-        &self,
-        max_length: usize,
-    ) -> Option<(Vec<TerminalCharacter>, usize)> {
-        let is_checked = if self.is_pinned { '+' } else { ' ' };
-        let full_indication = format!(" PIN [{}] ", is_checked);
-        let full_indication_len = full_indication.chars().count();
-        if full_indication_len <= max_length {
-            Some((
-                foreground_color(&full_indication, self.color),
-                full_indication_len,
             ))
         } else {
             None
@@ -531,9 +376,7 @@ impl PaneFrame {
     }
     fn render_title_middle(&self, max_length: usize) -> Option<(Vec<TerminalCharacter>, usize)> {
         // string and length because of color
-        let renders_exit_status_in_title = self.pane_is_stacked_under
-            || self.pane_is_stacked_over
-            || !self.should_draw_pane_frames;
+        let renders_exit_status_in_title = !self.should_draw_pane_frames;
         if renders_exit_status_in_title && self.exit_status.is_some() {
             let (first_part, first_part_len) = self.first_exited_held_title_part_full();
             return if first_part_len <= max_length {
@@ -561,23 +404,7 @@ impl PaneFrame {
         }
     }
     fn render_title_left_side(&self, max_length: usize) -> Option<(Vec<TerminalCharacter>, usize)> {
-        let Some(marker) = self.attention_marker.as_ref() else {
-            return self.render_text_left_side(&self.title, max_length);
-        };
-        if max_length <= 6 || self.title.is_empty() {
-            return self.render_text_left_side(&self.title, max_length);
-        }
-        let marker_text = format!("{} ", marker.text);
-        let marker_width = marker_text.width();
-        let (mut title_chars, title_width) =
-            self.render_text_left_side(&self.title, max_length.saturating_sub(marker_width))?;
-        let marker_chars = if marker.dim {
-            dimmed_foreground_color(&marker_text, marker.color)
-        } else {
-            foreground_color(&marker_text, marker.color)
-        };
-        title_chars.extend(marker_chars);
-        Some((title_chars, title_width + marker_width))
+        self.render_text_left_side(&self.title, max_length)
     }
     fn render_text_left_side(
         &self,
@@ -861,131 +688,6 @@ impl PaneFrame {
             .or_else(|| Some(self.title_line_without_middle()))
             .with_context(|| format!("failed to render title '{}'", self.title))
     }
-    fn render_stack_list_row_entry(&self, entry: &StackListEntry) -> Vec<TerminalCharacter> {
-        let usable_cols = self.geom.cols;
-        let padding = if usable_cols >= StackListEntry::ROW_OVERHEAD + 1 {
-            StackListEntry::ROW_PADDING
-        } else {
-            0
-        };
-        let label_cols = usable_cols - 2 * padding;
-        let content = graphemes::truncate_end(&entry.label, label_cols, "…").into_owned();
-        let unfocused_color = self.style.colors.frame_unselected.map(|frame| frame.base);
-        let (color, bold) = if entry.is_selected || entry.is_emphasized {
-            (self.color, true)
-        } else {
-            (unfocused_color, entry.stack_is_focused)
-        };
-        let mut label = styled_characters(&content, |styles| {
-            if bold {
-                styles.bold = Some(AnsiCode::On);
-            } else {
-                styles.dim = Some(AnsiCode::On);
-            }
-            if entry.is_selected {
-                styles.underline = Some(AnsiCode::Underline(None));
-            }
-            if let Some(palette_color) = color {
-                styles.foreground = Some(AnsiCode::from(palette_color));
-            }
-        });
-        let mut line = Vec::with_capacity(usable_cols);
-        line.extend(std::iter::repeat(EMPTY_TERMINAL_CHARACTER).take(padding));
-        line.append(&mut label);
-        let filled = padding + graphemes::display_width(&content);
-        line.extend(
-            std::iter::repeat(EMPTY_TERMINAL_CHARACTER).take(usable_cols.saturating_sub(filled)),
-        );
-        line
-    }
-    fn render_stack_list_entry(&self, entry: &StackListEntry) -> Vec<TerminalCharacter> {
-        if entry.is_in_row {
-            return self.render_stack_list_row_entry(entry);
-        }
-        let usable_cols = self.geom.cols;
-        if usable_cols < StackListEntry::OVERHEAD {
-            let marker = if entry.is_selected && usable_cols > 0 {
-                ">"
-            } else {
-                ""
-            };
-            let label = graphemes::truncate_end(&entry.label, usable_cols - marker.len(), "…");
-            let text = format!("{}{}", marker, label);
-            let mut line = foreground_color(&text, self.color);
-            line.extend(
-                std::iter::repeat(EMPTY_TERMINAL_CHARACTER)
-                    .take(usable_cols - graphemes::display_width(&text)),
-            );
-            return line;
-        }
-        let selection_marker = StackListEntry::SELECTION_MARKER;
-        let marker_width = selection_marker.width();
-        let corner_padding = StackListEntry::CORNER_PADDING;
-        let corner_overhead = StackListEntry::OVERHEAD - marker_width;
-        let inner_width = entry
-            .width
-            .min(usable_cols.saturating_sub(marker_width + corner_overhead));
-        let content = graphemes::truncate_end(&entry.label, inner_width, "…").into_owned();
-        let full_width_entry_length = marker_width + corner_overhead + inner_width;
-        let entry_start = usable_cols.saturating_sub(full_width_entry_length) / 2;
-        let left_budget = entry_start;
-        let (mut focus_part, focus_length) = self
-            .bracketed_focus_indicator(left_budget)
-            .unwrap_or((vec![], 0));
-        let mut line = Vec::with_capacity(usable_cols);
-        line.append(&mut focus_part);
-        for _ in focus_length..left_budget {
-            line.push(EMPTY_TERMINAL_CHARACTER);
-        }
-        let unfocused_color = self.style.colors.frame_unselected.map(|frame| frame.base);
-        let style_entry_text = |text: &str| {
-            if entry.is_selected || entry.is_emphasized {
-                foreground_color(text, self.color)
-            } else if entry.stack_is_focused {
-                foreground_color(text, unfocused_color)
-            } else {
-                dimmed_foreground_color(text, unfocused_color)
-            }
-        };
-        if entry.is_selected {
-            line.append(&mut foreground_color(selection_marker, None));
-        } else {
-            for _ in 0..marker_width {
-                line.push(EMPTY_TERMINAL_CHARACTER);
-            }
-        }
-        line.append(&mut foreground_color(self.left_vertical(), None));
-        for _ in 0..corner_padding {
-            line.push(EMPTY_TERMINAL_CHARACTER);
-        }
-        line.append(&mut style_entry_text(&content));
-        let content_padding = inner_width.saturating_sub(graphemes::display_width(&content));
-        for _ in 0..content_padding {
-            line.push(EMPTY_TERMINAL_CHARACTER);
-        }
-        for _ in 0..corner_padding {
-            line.push(EMPTY_TERMINAL_CHARACTER);
-        }
-        line.append(&mut foreground_color(self.right_vertical(), None));
-        let mut occupied_columns = entry_start + full_width_entry_length;
-        let (mut scroll_part, scroll_length) = self
-            .bracketed_scroll_indicator(usable_cols.saturating_sub(occupied_columns))
-            .unwrap_or((vec![], 0));
-        if self.exit_status.is_some() {
-            let (mut exit_part, exit_length) = self.first_exited_held_title_part_full();
-            if occupied_columns + 1 + exit_length + scroll_length <= usable_cols {
-                line.push(EMPTY_TERMINAL_CHARACTER);
-                line.append(&mut exit_part);
-                occupied_columns += 1 + exit_length;
-            }
-        }
-        while occupied_columns < usable_cols.saturating_sub(scroll_length) {
-            line.push(EMPTY_TERMINAL_CHARACTER);
-            occupied_columns += 1;
-        }
-        line.append(&mut scroll_part);
-        line
-    }
     fn render_one_line_title(&self) -> Result<Vec<TerminalCharacter>> {
         if self.should_draw_pane_frames {
             let total_title_length = self.geom.cols.saturating_sub(2);
@@ -1041,28 +743,8 @@ impl PaneFrame {
             .then(|| self.first_exited_held_title_part_full());
         let exit_length = exit_part.as_ref().map(|(_, length)| *length).unwrap_or(0);
         let content_max_length = max_length.saturating_sub(title_padding + exit_length);
-        let marker_part = self.attention_marker.as_ref().and_then(|marker| {
-            if content_max_length < graphemes::display_width(&marker.text) + 4 {
-                return None;
-            }
-            let text = marker.text.clone();
-            let mut characters = if marker.dim {
-                dimmed_foreground_color(&text, marker.color)
-            } else {
-                foreground_color(&text, marker.color)
-            };
-            characters.append(&mut foreground_color(" ", self.color));
-            let width = graphemes::display_width(&text) + 1;
-            Some((characters, width))
-        });
-        let marker_length = marker_part.as_ref().map(|(_, length)| *length).unwrap_or(0);
-        let content_max_length = content_max_length.saturating_sub(marker_length);
         let content = graphemes::truncate_end(&self.title, content_max_length, "…").into_owned();
         let (mut part, mut length) = self.plain_title_part(&content);
-        if let Some((mut marker, marker_length)) = marker_part {
-            part.append(&mut marker);
-            length += marker_length;
-        }
         if let Some((mut exit, exit_length)) = exit_part {
             part.append(&mut exit);
             length += exit_length;
@@ -1199,14 +881,7 @@ impl PaneFrame {
             left_length
         };
         let right_start = width.saturating_sub(right_length).max(middle_end);
-        let fill_character = if self.pane_is_stacked {
-            foreground_color(self.bottom_horizontal(), self.color)
-                .into_iter()
-                .next()
-                .unwrap_or(EMPTY_TERMINAL_CHARACTER)
-        } else {
-            EMPTY_TERMINAL_CHARACTER
-        };
+        let fill_character = EMPTY_TERMINAL_CHARACTER;
         let mut placements: Vec<(usize, Vec<TerminalCharacter>, usize)> = vec![];
         if let Some((characters, length)) = left {
             placements.push((0, characters, length));
@@ -1230,98 +905,6 @@ impl PaneFrame {
             }
         }
         title_line
-    }
-    fn render_highlight_tooltip_undertitle(&self) -> Result<Vec<TerminalCharacter>> {
-        let max_undertitle_length = self.geom.cols.saturating_sub(2);
-
-        let mut left_boundary =
-            foreground_color(self.get_corner(boundary_type::BOTTOM_LEFT), self.color);
-        let mut right_boundary =
-            foreground_color(self.get_corner(boundary_type::BOTTOM_RIGHT), self.color);
-
-        let tooltip_text = self.highlight_tooltip.as_deref().unwrap_or("");
-        let text = format!(" Alt <Click> - {} ", tooltip_text);
-        let text_len = graphemes::display_width(&text);
-        if text_len > max_undertitle_length {
-            return Ok(self.empty_undertitle(max_undertitle_length));
-        }
-
-        let mut text_characters = foreground_color(&text, self.color);
-
-        let padding_len = max_undertitle_length.saturating_sub(text_len);
-        let mut padding = String::new();
-        for _ in 0..padding_len {
-            padding.push_str(self.bottom_horizontal());
-        }
-
-        let mut ret = vec![];
-        ret.append(&mut left_boundary);
-        ret.append(&mut text_characters);
-        ret.append(&mut foreground_color(&padding, self.color));
-        ret.append(&mut right_boundary);
-        Ok(ret)
-    }
-    fn render_help_text_undertitle(&self) -> Result<Vec<TerminalCharacter>> {
-        let max_undertitle_length = self.geom.cols.saturating_sub(2);
-
-        let mut left_boundary =
-            foreground_color(self.get_corner(boundary_type::BOTTOM_LEFT), self.color);
-        let mut right_boundary =
-            foreground_color(self.get_corner(boundary_type::BOTTOM_RIGHT), self.color);
-
-        // Try different versions of the help text from longest to shortest
-        let (mut help_text_characters, help_text_len) = if let Some((chars, len)) =
-            self.help_text_version_full(max_undertitle_length)
-        {
-            (chars, len)
-        } else if let Some((chars, len)) = self.help_text_version_medium(max_undertitle_length) {
-            (chars, len)
-        } else if let Some((chars, len)) = self.help_text_version_short(max_undertitle_length) {
-            (chars, len)
-        } else {
-            return Ok(self.empty_undertitle(max_undertitle_length));
-        };
-
-        let padding_len = max_undertitle_length.saturating_sub(help_text_len);
-        let mut padding = String::new();
-        for _ in 0..padding_len {
-            padding.push_str(self.bottom_horizontal());
-        }
-
-        let mut ret = vec![];
-        ret.append(&mut left_boundary);
-        ret.append(&mut help_text_characters);
-        ret.append(&mut foreground_color(&padding, self.color));
-        ret.append(&mut right_boundary);
-        Ok(ret)
-    }
-
-    fn help_text_version_full(&self, max_length: usize) -> Option<(Vec<TerminalCharacter>, usize)> {
-        self.help_text_version(max_length, HintTier::Full)
-    }
-
-    fn help_text_version_medium(
-        &self,
-        max_length: usize,
-    ) -> Option<(Vec<TerminalCharacter>, usize)> {
-        self.help_text_version(max_length, HintTier::Medium)
-    }
-
-    fn help_text_version_short(
-        &self,
-        max_length: usize,
-    ) -> Option<(Vec<TerminalCharacter>, usize)> {
-        self.help_text_version(max_length, HintTier::Minimal)
-    }
-
-    fn help_text_version(
-        &self,
-        max_length: usize,
-        tier: HintTier,
-    ) -> Option<(Vec<TerminalCharacter>, usize)> {
-        let segments = resize_segments(self.is_floating, self.mouse_scroll_resize, tier);
-        let (characters, length) = self.render_hint_segments(&segments);
-        (length <= max_length).then_some((characters, length))
     }
 
     fn render_held_undertitle(&self) -> Result<Vec<TerminalCharacter>> {
@@ -1382,69 +965,13 @@ impl PaneFrame {
         };
         Ok(res)
     }
-    fn render_mouse_shortcuts_undertitle(&self) -> Result<Vec<TerminalCharacter>> {
-        let max_undertitle_length = self.geom.cols.saturating_sub(2); // 2 for the left and right corners
-        let mut left_boundary =
-            foreground_color(self.get_corner(boundary_type::BOTTOM_LEFT), self.color);
-        let mut right_boundary =
-            foreground_color(self.get_corner(boundary_type::BOTTOM_RIGHT), self.color);
-        let res = if self.is_main_client {
-            self.empty_undertitle(max_undertitle_length)
-        } else {
-            let (mut hover_shortcuts, hover_shortcuts_len) = self.hover_shortcuts_part_full();
-            if hover_shortcuts_len <= max_undertitle_length {
-                // render exit status and tips
-                let mut padding = String::new();
-                for _ in hover_shortcuts_len..max_undertitle_length {
-                    padding.push_str(self.bottom_horizontal());
-                }
-                let mut ret = vec![];
-                ret.append(&mut left_boundary);
-                ret.append(&mut hover_shortcuts);
-                ret.append(&mut foreground_color(&padding, self.color));
-                ret.append(&mut right_boundary);
-                ret
-            } else {
-                self.empty_undertitle(max_undertitle_length)
-            }
-        };
-        Ok(res)
-    }
-    pub fn clicked_on_pinned(&self, position: Position) -> bool {
-        if self.is_floating {
-            // TODO: this is not entirely accurate because our relative position calculation in
-            // itself isn't - when that is fixed, we should adjust this as well
-            let checkbox_center_position = self.geom.cols.saturating_sub(5);
-            let checkbox_position_start = checkbox_center_position.saturating_sub(1);
-            let checkbox_position_end = checkbox_center_position + 1;
-            if position.line() == -1
-                && (position.column() >= checkbox_position_start
-                    && position.column() <= checkbox_position_end)
-            {
-                return true;
-            }
-        }
-        false
-    }
     pub fn render(&self) -> Result<(Vec<CharacterChunk>, Option<String>)> {
         let err_context = || "failed to render pane frame";
         let mut character_chunks = vec![];
         if self.omit_title {
             return Ok((character_chunks, None));
         }
-        if let Some(entry) = &self.stack_list_entry {
-            character_chunks.push(CharacterChunk::new(
-                self.render_stack_list_entry(entry),
-                self.geom.x,
-                self.geom.y,
-            ));
-            return Ok((character_chunks, None));
-        }
         if self.geom.rows == 1 || !self.should_draw_pane_frames {
-            // we do this explicitly when not drawing pane frames because this should only happen
-            // if this is a stacked pane with pane frames off (and it doesn't necessarily have only
-            // 1 row because it could also be a flexible stacked pane)
-            // in this case we should always draw the pane title line, and only the title line
             let mut one_line_title = self.render_one_line_title().with_context(err_context)?;
 
             if self.content_offset.right != 0 && !self.should_draw_pane_frames {
@@ -1452,19 +979,10 @@ impl PaneFrame {
                 // in order to give room to the boundaries between the panes to be drawn
                 one_line_title.pop();
             }
-            let y_coords_of_title = if self.pane_is_stacked_under && !self.should_draw_pane_frames {
-                // we only want to use the bottom offset in this case because panes that are
-                // stacked above the flexible pane should actually appear exactly where they are on
-                // screen, the content offset being "absorbed" by the flexible pane below them
-                self.geom.y.saturating_sub(self.content_offset.bottom)
-            } else {
-                self.geom.y
-            };
-
             character_chunks.push(CharacterChunk::new(
                 one_line_title,
                 self.geom.x,
-                y_coords_of_title,
+                self.geom.y,
             ));
         } else {
             for row in 0..self.geom.rows {
@@ -1476,37 +994,7 @@ impl PaneFrame {
                     character_chunks.push(CharacterChunk::new(title, x, y));
                 } else if row == self.geom.rows - 1 {
                     // bottom row
-                    if self.highlight_tooltip.is_some() && self.is_main_client {
-                        let x = self.geom.x;
-                        let y = self.geom.y + row;
-                        character_chunks.push(CharacterChunk::new(
-                            self.render_highlight_tooltip_undertitle()
-                                .with_context(err_context)?,
-                            x,
-                            y,
-                        ));
-                    } else if self.show_help_text && self.is_main_client && self.mouse_hover_tips {
-                        let x = self.geom.x;
-                        let y = self.geom.y + row;
-                        character_chunks.push(CharacterChunk::new(
-                            self.render_help_text_undertitle()
-                                .with_context(err_context)?,
-                            x,
-                            y,
-                        ));
-                    } else if self.mouse_is_hovering_over_pane
-                        && !self.is_main_client
-                        && self.mouse_hover_tips
-                    {
-                        let x = self.geom.x;
-                        let y = self.geom.y + row;
-                        character_chunks.push(CharacterChunk::new(
-                            self.render_mouse_shortcuts_undertitle()
-                                .with_context(err_context)?,
-                            x,
-                            y,
-                        ));
-                    } else if self.exit_status.is_some() || self.is_first_run {
+                    if self.exit_status.is_some() || self.is_first_run {
                         let x = self.geom.x;
                         let y = self.geom.y + row;
                         character_chunks.push(CharacterChunk::new(
@@ -1559,7 +1047,6 @@ impl PaneFrame {
             let color = match segment.level {
                 HintLevel::Plain => self.color,
                 HintLevel::Emphasis => Some(self.style.colors.text_unselected.emphasis_0),
-                HintLevel::Emphasis2 => Some(self.style.colors.text_unselected.emphasis_2),
                 HintLevel::Error => Some(self.style.colors.exit_code_error.base),
                 HintLevel::Success => Some(self.style.colors.exit_code_success.base),
             };
@@ -1580,10 +1067,7 @@ impl PaneFrame {
         }
     }
     fn second_held_title_part_full(&self) -> (Vec<TerminalCharacter>, usize) {
-        self.render_hint_segments(&rerun_segments(self.is_first_run, HintTier::Full))
-    }
-    fn hover_shortcuts_part_full(&self) -> (Vec<TerminalCharacter>, usize) {
-        self.render_hint_segments(&hover_segments(HintTier::Full))
+        self.render_hint_segments(&rerun_segments(self.is_first_run))
     }
     fn empty_undertitle(&self, max_undertitle_length: usize) -> Vec<TerminalCharacter> {
         let mut left_boundary =
@@ -1608,7 +1092,7 @@ mod tests {
     use zellij_utils::data::Style;
     use zellij_utils::pane_size::{Offset, Viewport};
 
-    fn pane_frame_with(mouse_scroll_resize: bool, is_floating: bool, cols: usize) -> PaneFrame {
+    fn pane_frame_with(cols: usize) -> PaneFrame {
         PaneFrame::new(
             Viewport {
                 x: 0,
@@ -1627,24 +1111,11 @@ mod tests {
                 border_style: BorderStyle::default(),
                 color: None,
                 other_cursors_exist_in_session: false,
-                pane_is_stacked_over: false,
-                pane_is_stacked_under: false,
-                pane_is_stacked: false,
                 should_draw_pane_frames: true,
-                pane_is_floating: is_floating,
                 content_offset: Offset::default(),
-                mouse_is_hovering_over_pane: false,
                 pane_is_selectable: true,
-                show_help_text: true,
-                highlight_tooltip: None,
                 omit_title: false,
-                frame_geom_override: None,
-                stack_list_entry: None,
-                blank_title: false,
-                mouse_scroll_resize,
-                mouse_hover_tips: true,
                 dimmed: false,
-                guest_choice_indicator: None,
             },
         )
     }
@@ -1661,11 +1132,9 @@ mod tests {
         "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467} caf\u{0065}\u{0301} \u{1F1E9}\u{1F1EA} \u{4F60}\u{597D} end";
 
     fn title_frame(title: &str, cols: usize, framed: bool) -> PaneFrame {
-        let mut frame = pane_frame_with(false, false, cols);
+        let mut frame = pane_frame_with(cols);
         frame.title = title.to_string();
         frame.geom.rows = 3;
-        frame.mouse_hover_tips = false;
-        frame.show_help_text = false;
         frame.should_draw_pane_frames = framed;
         frame
     }
@@ -1729,138 +1198,10 @@ mod tests {
         }
     }
 
-    #[test]
-    fn stacked_list_entries_with_clusters_fill_exactly_the_width() {
-        for cols in 10..40 {
-            let mut frame = title_frame(CLUSTER_TITLE, cols, true);
-            frame.stack_list_entry = Some(StackListEntry {
-                width: graphemes::display_width(CLUSTER_TITLE),
-                label: CLUSTER_TITLE.to_string(),
-                is_selected: true,
-                is_emphasized: false,
-                stack_is_focused: true,
-                is_in_row: false,
-            });
-            let cells = frame.render_stack_list_entry(frame.stack_list_entry.as_ref().unwrap());
-            let width: usize = cells.iter().map(|c| c.width()).sum();
-            assert_eq!(
-                width,
-                cols,
-                "cols={} row={:?}",
-                cols,
-                characters_to_string(&cells)
-            );
-            assert_cells_are_whole_clusters(&cells, CLUSTER_TITLE);
-        }
-    }
-
-    #[test]
-    fn stack_list_entries_fit_the_allocated_width() {
-        for label in ["", "foo", "terminal", "界", CLUSTER_TITLE] {
-            let label_width = graphemes::display_width(label);
-            let natural_width = label_width + StackListEntry::OVERHEAD;
-            for selected in [false, true] {
-                for cols in 0..=natural_width {
-                    let frame = title_frame(label, cols, true);
-                    let entry = StackListEntry {
-                        width: label_width,
-                        label: label.to_owned(),
-                        is_selected: selected,
-                        is_emphasized: false,
-                        stack_is_focused: true,
-                        is_in_row: false,
-                    };
-                    let cells = frame.render_stack_list_entry(&entry);
-                    assert_eq!(cells.iter().map(|cell| cell.width()).sum::<usize>(), cols);
-                    assert_cells_are_whole_clusters(&cells, label);
-                    if cols == natural_width {
-                        assert!(characters_to_string(&cells).contains(label));
-                    }
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn stack_list_row_entries_fit_the_allocated_width() {
-        for label in ["", "foo", "terminal", "界", CLUSTER_TITLE] {
-            let label_width = graphemes::display_width(label);
-            let natural_width = label_width + StackListEntry::ROW_OVERHEAD;
-            for selected in [false, true] {
-                for cols in 0..=natural_width {
-                    let frame = title_frame(label, cols, true);
-                    let entry = StackListEntry {
-                        width: label_width,
-                        label: label.to_owned(),
-                        is_selected: selected,
-                        is_emphasized: false,
-                        stack_is_focused: true,
-                        is_in_row: true,
-                    };
-                    let cells = frame.render_stack_list_entry(&entry);
-                    assert_eq!(cells.iter().map(|cell| cell.width()).sum::<usize>(), cols);
-                    assert_cells_are_whole_clusters(&cells, label);
-                    let text = characters_to_string(&cells);
-                    assert!(!text.contains('>') && !text.contains('│'), "{:?}", text);
-                    if cols == natural_width {
-                        assert_eq!(text, format!(" {} ", label));
-                    }
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn only_the_selected_stack_list_row_entry_is_underlined() {
-        for selected in [false, true] {
-            let frame = title_frame("vim", 5, true);
-            let entry = StackListEntry {
-                width: 3,
-                label: "vim".to_owned(),
-                is_selected: selected,
-                is_emphasized: false,
-                stack_is_focused: true,
-                is_in_row: true,
-            };
-            let cells = frame.render_stack_list_entry(&entry);
-            let underlined: Vec<bool> = cells
-                .iter()
-                .map(|cell| cell.styles.underline == Some(AnsiCode::Underline(None)))
-                .collect();
-            assert_eq!(
-                underlined,
-                vec![false, selected, selected, selected, false],
-                "selected={}",
-                selected
-            );
-        }
-    }
-
-    #[test]
-    fn floating_and_pinned_titles_with_clusters_fill_exactly_the_width() {
-        for cols in 12..40 {
-            let mut frame = title_frame(CLUSTER_TITLE, cols, true);
-            frame.is_floating = true;
-            frame.is_pinned = true;
-            let cells = first_row(&frame);
-            let width: usize = cells.iter().map(|c| c.width()).sum();
-            assert_eq!(
-                width,
-                cols,
-                "cols={} row={:?}",
-                cols,
-                characters_to_string(&cells)
-            );
-            assert_cells_are_whole_clusters(&cells, CLUSTER_TITLE);
-        }
-    }
-
     fn frame_rows(border_style: BorderStyle) -> Vec<String> {
-        let mut frame = pane_frame_with(false, false, 10);
+        let mut frame = pane_frame_with(10);
         frame.border_style = border_style;
         frame.geom.rows = 3;
-        frame.mouse_hover_tips = false;
-        frame.show_help_text = false;
         let (chunks, _) = frame.render().unwrap();
         let mut rows: Vec<(usize, usize, String)> = chunks
             .iter()
@@ -1941,59 +1282,5 @@ mod tests {
         assert!(rows[0].starts_with('┌'), "{}", rows[0]);
         assert_eq!(rows[1], "┆┆");
         assert_eq!(rows[2], "└┄┄┄┄┄┄┄┄┘");
-    }
-
-    #[test]
-    fn help_text_full_includes_ctrl_scroll_when_enabled_for_tiled_pane() {
-        let frame = pane_frame_with(true, false, 80);
-        let (chars, _) = frame.help_text_version_full(80).unwrap();
-        let text = characters_to_string(&chars);
-        assert!(text.contains("Ctrl <MouseScroll>"));
-        assert!(text.contains("<drag borders>"));
-    }
-
-    #[test]
-    fn help_text_full_omits_ctrl_scroll_when_disabled_for_tiled_pane() {
-        let frame = pane_frame_with(false, false, 80);
-        let (chars, _) = frame.help_text_version_full(80).unwrap();
-        let text = characters_to_string(&chars);
-        assert!(!text.contains("MouseScroll"));
-        assert!(text.contains("<drag borders> to resize"));
-    }
-
-    #[test]
-    fn help_text_full_includes_ctrl_scroll_when_enabled_for_floating_pane() {
-        let frame = pane_frame_with(true, true, 80);
-        let (chars, _) = frame.help_text_version_full(80).unwrap();
-        let text = characters_to_string(&chars);
-        assert!(text.contains("Ctrl <MouseScroll>"));
-        assert!(text.contains("Ctrl <drag borders>"));
-    }
-
-    #[test]
-    fn help_text_full_omits_ctrl_scroll_when_disabled_for_floating_pane() {
-        let frame = pane_frame_with(false, true, 80);
-        let (chars, _) = frame.help_text_version_full(80).unwrap();
-        let text = characters_to_string(&chars);
-        assert!(!text.contains("MouseScroll"));
-        assert!(text.contains("Ctrl <drag borders> to resize"));
-    }
-
-    #[test]
-    fn help_text_medium_omits_ctrl_scroll_when_disabled() {
-        let frame = pane_frame_with(false, false, 40);
-        let (chars, _) = frame.help_text_version_medium(40).unwrap();
-        let text = characters_to_string(&chars);
-        assert!(!text.contains("MouseScroll"));
-        assert!(text.contains("<drag borders> resize"));
-    }
-
-    #[test]
-    fn help_text_short_omits_ctrl_scroll_when_disabled() {
-        let frame = pane_frame_with(false, false, 20);
-        let (chars, _) = frame.help_text_version_short(20).unwrap();
-        let text = characters_to_string(&chars);
-        assert!(!text.contains("MouseScroll"));
-        assert!(text.contains("<drag borders>"));
     }
 }

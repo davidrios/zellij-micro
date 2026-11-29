@@ -160,7 +160,9 @@ fn an_old_block_with_clear_defaults_gives_exactly_its_own_keys() {
     );
     let mut expected = Keybinds::default();
     expected
-        .get_input_mode_mut(&InputMode::Normal)
+        .0
+        .entry(InputMode::Normal)
+        .or_default()
         .insert(key("Ctrl r"), switch_to(InputMode::Locked));
     assert_eq!(*config.keybinds, expected);
 }
@@ -610,18 +612,6 @@ fn listing_presets_shows_folder_and_builtin_presets_and_broken_files() {
 }
 
 #[test]
-fn copying_a_preset_writes_it_under_a_new_name() {
-    let dir = tempfile::tempdir().unwrap();
-    let keybinds_dir = dir.path().join("keybinds");
-    let path = copy_keybind_preset_to_folder("unlock-first", "mine", &keybinds_dir, None).unwrap();
-    assert_eq!(path, keybinds_dir.join("mine.kdl"));
-    let preset = KeybindPreset::from_kdl(&std::fs::read_to_string(&path).unwrap()).unwrap();
-    assert_eq!(preset.display_name.as_deref(), Some("mine"));
-    assert!(copy_keybind_preset_to_folder("default", "mine", &keybinds_dir, None).is_err());
-    assert!(copy_keybind_preset_to_folder("default", "no/slashes", &keybinds_dir, None).is_err());
-}
-
-#[test]
 fn dump_keybinds_prints_the_builtin_presets() {
     assert_eq!(
         crate::setup::specified_keybinds_text("default").as_deref(),
@@ -662,9 +652,6 @@ fn a_command_line_preset_beats_the_config_and_the_layout() {
         keybinds_from_fixture(EXPECTED_UNLOCK_FIRST_KEYBINDS)
     );
     assert_eq!(config.options.default_mode, Some(InputMode::Locked));
-    let snapshot = config.keybinds_selection_snapshot();
-    assert!(snapshot.set_on_command_line);
-    assert!(!snapshot.set_by_layout);
 }
 
 #[test]
@@ -733,16 +720,6 @@ fn command_line_keybinds_are_neither_written_nor_read_from_the_config_file() {
     assert_eq!(read.options.keybinds_preset, None);
     assert_eq!(read.options.keybinds_primary, None);
     assert_eq!(read.keybinds_layers.active.info.name, "default");
-}
-
-#[test]
-fn clearing_command_line_keybinds_returns_to_the_config_preset() {
-    let mut config = user_config("mouse_mode false");
-    config.apply_command_line_keybinds(&command_line_options(Some("unlock-first"), None));
-    config.clear_command_line_keybinds();
-    config.resolve_keybinds();
-    assert_eq!(*config.keybinds, today_default_keybinds());
-    assert_eq!(config.options.default_mode, None);
 }
 
 #[test]
@@ -850,13 +827,6 @@ fn a_command_line_preset_overrides_a_config_block_that_clears_the_defaults() {
     assert!(config
         .to_string(false)
         .contains("keybinds clear-defaults=true"));
-    config.clear_command_line_keybinds();
-    config.resolve_keybinds();
-    assert_eq!(
-        actions_for(&config, InputMode::Normal, "Ctrl r"),
-        Some(switch_to(InputMode::Locked))
-    );
-    assert_eq!(actions_for(&config, InputMode::Normal, "Ctrl p"), None);
 }
 
 #[test]
@@ -884,13 +854,6 @@ fn a_command_line_preset_overrides_the_config_default_mode_without_changing_the_
     assert_eq!(config.options.default_mode, Some(InputMode::Normal));
     let text = config.to_string(false);
     assert!(text.contains("default_mode \"locked\""), "{}", text);
-    assert_eq!(
-        crate::input::config_settings::setting_value(&config, crate::data::SettingKey::DefaultMode),
-        Some("locked".to_owned())
-    );
-    config.clear_command_line_keybinds();
-    config.resolve_keybinds();
-    assert_eq!(config.options.default_mode, Some(InputMode::Locked));
 
     let mut config = user_config("default_mode \"normal\"");
     config.apply_command_line_keybinds(&command_line_options(Some("unlock-first"), None));

@@ -1,4 +1,4 @@
-use zellij_utils::pane_size::{Offset, Viewport};
+use zellij_utils::pane_size::Viewport;
 
 use crate::output::CharacterChunk;
 use crate::panes::terminal_character::{TerminalCharacter, EMPTY_TERMINAL_CHARACTER, RESET_STYLES};
@@ -519,13 +519,7 @@ impl Boundaries {
         rect: &dyn Pane,
         color: Option<(PaletteColor, usize)>, // (color, color_precedence)
         border_style: BorderStyle,
-        pane_is_on_top_of_stack: bool,
-        pane_is_on_bottom_of_stack: bool,
-        pane_is_stacked_under: bool,
-        pane_is_stacked: bool,
     ) {
-        let should_skip_top_boundary = pane_is_stacked && !pane_is_on_top_of_stack;
-        let should_skip_bottom_boundary = pane_is_stacked && !pane_is_on_bottom_of_stack;
         let content_offset = rect.get_content_offset();
         if !self.is_fully_inside_screen(rect) {
             return;
@@ -533,26 +527,11 @@ impl Boundaries {
         if rect.x() > self.viewport.x {
             // left boundary
             let boundary_x_coords = rect.x() - 1;
-            let first_row_coordinates = self.rect_right_boundary_row_start(
-                rect,
-                pane_is_stacked_under,
-                pane_is_stacked,
-                content_offset,
-            );
+            let first_row_coordinates = self.rect_right_boundary_row_start(rect);
             let last_row_coordinates = self.rect_right_boundary_row_end(rect);
             for row in first_row_coordinates..last_row_coordinates {
                 let coordinates = Coordinates::new(boundary_x_coords, row);
                 let symbol_to_add = if row == first_row_coordinates && row != self.viewport.y {
-                    if pane_is_stacked {
-                        BoundarySymbol::new(boundary_type::VERTICAL_RIGHT)
-                            .color(color)
-                            .line_style(border_style.left)
-                    } else {
-                        BoundarySymbol::new(boundary_type::TOP_LEFT)
-                            .color(color)
-                            .line_style(border_style.left)
-                    }
-                } else if row == first_row_coordinates && pane_is_stacked {
                     BoundarySymbol::new(boundary_type::TOP_LEFT)
                         .color(color)
                         .line_style(border_style.left)
@@ -576,7 +555,7 @@ impl Boundaries {
                 self.boundary_characters.insert(coordinates, next_symbol);
             }
         }
-        if rect.y() > self.viewport.y && !should_skip_top_boundary {
+        if rect.y() > self.viewport.y {
             // top boundary
             let boundary_y_coords = rect.y() - 1;
             let first_col_coordinates = self.rect_bottom_boundary_col_start(rect);
@@ -607,29 +586,14 @@ impl Boundaries {
         if self.rect_right_boundary_is_before_screen_edge(rect) {
             // right boundary
             let boundary_x_coords = rect.right_boundary_x_coords() - 1;
-            let first_row_coordinates = self.rect_right_boundary_row_start(
-                rect,
-                pane_is_stacked_under,
-                pane_is_stacked,
-                content_offset,
-            );
+            let first_row_coordinates = self.rect_right_boundary_row_start(rect);
             let last_row_coordinates = self.rect_right_boundary_row_end(rect);
             for row in first_row_coordinates..last_row_coordinates {
                 let coordinates = Coordinates::new(boundary_x_coords, row);
-                let symbol_to_add = if row == first_row_coordinates && pane_is_stacked {
-                    BoundarySymbol::new(boundary_type::VERTICAL_LEFT)
+                let symbol_to_add = if row == first_row_coordinates && row != self.viewport.y {
+                    BoundarySymbol::new(boundary_type::TOP_RIGHT)
                         .color(color)
                         .line_style(border_style.right)
-                } else if row == first_row_coordinates && row != self.viewport.y {
-                    if pane_is_stacked {
-                        BoundarySymbol::new(boundary_type::VERTICAL_LEFT)
-                            .color(color)
-                            .line_style(border_style.right)
-                    } else {
-                        BoundarySymbol::new(boundary_type::TOP_RIGHT)
-                            .color(color)
-                            .line_style(border_style.right)
-                    }
                 } else if row == last_row_coordinates - 1
                     && row != self.viewport.y + self.viewport.rows - 1
                     && content_offset.bottom > 0
@@ -650,7 +614,7 @@ impl Boundaries {
                 self.boundary_characters.insert(coordinates, next_symbol);
             }
         }
-        if self.rect_bottom_boundary_is_before_screen_edge(rect) && !should_skip_bottom_boundary {
+        if self.rect_bottom_boundary_is_before_screen_edge(rect) {
             // bottom boundary
             let boundary_y_coords = rect.bottom_boundary_y_coords() - 1;
             let first_col_coordinates = self.rect_bottom_boundary_col_start(rect);
@@ -717,26 +681,8 @@ impl Boundaries {
     fn rect_bottom_boundary_is_before_screen_edge(&self, rect: &dyn Pane) -> bool {
         rect.y() + rect.rows() < self.viewport.y + self.viewport.rows
     }
-    fn rect_right_boundary_row_start(
-        &self,
-        rect: &dyn Pane,
-        pane_is_stacked_under: bool,
-        pane_is_stacked: bool,
-        content_offset: Offset,
-    ) -> usize {
-        let horizontal_frame_offset = if pane_is_stacked_under {
-            // these panes - panes that are in a stack below the flexible pane - need to have their
-            // content offset taken into account when rendering them (i.e. they are rendered
-            // one line above their actual y coordinates, since they are only 1 line)
-            // as opposed to panes that are in a stack above the flexible pane who do not because
-            // they are rendered in place (the content offset of the stack is "absorbed" by the
-            // flexible pane below them)
-            content_offset.bottom
-        } else if pane_is_stacked {
-            0
-        } else {
-            1
-        };
+    fn rect_right_boundary_row_start(&self, rect: &dyn Pane) -> usize {
+        let horizontal_frame_offset = 1;
         if rect.y() > self.viewport.y {
             rect.y().saturating_sub(horizontal_frame_offset)
         } else {

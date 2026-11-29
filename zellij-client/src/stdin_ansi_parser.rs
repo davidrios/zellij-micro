@@ -14,7 +14,6 @@ use std::time::{Duration, Instant};
 use zellij_utils::{
     data::HostTerminalThemeMode,
     ipc::PixelDimensions,
-    nested_session,
     pane_size::SizeInPixels,
     vendored::termwiz::input::{InputEvent, InputParser},
 };
@@ -68,7 +67,6 @@ pub enum HostReply {
     KittyZlibSupport(bool),
     SixelSupport(bool),
     GraphemeClusterMode(u8),
-    ProgramStatusSupport,
 }
 
 /// Retained alias for the pre-refactor type name used by other modules in
@@ -91,9 +89,6 @@ impl HostReply {
             static ref COLOR_REGISTER_RE: Regex = Regex::new(r"^4;(\d+);(.*)$").unwrap();
         }
         let s = std::str::from_utf8(payload).ok()?;
-        if s == "7501;?" || s.starts_with("7501;?:") {
-            return Some(HostReply::ProgramStatusSupport);
-        }
         if let Some(caps) = BG_RE.captures(s) {
             return Some(HostReply::BackgroundColor(caps[1].to_string()));
         }
@@ -236,16 +231,9 @@ pub struct ParseOutput {
     /// case only the first is honored.
     pub completed_forward: Option<(u32, Vec<u8>)>,
     pub completed_clipboard_forward: Option<(u32, Vec<u8>)>,
-    /// OSC 99 notification-response payloads (one per OSC 99 found in
-    /// the chunk). Routed by the caller as
-    /// `InputInstruction::DesktopNotificationResponse`. Lives here, not
-    /// in the keyboard-parser path, because the residue scrubber
-    /// strips all OSC bytes before the keyboard parser sees them.
-    pub desktop_notifications: Vec<Vec<u8>>,
     /// Residue bytes that were not classified as host replies. These are
     /// the bytes the caller should feed to the keyboard parser.
     pub residue: Vec<u8>,
-    pub nested_frames: Vec<Vec<u8>>,
     /// `true` when the parser still holds buffered partial OSC/CSI
     /// bytes that need an idle-flush to release. The caller uses this
     /// to schedule a finalize tick even when the current chunk
@@ -348,7 +336,6 @@ pub struct StdinAnsiParser {
     /// Same for CSI device-control reports.
     partial_csi: Vec<u8>,
     partial_paste: Vec<u8>,
-    nested_frame_extractor: nested_session::NestedFrameExtractor,
     in_bracketed_paste: bool,
     startup_kitty_probe: StartupKittyProbe,
     startup_kitty_zlib_probe: StartupKittyProbe,
@@ -377,7 +364,6 @@ impl StdinAnsiParser {
             partial_osc: Vec::new(),
             partial_csi: Vec::new(),
             partial_paste: Vec::new(),
-            nested_frame_extractor: nested_session::NestedFrameExtractor::new(),
             in_bracketed_paste: false,
             startup_kitty_probe: StartupKittyProbe::NotSent,
             startup_kitty_zlib_probe: StartupKittyProbe::NotSent,
@@ -573,9 +559,6 @@ impl StdinAnsiParser {
     pub fn feed(&mut self, bytes: &[u8]) -> ParseOutput {
         let mut out = ParseOutput::default();
         self.expire_unanswered_batches();
-        let (bytes, nested_frames) = self.nested_frame_extractor.extract(bytes);
-        let bytes = &bytes[..];
-        out.nested_frames = nested_frames;
         let sanitized = self.extract_kitty_probe_reply(bytes, &mut out.replies);
         // Collect events first (borrow-splits the InputParser across the
         // callback and the post-processing mutations).
@@ -597,11 +580,7 @@ impl StdinAnsiParser {
                     // the keyboard parser runs. Other OSCs are
                     // classified into `HostReply` for cached-state
                     // refinement.
-                    if payload.starts_with(b"99;") {
-                        out.desktop_notifications
-                            .push(payload.get(3..).unwrap_or_default().to_vec());
-                        continue;
-                    } else if let Some(reply) = HostReply::from_osc_payload(&payload) {
+                    if let Some(reply) = HostReply::from_osc_payload(&payload) {
                         out.replies.push(reply);
                     }
                     if payload.starts_with(b"52;") {
@@ -728,7 +707,6 @@ impl StdinAnsiParser {
         out.has_partial_state = !self.partial_osc.is_empty()
             || !self.partial_csi.is_empty()
             || !self.partial_paste.is_empty()
-            || !self.nested_frame_extractor.partial_bytes().is_empty()
             || !self.partial_apc.is_empty();
         out
     }
@@ -744,13 +722,6 @@ impl StdinAnsiParser {
 
     fn classify_partial(&self) -> PendingPartial {
         if !self.partial_paste.is_empty() || !self.partial_apc.is_empty() {
-            PendingPartial::ReplyInProgress
-        } else if self.partial_csi.is_empty()
-            && self.partial_osc.is_empty()
-            && self.nested_frame_extractor.partial_bytes() == [0x1b]
-        {
-            PendingPartial::LoneEsc
-        } else if !self.nested_frame_extractor.partial_bytes().is_empty() {
             PendingPartial::ReplyInProgress
         } else if self.partial_csi.is_empty() && self.partial_osc.is_empty() {
             PendingPartial::None
@@ -776,9 +747,7 @@ impl StdinAnsiParser {
     fn take_fast_partial(&mut self) -> Vec<u8> {
         match self.pending_partial() {
             PendingPartial::LoneEsc | PendingPartial::BareIntroducer => {
-                if !self.nested_frame_extractor.partial_bytes().is_empty() {
-                    self.nested_frame_extractor.take_partial()
-                } else if !self.partial_osc.is_empty() {
+                if !self.partial_osc.is_empty() {
                     std::mem::take(&mut self.partial_osc)
                 } else {
                     std::mem::take(&mut self.partial_csi)
@@ -790,18 +759,15 @@ impl StdinAnsiParser {
 
     pub fn finalize_force(&mut self) -> Vec<u8> {
         self.in_bracketed_paste = false;
-        let mut partial_nested_frame = self.nested_frame_extractor.take_partial();
         let mut out = Vec::with_capacity(
             self.partial_osc.len()
                 + self.partial_csi.len()
                 + self.partial_paste.len()
-                + partial_nested_frame.len()
                 + self.partial_apc.len(),
         );
         out.append(&mut self.partial_osc);
         out.append(&mut self.partial_csi);
         out.append(&mut self.partial_paste);
-        out.append(&mut partial_nested_frame);
         out.append(&mut self.partial_apc);
         if !out.is_empty() {
             self.inner = InputParser::new();

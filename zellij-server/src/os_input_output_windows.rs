@@ -87,7 +87,7 @@ static PIPE_SEQ: AtomicU64 = AtomicU64::new(0);
 //
 // Which backend was picked, and from where, is logged once at startup.
 
-const CONPTY_DLL_ENV_VAR: &str = "ZELLIJ_CONPTY_DLL";
+const CONPTY_DLL_ENV_VAR: &str = "UZELLIJ_CONPTY_DLL";
 const CONPTY_DLL_NAME: &str = "conpty.dll";
 const OPEN_CONSOLE_EXE_NAME: &str = "OpenConsole.exe";
 
@@ -440,7 +440,7 @@ fn build_command_line(cmd: &RunCommand) -> Vec<u16> {
 /// `ZELLIJ_PANE_ID`.
 fn build_environment_block(terminal_id: u32, pane_env: &PaneEnv) -> Vec<u16> {
     let mut variables: BTreeMap<String, String> = std::env::vars()
-        .filter(|(key, _)| !key.eq_ignore_ascii_case("ZELLIJ_PANE_ID"))
+        .filter(|(key, _)| !key.eq_ignore_ascii_case("UZELLIJ_PANE_ID"))
         .collect();
     for (key, value) in pane_env {
         variables.retain(|existing, _| !existing.eq_ignore_ascii_case(key));
@@ -454,7 +454,7 @@ fn build_environment_block(terminal_id: u32, pane_env: &PaneEnv) -> Vec<u16> {
         block.extend(OsStr::new(&entry).encode_wide());
         block.push(0);
     }
-    let pane_entry = format!("ZELLIJ_PANE_ID={}", terminal_id);
+    let pane_entry = format!("UZELLIJ_PANE_ID={}", terminal_id);
     block.extend(OsStr::new(&pane_entry).encode_wide());
     block.push(0);
     block.push(0); // double-null terminator

@@ -186,7 +186,6 @@ fn make_test_bus(
         None,
         None,
         None,
-        None,
         Some(Box::new(mock)),
     );
     (bus, sender_with_ctx)

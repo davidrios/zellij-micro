@@ -1,5 +1,6 @@
 ---
 source: zellij-utils/src/kdl/mod.rs
+assertion_line: 7190
 expression: fake_document.to_string()
 ---
 simplified_ui true
@@ -21,7 +22,6 @@ copy_on_select false
 scrollback_editor "vim"
 session_name "my_cool_session"
 attach_to_session false
-auto_layout false
 session_serialization true
 serialize_pane_viewport false
 scrollback_lines_to_serialize 1000
@@ -29,6 +29,3 @@ styled_underlines false
 serialization_interval 1
 disable_session_metadata true
 support_kitty_keyboard_protocol false
-web_server true
-web_sharing "disabled"
-

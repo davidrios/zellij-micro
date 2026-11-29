@@ -101,9 +101,6 @@ impl ActivePanes {
             }
         }
     }
-    pub fn clone_active_panes(&self) -> HashMap<ClientId, PaneId> {
-        self.active_panes.clone()
-    }
     pub fn contains_key(&self, client_id: &ClientId) -> bool {
         self.active_panes.contains_key(client_id)
     }
@@ -117,7 +114,8 @@ impl ActivePanes {
         }
     }
     fn unfocus_pane(&self, pane_id: PaneId, panes: &mut BTreeMap<PaneId, Box<dyn Pane>>) {
-        if let PaneId::Terminal(terminal_id) = pane_id {
+        {
+            let PaneId::Terminal(terminal_id) = pane_id;
             if let Some(focus_event) = panes.get(&pane_id).and_then(|p| p.unfocus_event()) {
                 let _ = self
                     .os_api
@@ -126,7 +124,8 @@ impl ActivePanes {
         }
     }
     fn focus_pane(&self, pane_id: PaneId, panes: &mut BTreeMap<PaneId, Box<dyn Pane>>) {
-        if let PaneId::Terminal(terminal_id) = pane_id {
+        {
+            let PaneId::Terminal(terminal_id) = pane_id;
             if let Some(focus_event) = panes.get(&pane_id).and_then(|p| p.focus_event()) {
                 let _ = self
                     .os_api

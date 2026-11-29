@@ -27,7 +27,6 @@ pub struct PaneSpec {
     pub y: usize,
     pub cols: Dimension,
     pub rows: Dimension,
-    pub stacked: Option<usize>,
     pub logical_position: Option<usize>,
     pub geom_override: Option<PaneGeom>,
 }
@@ -39,8 +38,6 @@ impl PaneSpec {
             y: self.y,
             rows: self.rows,
             cols: self.cols,
-            stacked: self.stacked,
-            is_pinned: false,
             logical_position: self.logical_position,
         }
     }
@@ -63,27 +60,6 @@ pub fn spec(id: u32, x: usize, y: usize, cols: Dimension, rows: Dimension) -> Pa
         y,
         cols,
         rows,
-        stacked: None,
-        logical_position: None,
-        geom_override: None,
-    }
-}
-
-pub fn spec_stacked(
-    id: u32,
-    x: usize,
-    y: usize,
-    cols: Dimension,
-    rows: Dimension,
-    stack_id: usize,
-) -> PaneSpec {
-    PaneSpec {
-        id: PaneId::Terminal(id),
-        x,
-        y,
-        cols,
-        rows,
-        stacked: Some(stack_id),
         logical_position: None,
         geom_override: None,
     }
@@ -205,9 +181,6 @@ impl Pane for MockPane {
         self.geom_override = Some(pane_geom);
     }
     fn handle_pty_bytes(&mut self, _bytes: VteBytes) {
-        unimplemented!()
-    }
-    fn handle_plugin_bytes(&mut self, _client_id: ClientId, _bytes: VteBytes) {
         unimplemented!()
     }
     fn cursor_coordinates(&self, _client_id: Option<ClientId>) -> Option<(usize, usize, bool)> {

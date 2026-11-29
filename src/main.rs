@@ -1,3 +1,3 @@
 fn main() {
-    zellij::run_zellij()
+    uzellij::run_zellij()
 }

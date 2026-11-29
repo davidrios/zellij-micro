@@ -114,7 +114,7 @@ fn client_to_server_message_over_socket() {
     let mut receiver: IpcReceiverWithContext<ClientToServerMsg> =
         IpcReceiverWithContext::new(stream);
 
-    let msg = receiver.recv_client_msg();
+    let msg = receiver.try_recv_client_msg().ok();
     assert!(msg.is_some(), "should receive a message");
     let (msg, _ctx) = msg.unwrap();
     assert!(
@@ -169,7 +169,7 @@ fn bidirectional_communication_via_fd_duplication() {
             .send_server_msg(ServerToClientMsg::Connected)
             .expect("send failed");
 
-        let msg = receiver.recv_client_msg();
+        let msg = receiver.try_recv_client_msg().ok();
         assert!(msg.is_some(), "server should receive client message");
         let (msg, _) = msg.unwrap();
         assert!(
@@ -231,10 +231,16 @@ fn multiple_messages_in_sequence() {
     let mut receiver: IpcReceiverWithContext<ClientToServerMsg> =
         IpcReceiverWithContext::new(stream);
 
-    let (msg1, _) = receiver.recv_client_msg().expect("missing message 1");
+    let (msg1, _) = receiver
+        .try_recv_client_msg()
+        .ok()
+        .expect("missing message 1");
     assert!(matches!(msg1, ClientToServerMsg::ConnStatus));
 
-    let (msg2, _) = receiver.recv_client_msg().expect("missing message 2");
+    let (msg2, _) = receiver
+        .try_recv_client_msg()
+        .ok()
+        .expect("missing message 2");
     match msg2 {
         ClientToServerMsg::TerminalResize { new_size } => {
             assert_eq!(new_size.rows, 50);
@@ -243,7 +249,10 @@ fn multiple_messages_in_sequence() {
         other => panic!("expected TerminalResize, got: {:?}", other),
     }
 
-    let (msg3, _) = receiver.recv_client_msg().expect("missing message 3");
+    let (msg3, _) = receiver
+        .try_recv_client_msg()
+        .ok()
+        .expect("missing message 3");
     assert!(matches!(msg3, ClientToServerMsg::KillSession));
 
     client.join().expect("client thread panicked");
@@ -272,10 +281,10 @@ fn receiver_returns_none_on_closed_connection() {
 
     client.join().expect("client thread panicked");
 
-    let msg = receiver.recv_client_msg();
+    let msg = receiver.try_recv_client_msg().ok();
     assert!(msg.is_some(), "should receive the sent message");
 
-    let msg = receiver.recv_client_msg();
+    let msg = receiver.try_recv_client_msg().ok();
     assert!(msg.is_none(), "should return None after connection closed");
 }
 
@@ -409,7 +418,7 @@ fn session_probe_accepts_responding_socket() {
             IpcReceiverWithContext::new(stream);
         let mut sender: IpcSenderWithContext<ServerToClientMsg> = receiver.get_sender();
 
-        let msg = receiver.recv_client_msg();
+        let msg = receiver.try_recv_client_msg().ok();
         assert!(matches!(msg, Some((ClientToServerMsg::ConnStatus, _))));
 
         sender

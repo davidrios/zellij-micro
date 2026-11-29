@@ -1191,16 +1191,6 @@ impl TerminalCharacter {
     pub fn shares_styles_with(&self, other: &TerminalCharacter) -> bool {
         self.styles.ptr_eq(&other.styles)
     }
-    pub fn copy_glyph_from(&mut self, other: &TerminalCharacter) {
-        if other.is_tagged() {
-            cluster_table::retain(other.extra_value() & EXTRA_VALUE_MASK);
-        }
-        if self.is_tagged() {
-            cluster_table::release(self.extra_value() & EXTRA_VALUE_MASK);
-        }
-        self.character = other.character;
-        self.packed = other.packed;
-    }
 
     #[inline]
     pub fn copy_plain_glyph(&mut self, character: char, width: u8) {
@@ -1388,13 +1378,6 @@ impl TerminalCharacter {
         }
     }
 
-    pub fn clear_attached(&mut self) {
-        if let Attached::Table(id) = self.attached() {
-            cluster_table::release(id);
-        }
-        self.packed &= 0xff;
-    }
-
     pub fn last_char(&self) -> char {
         match self.attached() {
             Attached::None => self.character,
@@ -1402,18 +1385,6 @@ impl TerminalCharacter {
             Attached::Table(id) => cluster_table::text(id)
                 .and_then(|text| text.chars().last())
                 .unwrap_or(self.character),
-        }
-    }
-
-    pub fn code_point_count(&self) -> usize {
-        match self.attached() {
-            Attached::None => 1,
-            Attached::Inline(_) => 2,
-            Attached::Table(id) => {
-                1 + cluster_table::text(id)
-                    .map(|text| text.chars().count())
-                    .unwrap_or(0)
-            },
         }
     }
 
@@ -1431,19 +1402,6 @@ impl TerminalCharacter {
         }
     }
 
-    pub fn for_each_char(&self, mut f: impl FnMut(char)) {
-        f(self.character);
-        match self.attached() {
-            Attached::None => {},
-            Attached::Inline(c) => f(c),
-            Attached::Table(id) => {
-                if let Some(text) = cluster_table::text(id) {
-                    text.chars().for_each(f);
-                }
-            },
-        }
-    }
-
     pub fn text(&self) -> Cow<'_, str> {
         if !self.has_attached() {
             let mut buf = String::with_capacity(4);
@@ -1455,26 +1413,11 @@ impl TerminalCharacter {
         Cow::Owned(out)
     }
 
-    pub fn utf8_len(&self) -> usize {
-        if !self.has_attached() {
-            return self.character.len_utf8();
-        }
-        let mut len = 0;
-        self.for_each_char(|c| len += c.len_utf8());
-        len
-    }
-
     pub fn natural_width(&self) -> usize {
         if !self.has_attached() {
             return self.character.width().unwrap_or(0);
         }
         UnicodeWidthStr::width(self.text().as_ref())
-    }
-
-    pub fn summed_code_point_width(&self) -> usize {
-        let mut sum = 0;
-        self.for_each_char(|c| sum += c.width().unwrap_or(0));
-        sum
     }
 }
 

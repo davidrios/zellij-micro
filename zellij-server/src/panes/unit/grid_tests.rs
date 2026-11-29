@@ -19,6 +19,54 @@ use zellij_utils::{
 
 use std::fmt::Write;
 
+/// Test-only accessors that used to live on `Grid` itself.
+trait GridTestExt {
+    fn as_character_lines(&self) -> Vec<Vec<crate::panes::terminal_character::TerminalCharacter>>;
+    fn kitty_placement_count(&self) -> usize;
+    fn kitty_placements(&self) -> &[crate::panes::kitty_graphics::KittyPlacement];
+    fn sixel_image_cell_rows_in_viewport(&self) -> Vec<usize>;
+}
+
+impl GridTestExt for Grid {
+    fn as_character_lines(&self) -> Vec<Vec<crate::panes::terminal_character::TerminalCharacter>> {
+        use crate::panes::terminal_character::EMPTY_TERMINAL_CHARACTER;
+        let mut lines: Vec<Vec<_>> = self
+            .viewport
+            .iter()
+            .map(|r| {
+                let excess_width = r.excess_width();
+                let mut line: Vec<_> = r.columns.iter().cloned().collect();
+                line.resize(
+                    self.width.saturating_sub(excess_width),
+                    EMPTY_TERMINAL_CHARACTER,
+                );
+                line
+            })
+            .collect();
+        let empty_row = vec![EMPTY_TERMINAL_CHARACTER; self.width];
+        for _ in lines.len()..self.height {
+            lines.push(empty_row.clone());
+        }
+        lines
+    }
+    fn kitty_placement_count(&self) -> usize {
+        self.kitty_grid.placement_count()
+    }
+    fn kitty_placements(&self) -> &[crate::panes::kitty_graphics::KittyPlacement] {
+        self.kitty_grid.placements()
+    }
+    fn sixel_image_cell_rows_in_viewport(&self) -> Vec<usize> {
+        let mut rows: Vec<usize> = self
+            .sixel_grid
+            .image_cell_coordinates_in_viewport(self.height, self.lines_above.len())
+            .iter()
+            .map(|(top_edge, _, _, _)| *top_edge)
+            .collect();
+        rows.sort();
+        rows
+    }
+}
+
 #[test]
 fn erase_line_end_pads_wide_characters_to_display_width() {
     use crate::panes::grid::Row;
@@ -3876,270 +3924,6 @@ pub fn cursor_hide_persists_through_alternate_screen() {
 }
 
 #[test]
-fn table_ui_component() {
-    let mut vte_parser = vt_parser::Parser::new();
-    let sixel_image_store = Rc::new(RefCell::new(SixelImageStore::default()));
-    let terminal_emulator_color_codes = Rc::new(RefCell::new(HashMap::new()));
-    let debug = false;
-    let arrow_fonts = true;
-    let styled_underlines = true;
-    let osc8_hyperlinks = true;
-    let explicitly_disable_kitty_keyboard_protocol = false;
-    let mut grid = Grid::new(
-        41,
-        110,
-        Rc::new(RefCell::new(Palette::default())),
-        terminal_emulator_color_codes,
-        Rc::new(RefCell::new(LinkHandler::new())),
-        Rc::new(RefCell::new(None)),
-        sixel_image_store,
-        Rc::new(RefCell::new(KittyImageStore::default())),
-        Style::default(),
-        debug,
-        arrow_fonts,
-        styled_underlines,
-        osc8_hyperlinks,
-        explicitly_disable_kitty_keyboard_protocol,
-    );
-    grid.ui_components_enabled = true;
-    let fixture_name = "table-ui-component";
-    let content = read_fixture(fixture_name);
-    vte_parser.feed(&mut grid, &content);
-    assert_snapshot!(format!("{:?}", grid));
-}
-
-#[test]
-fn table_ui_component_with_coordinates() {
-    let mut vte_parser = vt_parser::Parser::new();
-    let sixel_image_store = Rc::new(RefCell::new(SixelImageStore::default()));
-    let terminal_emulator_color_codes = Rc::new(RefCell::new(HashMap::new()));
-    let debug = false;
-    let arrow_fonts = true;
-    let styled_underlines = true;
-    let osc8_hyperlinks = true;
-    let explicitly_disable_kitty_keyboard_protocol = false;
-    let mut grid = Grid::new(
-        41,
-        110,
-        Rc::new(RefCell::new(Palette::default())),
-        terminal_emulator_color_codes,
-        Rc::new(RefCell::new(LinkHandler::new())),
-        Rc::new(RefCell::new(None)),
-        sixel_image_store,
-        Rc::new(RefCell::new(KittyImageStore::default())),
-        Style::default(),
-        debug,
-        arrow_fonts,
-        styled_underlines,
-        osc8_hyperlinks,
-        explicitly_disable_kitty_keyboard_protocol,
-    );
-    grid.ui_components_enabled = true;
-    let fixture_name = "table-ui-component-with-coordinates";
-    let content = read_fixture(fixture_name);
-    vte_parser.feed(&mut grid, &content);
-    assert_snapshot!(format!("{:?}", grid));
-}
-
-#[test]
-fn ribbon_ui_component() {
-    let mut vte_parser = vt_parser::Parser::new();
-    let sixel_image_store = Rc::new(RefCell::new(SixelImageStore::default()));
-    let terminal_emulator_color_codes = Rc::new(RefCell::new(HashMap::new()));
-    let debug = false;
-    let arrow_fonts = true;
-    let styled_underlines = true;
-    let osc8_hyperlinks = true;
-    let explicitly_disable_kitty_keyboard_protocol = false;
-    let mut grid = Grid::new(
-        41,
-        110,
-        Rc::new(RefCell::new(Palette::default())),
-        terminal_emulator_color_codes,
-        Rc::new(RefCell::new(LinkHandler::new())),
-        Rc::new(RefCell::new(None)),
-        sixel_image_store,
-        Rc::new(RefCell::new(KittyImageStore::default())),
-        Style::default(),
-        debug,
-        arrow_fonts,
-        styled_underlines,
-        osc8_hyperlinks,
-        explicitly_disable_kitty_keyboard_protocol,
-    );
-    grid.ui_components_enabled = true;
-    let fixture_name = "ribbon-ui-component";
-    let content = read_fixture(fixture_name);
-    vte_parser.feed(&mut grid, &content);
-    assert_snapshot!(format!("{:?}", grid));
-}
-
-#[test]
-fn ribbon_ui_component_with_coordinates() {
-    let mut vte_parser = vt_parser::Parser::new();
-    let sixel_image_store = Rc::new(RefCell::new(SixelImageStore::default()));
-    let terminal_emulator_color_codes = Rc::new(RefCell::new(HashMap::new()));
-    let debug = false;
-    let arrow_fonts = true;
-    let styled_underlines = true;
-    let osc8_hyperlinks = true;
-    let explicitly_disable_kitty_keyboard_protocol = false;
-    let mut grid = Grid::new(
-        41,
-        110,
-        Rc::new(RefCell::new(Palette::default())),
-        terminal_emulator_color_codes,
-        Rc::new(RefCell::new(LinkHandler::new())),
-        Rc::new(RefCell::new(None)),
-        sixel_image_store,
-        Rc::new(RefCell::new(KittyImageStore::default())),
-        Style::default(),
-        debug,
-        arrow_fonts,
-        styled_underlines,
-        osc8_hyperlinks,
-        explicitly_disable_kitty_keyboard_protocol,
-    );
-    grid.ui_components_enabled = true;
-    let fixture_name = "ribbon-ui-component-with-coordinates";
-    let content = read_fixture(fixture_name);
-    vte_parser.feed(&mut grid, &content);
-    assert_snapshot!(format!("{:?}", grid));
-}
-
-#[test]
-fn nested_list_ui_component() {
-    let mut vte_parser = vt_parser::Parser::new();
-    let sixel_image_store = Rc::new(RefCell::new(SixelImageStore::default()));
-    let terminal_emulator_color_codes = Rc::new(RefCell::new(HashMap::new()));
-    let debug = false;
-    let arrow_fonts = true;
-    let styled_underlines = true;
-    let osc8_hyperlinks = true;
-    let explicitly_disable_kitty_keyboard_protocol = false;
-    let mut grid = Grid::new(
-        41,
-        120,
-        Rc::new(RefCell::new(Palette::default())),
-        terminal_emulator_color_codes,
-        Rc::new(RefCell::new(LinkHandler::new())),
-        Rc::new(RefCell::new(None)),
-        sixel_image_store,
-        Rc::new(RefCell::new(KittyImageStore::default())),
-        Style::default(),
-        debug,
-        arrow_fonts,
-        styled_underlines,
-        osc8_hyperlinks,
-        explicitly_disable_kitty_keyboard_protocol,
-    );
-    grid.ui_components_enabled = true;
-    let fixture_name = "nested-list-ui-component";
-    let content = read_fixture(fixture_name);
-    vte_parser.feed(&mut grid, &content);
-    assert_snapshot!(format!("{:?}", grid));
-}
-
-#[test]
-fn nested_list_ui_component_with_coordinates() {
-    let mut vte_parser = vt_parser::Parser::new();
-    let sixel_image_store = Rc::new(RefCell::new(SixelImageStore::default()));
-    let terminal_emulator_color_codes = Rc::new(RefCell::new(HashMap::new()));
-    let debug = false;
-    let arrow_fonts = true;
-    let styled_underlines = true;
-    let osc8_hyperlinks = true;
-    let explicitly_disable_kitty_keyboard_protocol = false;
-    let mut grid = Grid::new(
-        41,
-        120,
-        Rc::new(RefCell::new(Palette::default())),
-        terminal_emulator_color_codes,
-        Rc::new(RefCell::new(LinkHandler::new())),
-        Rc::new(RefCell::new(None)),
-        sixel_image_store,
-        Rc::new(RefCell::new(KittyImageStore::default())),
-        Style::default(),
-        debug,
-        arrow_fonts,
-        styled_underlines,
-        osc8_hyperlinks,
-        explicitly_disable_kitty_keyboard_protocol,
-    );
-    grid.ui_components_enabled = true;
-    let fixture_name = "nested-list-ui-component-with-coordinates";
-    let content = read_fixture(fixture_name);
-    vte_parser.feed(&mut grid, &content);
-    assert_snapshot!(format!("{:?}", grid));
-}
-
-#[test]
-fn text_ui_component() {
-    let mut vte_parser = vt_parser::Parser::new();
-    let sixel_image_store = Rc::new(RefCell::new(SixelImageStore::default()));
-    let terminal_emulator_color_codes = Rc::new(RefCell::new(HashMap::new()));
-    let debug = false;
-    let arrow_fonts = true;
-    let styled_underlines = true;
-    let osc8_hyperlinks = true;
-    let explicitly_disable_kitty_keyboard_protocol = false;
-    let mut grid = Grid::new(
-        41,
-        120,
-        Rc::new(RefCell::new(Palette::default())),
-        terminal_emulator_color_codes,
-        Rc::new(RefCell::new(LinkHandler::new())),
-        Rc::new(RefCell::new(None)),
-        sixel_image_store,
-        Rc::new(RefCell::new(KittyImageStore::default())),
-        Style::default(),
-        debug,
-        arrow_fonts,
-        styled_underlines,
-        osc8_hyperlinks,
-        explicitly_disable_kitty_keyboard_protocol,
-    );
-    grid.ui_components_enabled = true;
-    let fixture_name = "text-ui-component";
-    let content = read_fixture(fixture_name);
-    vte_parser.feed(&mut grid, &content);
-    assert_snapshot!(format!("{:?}", grid));
-}
-
-#[test]
-fn text_ui_component_with_coordinates() {
-    let mut vte_parser = vt_parser::Parser::new();
-    let sixel_image_store = Rc::new(RefCell::new(SixelImageStore::default()));
-    let terminal_emulator_color_codes = Rc::new(RefCell::new(HashMap::new()));
-    let debug = false;
-    let arrow_fonts = true;
-    let styled_underlines = true;
-    let osc8_hyperlinks = true;
-    let explicitly_disable_kitty_keyboard_protocol = false;
-    let mut grid = Grid::new(
-        41,
-        120,
-        Rc::new(RefCell::new(Palette::default())),
-        terminal_emulator_color_codes,
-        Rc::new(RefCell::new(LinkHandler::new())),
-        Rc::new(RefCell::new(None)),
-        sixel_image_store,
-        Rc::new(RefCell::new(KittyImageStore::default())),
-        Style::default(),
-        debug,
-        arrow_fonts,
-        styled_underlines,
-        osc8_hyperlinks,
-        explicitly_disable_kitty_keyboard_protocol,
-    );
-    grid.ui_components_enabled = true;
-    let fixture_name = "text-ui-component-with-coordinates";
-    let content = read_fixture(fixture_name);
-    vte_parser.feed(&mut grid, &content);
-    assert_snapshot!(format!("{:?}", grid));
-}
-
-#[test]
 fn cannot_escape_scroll_region() {
     // this tests a fix for a bug where it would be possible to set the scroll region bounds beyond
     // the pane height, which would then allow a goto instruction beyond the scroll region to scape
@@ -4949,447 +4733,7 @@ fn osc_11_set_bg_produces_ansi_in_render_output() {
     }
 }
 
-// =====================================================================
-// Plugin Highlight Engine Tests
-// =====================================================================
-
-use crate::panes::grid::MouseTracking;
 use crate::panes::terminal_character::AnsiCode;
-use std::collections::BTreeMap;
-use zellij_utils::data::{HighlightLayer, HighlightStyle, RegexHighlight};
-
-fn create_highlight(
-    pattern: &str,
-    on_hover: bool,
-    bold: bool,
-    italic: bool,
-    underline: bool,
-    layer: HighlightLayer,
-) -> RegexHighlight {
-    RegexHighlight {
-        pattern: pattern.to_string(),
-        style: HighlightStyle::Emphasis0,
-        layer,
-        context: BTreeMap::new(),
-        on_hover,
-        bold,
-        italic,
-        underline,
-        tooltip_text: None,
-    }
-}
-
-#[test]
-fn set_plugin_regex_highlights_basic_match() {
-    let mut grid = create_grid_with_content("hello foo bar\n");
-    let highlights = vec![RegexHighlight {
-        pattern: "foo".into(),
-        style: HighlightStyle::Emphasis0,
-        layer: HighlightLayer::Hint,
-        context: BTreeMap::new(),
-        on_hover: false,
-        bold: false,
-        italic: false,
-        underline: true,
-        tooltip_text: None,
-    }];
-    grid.set_plugin_regex_highlights(1, highlights, &Style::default());
-    let slot = grid.plugin_highlights.get(&1);
-    assert!(slot.is_some());
-    let entries = slot.unwrap();
-    assert_eq!(entries.len(), 1);
-    assert!(entries[0].1.regex.is_match("foo"));
-}
-
-#[test]
-fn set_plugin_regex_highlights_no_match() {
-    let mut grid = create_grid_with_content("hello world bar\n");
-    let highlights = vec![create_highlight(
-        "xyz123",
-        false,
-        false,
-        false,
-        false,
-        HighlightLayer::Hint,
-    )];
-    grid.set_plugin_regex_highlights(1, highlights, &Style::default());
-
-    // No position in the viewport should match
-    for col in 0..15 {
-        assert!(grid.plugin_highlight_at(&Position::new(0, col)).is_none());
-    }
-}
-
-#[test]
-fn clear_plugin_highlights_removes_highlights() {
-    let mut grid = create_grid_with_content("hello foo bar\n");
-    let highlights = vec![create_highlight(
-        "foo",
-        false,
-        false,
-        false,
-        true,
-        HighlightLayer::Hint,
-    )];
-    grid.set_plugin_regex_highlights(1, highlights, &Style::default());
-    assert!(grid.plugin_highlights.get(&1).is_some());
-
-    grid.clear_plugin_highlights(1);
-    assert!(grid.plugin_highlights.get(&1).is_none());
-}
-
-#[test]
-fn multiple_plugins_highlights_independent() {
-    let mut grid = create_grid_with_content("aaa bbb ccc\n");
-    let h1 = vec![create_highlight(
-        "aaa",
-        false,
-        false,
-        false,
-        false,
-        HighlightLayer::Hint,
-    )];
-    let h2 = vec![create_highlight(
-        "bbb",
-        false,
-        false,
-        false,
-        false,
-        HighlightLayer::Hint,
-    )];
-    grid.set_plugin_regex_highlights(1, h1, &Style::default());
-    grid.set_plugin_regex_highlights(2, h2, &Style::default());
-
-    assert!(grid.plugin_highlights.get(&1).is_some());
-    assert!(grid.plugin_highlights.get(&2).is_some());
-
-    grid.clear_plugin_highlights(1);
-    assert!(grid.plugin_highlights.get(&1).is_none());
-    assert!(grid.plugin_highlights.get(&2).is_some());
-}
-
-#[test]
-fn upsert_replaces_same_pattern() {
-    let mut grid = create_grid_with_content("foo bar\n");
-    let h1 = vec![RegexHighlight {
-        pattern: "foo".into(),
-        style: HighlightStyle::Emphasis0,
-        layer: HighlightLayer::Hint,
-        context: BTreeMap::new(),
-        on_hover: false,
-        bold: false,
-        italic: false,
-        underline: true,
-        tooltip_text: None,
-    }];
-    grid.set_plugin_regex_highlights(1, h1, &Style::default());
-
-    let h2 = vec![RegexHighlight {
-        pattern: "foo".into(),
-        style: HighlightStyle::Emphasis0,
-        layer: HighlightLayer::Hint,
-        context: BTreeMap::new(),
-        on_hover: false,
-        bold: false,
-        italic: false,
-        underline: false,
-        tooltip_text: None,
-    }];
-    grid.set_plugin_regex_highlights(1, h2, &Style::default());
-
-    let entries = grid.plugin_highlights.get(&1).unwrap();
-    assert_eq!(entries.len(), 1);
-    assert!(!entries[0].1.underline);
-}
-
-#[test]
-fn invalid_regex_does_not_crash() {
-    let mut grid = create_grid_with_content("hello\n");
-    let highlights = vec![create_highlight(
-        "[invalid",
-        false,
-        false,
-        false,
-        false,
-        HighlightLayer::Hint,
-    )];
-    grid.set_plugin_regex_highlights(1, highlights, &Style::default());
-    // Invalid regex should be skipped
-    let slot = grid.plugin_highlights.get(&1);
-    match slot {
-        None => {}, // acceptable
-        Some(entries) => assert_eq!(entries.len(), 0),
-    }
-}
-
-#[test]
-fn plugin_highlight_at_returns_match() {
-    let mut grid = create_grid_with_content("hello foo bar\n");
-    let mut context = BTreeMap::new();
-    context.insert("key".to_string(), "value".to_string());
-    let highlights = vec![RegexHighlight {
-        pattern: "foo".into(),
-        style: HighlightStyle::Emphasis0,
-        layer: HighlightLayer::Hint,
-        context: context.clone(),
-        on_hover: false,
-        bold: false,
-        italic: false,
-        underline: true,
-        tooltip_text: None,
-    }];
-    grid.set_plugin_regex_highlights(1, highlights, &Style::default());
-
-    // "foo" starts at column 6 in "hello foo bar"
-    let result = grid.plugin_highlight_at(&Position::new(0, 6));
-    assert!(result.is_some());
-    let (plugin_id, pattern, matched_string, ctx) = result.unwrap();
-    assert_eq!(plugin_id, 1);
-    assert_eq!(pattern, "foo");
-    assert_eq!(matched_string, "foo");
-    assert_eq!(ctx.get("key").unwrap(), "value");
-}
-
-#[test]
-fn plugin_highlight_at_returns_none_on_miss() {
-    let mut grid = create_grid_with_content("hello foo bar\n");
-    let highlights = vec![create_highlight(
-        "foo",
-        false,
-        false,
-        false,
-        true,
-        HighlightLayer::Hint,
-    )];
-    grid.set_plugin_regex_highlights(1, highlights, &Style::default());
-
-    // Position 0 is in "hello", not "foo"
-    let result = grid.plugin_highlight_at(&Position::new(0, 0));
-    assert!(result.is_none());
-}
-
-#[test]
-fn plugin_highlight_at_wrapped_line() {
-    // Create a narrow grid (10 cols) so that a long string wraps
-    let sixel_image_store = Rc::new(RefCell::new(SixelImageStore::default()));
-    let terminal_emulator_color_codes = Rc::new(RefCell::new(HashMap::new()));
-    let mut grid = Grid::new(
-        5,
-        10,
-        Rc::new(RefCell::new(Palette::default())),
-        terminal_emulator_color_codes,
-        Rc::new(RefCell::new(LinkHandler::new())),
-        Rc::new(RefCell::new(None)),
-        sixel_image_store,
-        Rc::new(RefCell::new(KittyImageStore::default())),
-        Style::default(),
-        false,
-        true,
-        true,
-        true,
-        false,
-    );
-    // Feed a long string that wraps: "abcdefghij" fills row 0, "klmnopqrst" fills row 1
-    let content = "abcdefghijklmnopqrst";
-    let mut vte_parser = vt_parser::Parser::new();
-    vte_parser.feed(&mut grid, content.as_bytes());
-
-    // Set a highlight for "jklm" which spans the wrap boundary
-    let highlights = vec![create_highlight(
-        "jklm",
-        false,
-        false,
-        false,
-        true,
-        HighlightLayer::Hint,
-    )];
-    grid.set_plugin_regex_highlights(1, highlights, &Style::default());
-
-    // "jklm" spans row 0 col 9 through row 1 col 3
-    // Position in the wrapped portion (row 1, col 1 = 'k')
-    let result = grid.plugin_highlight_at(&Position::new(1, 1));
-    assert!(result.is_some());
-    let (plugin_id, _pattern, matched_string, _ctx) = result.unwrap();
-    assert_eq!(plugin_id, 1);
-    assert_eq!(matched_string, "jklm");
-}
-
-const COMBINED_ENTRIES_PATTERN: &str = r"(?:^|\s)((?:abc\.rs|b\.rs)(?:/[A-Za-z0-9_./\-+@%,#=~!\$\{\}\[\]]+)?(?::\d+(?::\d+)?)?)(?::|\s|$)";
-
-#[test]
-fn combined_pattern_highlights_adjacent_entries_separated_by_single_space() {
-    let mut grid = create_grid_with_content("abc.rs b.rs\n");
-    let highlights = vec![create_highlight(
-        COMBINED_ENTRIES_PATTERN,
-        false,
-        false,
-        false,
-        true,
-        HighlightLayer::Hint,
-    )];
-    grid.set_plugin_regex_highlights(1, highlights, &Style::default());
-
-    let first = grid.plugin_highlight_at(&Position::new(0, 0)).unwrap();
-    assert_eq!(first.2, "abc.rs");
-    let second = grid.plugin_highlight_at(&Position::new(0, 8)).unwrap();
-    assert_eq!(second.2, "b.rs");
-    assert!(grid.plugin_highlight_at(&Position::new(0, 6)).is_none());
-    assert_eq!(grid.compute_plugin_highlight_selections().len(), 2);
-}
-
-#[test]
-fn combined_pattern_highlights_entries_on_wrapped_line() {
-    let sixel_image_store = Rc::new(RefCell::new(SixelImageStore::default()));
-    let terminal_emulator_color_codes = Rc::new(RefCell::new(HashMap::new()));
-    let mut grid = Grid::new(
-        5,
-        10,
-        Rc::new(RefCell::new(Palette::default())),
-        terminal_emulator_color_codes,
-        Rc::new(RefCell::new(LinkHandler::new())),
-        Rc::new(RefCell::new(None)),
-        sixel_image_store,
-        Rc::new(RefCell::new(KittyImageStore::default())),
-        Style::default(),
-        false,
-        true,
-        true,
-        true,
-        false,
-    );
-    let mut vte_parser = vt_parser::Parser::new();
-    vte_parser.feed(&mut grid, "12345 abc.rs b.rs".as_bytes());
-
-    let highlights = vec![create_highlight(
-        COMBINED_ENTRIES_PATTERN,
-        false,
-        false,
-        false,
-        true,
-        HighlightLayer::Hint,
-    )];
-    grid.set_plugin_regex_highlights(1, highlights, &Style::default());
-
-    let wrapped = grid.plugin_highlight_at(&Position::new(1, 0)).unwrap();
-    assert_eq!(wrapped.2, "abc.rs");
-    let after_wrap = grid.plugin_highlight_at(&Position::new(1, 4)).unwrap();
-    assert_eq!(after_wrap.2, "b.rs");
-    assert_eq!(grid.compute_plugin_highlight_selections().len(), 2);
-}
-
-#[test]
-fn hover_position_triggers_on_hover_highlight() {
-    let mut grid = create_grid_with_content("hello link_text bar\n");
-    let highlights = vec![create_highlight(
-        "link_text",
-        true,
-        false,
-        false,
-        true,
-        HighlightLayer::Hint,
-    )];
-    grid.set_plugin_regex_highlights(1, highlights, &Style::default());
-
-    // Set hover position inside "link_text" (starts at col 6)
-    grid.set_hover_position(Some(Position::new(0, 8)));
-    assert!(grid.hover_position.is_some());
-    assert_eq!(grid.hover_position.unwrap(), Position::new(0, 8));
-
-    // The on_hover entry should exist in plugin_highlights
-    let entries = grid.plugin_highlights.get(&1).unwrap();
-    assert_eq!(entries.len(), 1);
-    assert!(entries[0].1.on_hover);
-}
-
-#[test]
-fn hover_suppressed_when_mouse_tracking_on() {
-    let mut grid = create_grid_with_content("hello link_text bar\n");
-    let highlights = vec![create_highlight(
-        "link_text",
-        true,
-        false,
-        false,
-        true,
-        HighlightLayer::Hint,
-    )];
-    grid.set_plugin_regex_highlights(1, highlights, &Style::default());
-
-    // Enable mouse tracking — the render path should skip hover highlights
-    grid.mouse_tracking = MouseTracking::Normal;
-    grid.set_hover_position(Some(Position::new(0, 8)));
-
-    // The hover position is set regardless (the guard is in the render path),
-    // but we verify that mouse_tracking is non-Off
-    assert!(grid.hover_position.is_some());
-    assert_ne!(grid.mouse_tracking, MouseTracking::Off);
-}
-
-#[test]
-fn wide_char_display_column_mapping() {
-    // CJK characters: "你好" = 2 chars, each 2 display cols wide, so "world" starts at display col 4
-    let mut grid = create_grid_with_content("你好world\n");
-    let highlights = vec![create_highlight(
-        "world",
-        false,
-        false,
-        false,
-        true,
-        HighlightLayer::Hint,
-    )];
-    grid.set_plugin_regex_highlights(1, highlights, &Style::default());
-
-    // "你好" occupies display cols 0-3, "world" starts at display col 4
-    let result = grid.plugin_highlight_at(&Position::new(0, 4));
-    assert!(result.is_some());
-    let (plugin_id, _pattern, matched_string, _ctx) = result.unwrap();
-    assert_eq!(plugin_id, 1);
-    assert_eq!(matched_string, "world");
-
-    // Position 2 should be inside "你好", not "world"
-    let result_miss = grid.plugin_highlight_at(&Position::new(0, 2));
-    assert!(result_miss.is_none());
-}
-
-#[test]
-fn highlight_style_variants_resolve_colors() {
-    use super::resolve_highlight_colors;
-
-    let style = Style::default();
-
-    // HighlightStyle::None returns (None, None)
-    let (fg, bg): (Option<AnsiCode>, Option<AnsiCode>) =
-        resolve_highlight_colors(&HighlightStyle::None, &style);
-    assert!(fg.is_none());
-    assert!(bg.is_none());
-
-    // HighlightStyle::CustomRgb with fg only
-    let (fg, bg): (Option<AnsiCode>, Option<AnsiCode>) = resolve_highlight_colors(
-        &HighlightStyle::CustomRgb {
-            fg: Some((255, 0, 0)),
-            bg: None,
-        },
-        &style,
-    );
-    assert_eq!(fg, Some(AnsiCode::RgbCode((255, 0, 0))));
-    assert!(bg.is_none());
-
-    // HighlightStyle::CustomIndex with bg only
-    let (fg, bg): (Option<AnsiCode>, Option<AnsiCode>) = resolve_highlight_colors(
-        &HighlightStyle::CustomIndex {
-            fg: None,
-            bg: Some(42),
-        },
-        &style,
-    );
-    assert!(fg.is_none());
-    assert_eq!(bg, Some(AnsiCode::ColorIndex(42)));
-
-    // HighlightStyle::Emphasis0 should return a foreground color from the palette
-    let (fg, bg): (Option<AnsiCode>, Option<AnsiCode>) =
-        resolve_highlight_colors(&HighlightStyle::Emphasis0, &style);
-    assert!(fg.is_some());
-    assert!(bg.is_none());
-}
 
 fn create_grid_with_scrollback() -> Grid {
     let sixel_image_store = Rc::new(RefCell::new(SixelImageStore::default()));
@@ -5589,9 +4933,26 @@ fn pane_contents_with_ansi_and_without_have_same_text() {
         "Both should have the same number of viewport lines"
     );
     // Strip ANSI codes from the ansi version and compare plain text content
-    let ansi_escape = regex::Regex::new(r"\x1b\[[0-9;]*m").unwrap();
+    let strip_sgr = |line: &str| -> String {
+        let mut out = String::new();
+        let mut chars = line.chars().peekable();
+        while let Some(c) = chars.next() {
+            if c == '\x1b' && chars.peek() == Some(&'[') {
+                chars.next();
+                while let Some(&n) = chars.peek() {
+                    chars.next();
+                    if !(n.is_ascii_digit() || n == ';') {
+                        break;
+                    }
+                }
+            } else {
+                out.push(c);
+            }
+        }
+        out
+    };
     for (plain_line, ansi_line) in plain.viewport.iter().zip(ansi.viewport.iter()) {
-        let stripped = ansi_escape.replace_all(ansi_line, "").to_string();
+        let stripped = strip_sgr(ansi_line);
         assert_eq!(
             *plain_line, stripped,
             "After stripping ANSI codes, text content should match"
@@ -5602,221 +4963,6 @@ fn pane_contents_with_ansi_and_without_have_same_text() {
 // =====================================================================
 // Highlight Layer Priority Tests
 // =====================================================================
-
-#[test]
-fn higher_layer_wins_plugin_highlight_at() {
-    let mut grid = create_grid_with_content("hello foo bar\n");
-    let h1 = vec![RegexHighlight {
-        pattern: "foo".into(),
-        style: HighlightStyle::Emphasis0,
-        layer: HighlightLayer::Hint,
-        context: BTreeMap::new(),
-        on_hover: false,
-        bold: false,
-        italic: false,
-        underline: false,
-        tooltip_text: None,
-    }];
-    let h2 = vec![RegexHighlight {
-        pattern: "foo".into(),
-        style: HighlightStyle::Emphasis1,
-        layer: HighlightLayer::Tool,
-        context: BTreeMap::new(),
-        on_hover: false,
-        bold: false,
-        italic: false,
-        underline: false,
-        tooltip_text: None,
-    }];
-    grid.set_plugin_regex_highlights(1, h1, &Style::default());
-    grid.set_plugin_regex_highlights(2, h2, &Style::default());
-
-    // "foo" starts at column 6
-    let result = grid.plugin_highlight_at(&Position::new(0, 6));
-    assert!(result.is_some());
-    let (plugin_id, _, _, _) = result.unwrap();
-    assert_eq!(plugin_id, 2, "Tool layer plugin should win over Hint layer");
-}
-
-#[test]
-fn same_layer_both_returned_deterministically() {
-    let mut grid = create_grid_with_content("hello foo bar\n");
-    let h1 = vec![RegexHighlight {
-        pattern: "foo".into(),
-        style: HighlightStyle::Emphasis0,
-        layer: HighlightLayer::Hint,
-        context: BTreeMap::new(),
-        on_hover: false,
-        bold: false,
-        italic: false,
-        underline: false,
-        tooltip_text: None,
-    }];
-    let h2 = vec![RegexHighlight {
-        pattern: "foo".into(),
-        style: HighlightStyle::Emphasis1,
-        layer: HighlightLayer::Hint,
-        context: BTreeMap::new(),
-        on_hover: false,
-        bold: false,
-        italic: false,
-        underline: false,
-        tooltip_text: None,
-    }];
-    grid.set_plugin_regex_highlights(1, h1, &Style::default());
-    grid.set_plugin_regex_highlights(2, h2, &Style::default());
-
-    let result = grid.plugin_highlight_at(&Position::new(0, 6));
-    assert!(
-        result.is_some(),
-        "Same-layer conflicts should not cause errors"
-    );
-}
-
-#[test]
-fn lower_layer_wins_when_higher_layer_absent() {
-    let mut grid = create_grid_with_content("foo bar\n");
-    let h1 = vec![RegexHighlight {
-        pattern: "foo".into(),
-        style: HighlightStyle::Emphasis0,
-        layer: HighlightLayer::Hint,
-        context: BTreeMap::new(),
-        on_hover: false,
-        bold: false,
-        italic: false,
-        underline: false,
-        tooltip_text: None,
-    }];
-    let h2 = vec![RegexHighlight {
-        pattern: "bar".into(),
-        style: HighlightStyle::Emphasis1,
-        layer: HighlightLayer::ActionFeedback,
-        context: BTreeMap::new(),
-        on_hover: false,
-        bold: false,
-        italic: false,
-        underline: false,
-        tooltip_text: None,
-    }];
-    grid.set_plugin_regex_highlights(1, h1, &Style::default());
-    grid.set_plugin_regex_highlights(2, h2, &Style::default());
-
-    // "foo" at col 0 — only Hint layer matches here
-    let result_foo = grid.plugin_highlight_at(&Position::new(0, 0));
-    assert!(result_foo.is_some());
-    assert_eq!(result_foo.unwrap().0, 1);
-
-    // "bar" at col 4 — only ActionFeedback layer matches here
-    let result_bar = grid.plugin_highlight_at(&Position::new(0, 4));
-    assert!(result_bar.is_some());
-    assert_eq!(result_bar.unwrap().0, 2);
-}
-
-#[test]
-fn tooltip_from_higher_layer_wins() {
-    let mut grid = create_grid_with_content("hello foo bar\n");
-    let h1 = vec![RegexHighlight {
-        pattern: "foo".into(),
-        style: HighlightStyle::Emphasis0,
-        layer: HighlightLayer::Hint,
-        context: BTreeMap::new(),
-        on_hover: true,
-        bold: false,
-        italic: false,
-        underline: false,
-        tooltip_text: Some("hint tooltip".to_string()),
-    }];
-    let h2 = vec![RegexHighlight {
-        pattern: "foo".into(),
-        style: HighlightStyle::Emphasis1,
-        layer: HighlightLayer::Tool,
-        context: BTreeMap::new(),
-        on_hover: true,
-        bold: false,
-        italic: false,
-        underline: false,
-        tooltip_text: Some("tool tooltip".to_string()),
-    }];
-    grid.set_plugin_regex_highlights(1, h1, &Style::default());
-    grid.set_plugin_regex_highlights(2, h2, &Style::default());
-
-    // Set hover position inside "foo" (starts at col 6)
-    grid.set_hover_position(Some(Position::new(0, 6)));
-    assert_eq!(
-        grid.cached_hover_tooltip,
-        Some("tool tooltip".to_string()),
-        "Tool layer tooltip should win over Hint layer tooltip"
-    );
-}
-
-#[test]
-fn tooltip_from_lower_layer_when_higher_has_none() {
-    let mut grid = create_grid_with_content("hello foo bar\n");
-    let h1 = vec![RegexHighlight {
-        pattern: "foo".into(),
-        style: HighlightStyle::Emphasis0,
-        layer: HighlightLayer::Hint,
-        context: BTreeMap::new(),
-        on_hover: true,
-        bold: false,
-        italic: false,
-        underline: false,
-        tooltip_text: Some("hint tooltip".to_string()),
-    }];
-    let h2 = vec![RegexHighlight {
-        pattern: "foo".into(),
-        style: HighlightStyle::Emphasis1,
-        layer: HighlightLayer::Tool,
-        context: BTreeMap::new(),
-        on_hover: true,
-        bold: false,
-        italic: false,
-        underline: false,
-        tooltip_text: None,
-    }];
-    grid.set_plugin_regex_highlights(1, h1, &Style::default());
-    grid.set_plugin_regex_highlights(2, h2, &Style::default());
-
-    grid.set_hover_position(Some(Position::new(0, 6)));
-    assert_eq!(
-        grid.cached_hover_tooltip,
-        Some("hint tooltip".to_string()),
-        "When higher layer has no tooltip, lower layer tooltip should be used"
-    );
-}
-
-#[test]
-fn layer_field_stored_in_compiled_highlight() {
-    let mut grid = create_grid_with_content("foo bar\n");
-    let highlights = vec![RegexHighlight {
-        pattern: "foo".into(),
-        style: HighlightStyle::Emphasis0,
-        layer: HighlightLayer::ActionFeedback,
-        context: BTreeMap::new(),
-        on_hover: false,
-        bold: false,
-        italic: false,
-        underline: false,
-        tooltip_text: None,
-    }];
-    grid.set_plugin_regex_highlights(1, highlights, &Style::default());
-    assert_eq!(
-        grid.plugin_highlights.get(&1).unwrap()[0].1.layer,
-        HighlightLayer::ActionFeedback,
-        "Layer field should be propagated through compilation"
-    );
-}
-
-#[test]
-fn default_layer_is_hint() {
-    assert_eq!(HighlightLayer::default(), HighlightLayer::Hint);
-}
-
-#[test]
-fn layer_ordering() {
-    assert!(HighlightLayer::Hint < HighlightLayer::Tool);
-    assert!(HighlightLayer::Tool < HighlightLayer::ActionFeedback);
-}
 
 fn row_text(row: &super::super::Row) -> String {
     row.columns
@@ -6717,480 +5863,6 @@ fn csi_5n_status_query_still_handled_locally() {
         vec![b"\x1b[0n".to_vec()],
         "DSR 5 must still produce its local 'all good' reply"
     );
-}
-
-fn new_grid_for_nested_frames() -> Grid {
-    let sixel_image_store = Rc::new(RefCell::new(SixelImageStore::default()));
-    let terminal_emulator_color_codes = Rc::new(RefCell::new(HashMap::new()));
-    Grid::new(
-        41,
-        110,
-        Rc::new(RefCell::new(Palette::default())),
-        terminal_emulator_color_codes,
-        Rc::new(RefCell::new(LinkHandler::new())),
-        Rc::new(RefCell::new(None)),
-        sixel_image_store,
-        Rc::new(RefCell::new(KittyImageStore::default())),
-        Style::default(),
-        false,
-        true,
-        true,
-        true,
-        false,
-    )
-}
-
-fn nested_announce_message() -> zellij_utils::nested_session::NestedSessionMessage {
-    zellij_utils::nested_session::NestedSessionMessage::Announce {
-        session_name: "guest-session".to_owned(),
-        capabilities: vec![zellij_utils::nested_session::NestedSessionCapability::NestedControl],
-    }
-}
-
-#[test]
-fn nested_session_frame_is_staged_for_dispatch() {
-    let mut vte_parser = vt_parser::Parser::new();
-    let mut grid = new_grid_for_nested_frames();
-    let message = nested_announce_message();
-    vte_parser.feed(
-        &mut grid,
-        &zellij_utils::nested_session::encode_frame(&message),
-    );
-    assert_eq!(grid.pending_nested_session_messages, vec![message]);
-}
-
-#[test]
-fn nested_session_frame_split_across_feeds_is_staged() {
-    let mut vte_parser = vt_parser::Parser::new();
-    let mut grid = new_grid_for_nested_frames();
-    let message = nested_announce_message();
-    let frame = zellij_utils::nested_session::encode_frame(&message);
-    let (first_half, second_half) = frame.split_at(frame.len() / 2);
-    vte_parser.feed(&mut grid, first_half);
-    assert!(grid.pending_nested_session_messages.is_empty());
-    vte_parser.feed(&mut grid, second_half);
-    assert_eq!(grid.pending_nested_session_messages, vec![message]);
-}
-
-#[test]
-fn dcs_with_wrong_magic_param_is_not_staged() {
-    let mut vte_parser = vt_parser::Parser::new();
-    let mut grid = new_grid_for_nested_frames();
-    vte_parser.feed(&mut grid, b"\x1bP26662nAAAA\x1b\\");
-    assert!(grid.pending_nested_session_messages.is_empty());
-}
-
-#[test]
-fn dcs_with_intermediates_is_not_staged() {
-    let mut vte_parser = vt_parser::Parser::new();
-    let mut grid = new_grid_for_nested_frames();
-    vte_parser.feed(&mut grid, b"\x1bP26661$nAAAA\x1b\\");
-    assert!(grid.pending_nested_session_messages.is_empty());
-}
-
-#[test]
-fn dcs_n_without_params_is_not_staged() {
-    let mut vte_parser = vt_parser::Parser::new();
-    let mut grid = new_grid_for_nested_frames();
-    vte_parser.feed(&mut grid, b"\x1bPnAAAA\x1b\\");
-    assert!(grid.pending_nested_session_messages.is_empty());
-}
-
-#[test]
-fn nested_session_frame_with_garbage_payload_is_dropped() {
-    let mut vte_parser = vt_parser::Parser::new();
-    let mut grid = new_grid_for_nested_frames();
-    vte_parser.feed(&mut grid, b"\x1bP26661n!!!not-base64!!!\x1b\\");
-    assert!(grid.pending_nested_session_messages.is_empty());
-}
-
-fn serialize_text_bytes(text: &str) -> String {
-    text.as_bytes()
-        .iter()
-        .map(|byte| byte.to_string())
-        .collect::<Vec<_>>()
-        .join(",")
-}
-
-fn render_ui_component(component_name: &str, serialized_params: &str) -> Grid {
-    let mut vte_parser = vt_parser::Parser::new();
-    let mut grid = new_grid_for_nested_frames();
-    grid.ui_components_enabled = true;
-    let dcs = format!("\u{1b}Pz{};{}\u{1b}\\", component_name, serialized_params);
-    vte_parser.feed(&mut grid, dcs.as_bytes());
-    grid
-}
-
-fn styled_cells_of(
-    grid: &Grid,
-    needle: char,
-) -> Vec<crate::panes::terminal_character::CharacterStyles> {
-    let mut styles = vec![];
-    for line in grid.as_character_lines() {
-        for terminal_character in line {
-            if terminal_character.character == needle {
-                styles.push(*terminal_character.styles);
-            }
-        }
-    }
-    styles
-}
-
-#[test]
-fn disabled_ribbon_renders_italic_non_bold_unselected() {
-    use crate::panes::terminal_character::AnsiCode;
-    let grid = render_ui_component("ribbon", &format!("d{}", serialize_text_bytes("RES")));
-    let letter_styles = styled_cells_of(&grid, 'R');
-    assert!(!letter_styles.is_empty());
-    for style in letter_styles {
-        assert_eq!(style.italic, Some(AnsiCode::On));
-        assert_ne!(style.bold, Some(AnsiCode::On));
-    }
-}
-
-#[test]
-fn disabled_text_with_opaque_flag_keeps_a_background() {
-    use crate::panes::terminal_character::AnsiCode;
-    let grid = render_ui_component("text", &format!("zd{}", serialize_text_bytes("RES")));
-    let letter_styles = styled_cells_of(&grid, 'R');
-    assert!(!letter_styles.is_empty());
-    for style in letter_styles {
-        assert_eq!(style.italic, Some(AnsiCode::On));
-        assert_ne!(style.bold, Some(AnsiCode::On));
-        assert!(style.background.is_some());
-    }
-}
-
-#[test]
-fn disabled_text_renders_italic_non_bold() {
-    use crate::panes::terminal_character::AnsiCode;
-    let grid = render_ui_component("text", &format!("d{}", serialize_text_bytes("RES")));
-    let letter_styles = styled_cells_of(&grid, 'R');
-    assert!(!letter_styles.is_empty());
-    for style in letter_styles {
-        assert_eq!(style.italic, Some(AnsiCode::On));
-        assert_ne!(style.bold, Some(AnsiCode::On));
-    }
-}
-
-#[test]
-fn ui_component_flag_prefixes_parse_order_independently() {
-    let baseline = render_ui_component("text", &format!("xzd{}", serialize_text_bytes("RES")));
-    let baseline_styles = styled_cells_of(&baseline, 'R');
-    for prefix in ["xdz", "zxd", "zdx", "dxz", "dzx"] {
-        let grid = render_ui_component(
-            "text",
-            &format!("{}{}", prefix, serialize_text_bytes("RES")),
-        );
-        assert_eq!(
-            styled_cells_of(&grid, 'R'),
-            baseline_styles,
-            "prefix {prefix} should parse the same flags as xzd"
-        );
-    }
-}
-
-fn widget_lines(grid: &Grid) -> Vec<String> {
-    grid.as_character_lines()
-        .iter()
-        .map(|line| {
-            line.iter()
-                .map(|c| c.character)
-                .collect::<String>()
-                .trim_end()
-                .to_owned()
-        })
-        .collect()
-}
-
-fn styled_line(grid: &Grid, line_index: usize) -> String {
-    grid.as_character_lines()
-        .get(line_index)
-        .map(|line| {
-            line.iter()
-                .map(|c| format!("{}{}", *c.styles, c.character))
-                .collect::<String>()
-        })
-        .unwrap_or_default()
-}
-
-fn styles_at(
-    grid: &Grid,
-    line_index: usize,
-    column: usize,
-) -> crate::panes::terminal_character::CharacterStyles {
-    *grid.as_character_lines()[line_index][column].styles
-}
-
-const GRAY_BACKGROUND: &str = "\u{1b}[48;2;56;56;56m";
-const LIGHT_GRAY_BACKGROUND: &str = "\u{1b}[48;2;215;215;215m";
-const GREEN_BACKGROUND: &str = "\u{1b}[48;2;150;220;90m";
-const GREEN_FOREGROUND: &str = "\u{1b}[38;2;150;220;90m";
-const RED_FOREGROUND: &str = "\u{1b}[38;2;255;95;110m";
-
-#[test]
-fn button_ui_component_renders_each_look_in_grays() {
-    use crate::panes::terminal_character::AnsiCode;
-    let label = serialize_text_bytes("Save");
-    let normal = render_ui_component("button", &format!("1/1/8/1;;{}", label));
-    assert_eq!(widget_lines(&normal)[1], " [ Save ]");
-    assert!(!styled_line(&normal, 1).contains(GRAY_BACKGROUND));
-    let hovered = render_ui_component("button", &format!("1/1/8/1;h;{}", label));
-    assert!(styled_line(&hovered, 1).contains(GRAY_BACKGROUND));
-    let focused = render_ui_component("button", &format!("1/1/8/1;f;{}", label));
-    assert!(styled_line(&focused, 1).contains(GRAY_BACKGROUND));
-    assert!(styled_line(&focused, 1).contains(GREEN_FOREGROUND));
-    assert_eq!(styles_at(&focused, 1, 3).bold, Some(AnsiCode::On));
-    let pressed = render_ui_component("button", &format!("1/1/8/1;p;{}", label));
-    assert!(styled_line(&pressed, 1).contains(LIGHT_GRAY_BACKGROUND));
-    let disabled = render_ui_component("button", &format!("1/1/8/1;d;{}", label));
-    assert_eq!(styles_at(&disabled, 1, 3).italic, Some(AnsiCode::On));
-    assert_eq!(styles_at(&disabled, 1, 3).dim, Some(AnsiCode::On));
-    for grid in [&normal, &hovered, &focused, &pressed, &disabled] {
-        assert!(!styled_line(grid, 1).contains(GREEN_BACKGROUND));
-    }
-}
-
-#[test]
-fn toggle_ui_component_renders_on_off_hover_and_dim_disabled() {
-    use crate::panes::terminal_character::AnsiCode;
-    let label = serialize_text_bytes("Wrap");
-    let on = render_ui_component("toggle", &format!("0/0/10/1;f,on,lw=5;{}", label));
-    assert_eq!(widget_lines(&on)[0], "Wrap [on ]");
-    assert!(!styled_line(&on, 0).contains(GRAY_BACKGROUND));
-    assert!(styled_line(&on, 0).contains(GREEN_FOREGROUND));
-    let off = render_ui_component("toggle", &format!("0/0/10/1;lw=5;{}", label));
-    assert_eq!(widget_lines(&off)[0], "Wrap [off]");
-    assert!(!styled_line(&off, 0).contains(GRAY_BACKGROUND));
-    let hovered = render_ui_component("toggle", &format!("0/0/10/1;h,lw=5;{}", label));
-    assert!(styled_line(&hovered, 0).contains(GRAY_BACKGROUND));
-    let disabled = render_ui_component("toggle", &format!("0/0/10/1;d,on,lw=5;{}", label));
-    assert_eq!(widget_lines(&disabled)[0], "Wrap [on ]");
-    assert_eq!(styles_at(&disabled, 0, 6).italic, Some(AnsiCode::On));
-    assert_eq!(styles_at(&disabled, 0, 6).dim, Some(AnsiCode::On));
-    assert!(!styled_line(&disabled, 0).contains(GRAY_BACKGROUND));
-}
-
-#[test]
-fn dropdown_ui_component_pads_the_field_and_truncates_long_values() {
-    let grid = render_ui_component(
-        "dropdown",
-        &format!(
-            "0/0/20/1;f,lw=5;{};{}",
-            serialize_text_bytes("Mode"),
-            serialize_text_bytes("normal")
-        ),
-    );
-    assert_eq!(widget_lines(&grid)[0], "Mode [ normal    ▾ ]");
-    assert!(styled_line(&grid, 0).contains(GREEN_FOREGROUND));
-    assert!(styled_line(&grid, 0).contains(GRAY_BACKGROUND));
-    let long = render_ui_component(
-        "dropdown",
-        &format!(
-            "0/0/16/1;lw=0;;{}",
-            serialize_text_bytes("a very long value indeed")
-        ),
-    );
-    assert_eq!(widget_lines(&long)[0], "[ a very lo… ▾ ]");
-    assert!(!styled_line(&long, 0).contains(GRAY_BACKGROUND));
-    let hovered = render_ui_component(
-        "dropdown",
-        &format!("0/0/16/1;h,lw=0;;{}", serialize_text_bytes("x")),
-    );
-    assert!(styled_line(&hovered, 0).contains(GRAY_BACKGROUND));
-}
-
-#[test]
-fn menu_ui_component_renders_border_separator_shortcut_and_gray_highlight() {
-    use crate::panes::terminal_character::AnsiCode;
-    let rows = format!(
-        "{}:{};-;d{};m{}",
-        serialize_text_bytes("Copy"),
-        serialize_text_bytes("^C"),
-        serialize_text_bytes("Delete"),
-        serialize_text_bytes("Rename")
-    );
-    let grid = render_ui_component("menu", &format!("2/1/16/6;b,f,hl=0;{}", rows));
-    let lines = widget_lines(&grid);
-    assert_eq!(lines[1], "  ┌──────────────┐");
-    assert_eq!(lines[2], "  │   Copy    ^C │");
-    assert_eq!(lines[3], "  ├──────────────┤");
-    assert_eq!(lines[4], "  │   Delete     │");
-    assert_eq!(lines[5], "  │ ● Rename     │");
-    assert_eq!(lines[6], "  └──────────────┘");
-    assert!(styled_line(&grid, 2).contains(GRAY_BACKGROUND));
-    assert!(!styled_line(&grid, 5).contains(GRAY_BACKGROUND));
-    for line in 1..7 {
-        assert!(!styled_line(&grid, line).contains(GREEN_BACKGROUND));
-    }
-    assert_eq!(styles_at(&grid, 4, 6).italic, Some(AnsiCode::On));
-    assert_eq!(styles_at(&grid, 4, 6).dim, Some(AnsiCode::On));
-}
-
-#[test]
-fn menu_ui_component_shows_hidden_row_counts_instead_of_a_bar() {
-    let rows = ["B", "C"]
-        .iter()
-        .map(|r| serialize_text_bytes(r))
-        .collect::<Vec<_>>()
-        .join(";");
-    let bordered = render_ui_component("menu", &format!("0/0/14/4;b,above=1,below=6;{}", rows));
-    let lines = widget_lines(&bordered);
-    assert_eq!(lines[0], "┌─ ↑ [+1] ───┐");
-    assert_eq!(lines[1], "│   B        │");
-    assert_eq!(lines[3], "└─ ↓ [+6] ───┘");
-    assert!(lines.iter().all(|line| !line.contains('┃')));
-    let borderless = render_ui_component("menu", &format!("0/0/12/4;ind,above=0,below=5;{}", rows));
-    let lines = widget_lines(&borderless);
-    assert_eq!(lines[0], "");
-    assert_eq!(lines[1], "   B");
-    assert_eq!(lines[3], " ↓ [+5]");
-}
-
-#[test]
-fn text_input_ui_component_renders_cursor_placeholder_and_error() {
-    use crate::panes::terminal_character::AnsiCode;
-    let grid = render_ui_component(
-        "text_input",
-        &format!(
-            "0/0/14/2;f,err,lw=0,cur=1;;{};{};",
-            serialize_text_bytes("12a"),
-            serialize_text_bytes("digits only")
-        ),
-    );
-    let lines = widget_lines(&grid);
-    assert_eq!(lines[0], "[ 12a        ]");
-    assert_eq!(lines[1], "✗ digits only");
-    assert_eq!(styles_at(&grid, 0, 3).reverse, Some(AnsiCode::On));
-    assert!(styled_line(&grid, 0).contains(RED_FOREGROUND));
-    assert!(styled_line(&grid, 1).contains(RED_FOREGROUND));
-    let placeholder = render_ui_component(
-        "text_input",
-        &format!(
-            "0/0/20/1;ph,lw=5;{};{};;",
-            serialize_text_bytes("Name"),
-            serialize_text_bytes("type here")
-        ),
-    );
-    assert_eq!(widget_lines(&placeholder)[0], "Name [ type here   ]");
-    assert_eq!(styles_at(&placeholder, 0, 7).italic, Some(AnsiCode::On));
-    let search = render_ui_component(
-        "text_input",
-        &format!(
-            "0/0/24/1;h,lw=0;;{};;{}",
-            serialize_text_bytes("ab"),
-            serialize_text_bytes("3 matches")
-        ),
-    );
-    assert_eq!(widget_lines(&search)[0], "[ ab         3 matches ]");
-    assert!(styled_line(&search, 0).contains(GRAY_BACKGROUND));
-}
-
-#[test]
-fn stepper_ui_component_renders_arrows_and_value() {
-    use crate::panes::terminal_character::AnsiCode;
-    let grid = render_ui_component(
-        "stepper",
-        &format!(
-            "0/0/15/1;f,lmin,lw=6;{};{}",
-            serialize_text_bytes("Width"),
-            serialize_text_bytes("10000")
-        ),
-    );
-    assert_eq!(widget_lines(&grid)[0], "Width ‹ 10000 ›");
-    assert_eq!(styles_at(&grid, 0, 6).dim, Some(AnsiCode::On));
-    assert_eq!(styles_at(&grid, 0, 14).bold, Some(AnsiCode::On));
-    let hovered = render_ui_component(
-        "stepper",
-        &format!("0/0/9/1;h,hinc,lw=0;;{}", serialize_text_bytes("10000")),
-    );
-    assert!(styled_line(&hovered, 0).contains(GRAY_BACKGROUND));
-    assert_eq!(styles_at(&hovered, 0, 8).bold, Some(AnsiCode::On));
-}
-
-#[test]
-fn scroll_indicator_ui_component_renders_arrow_counts() {
-    let grid = render_ui_component("scroll_indicator", "3/0/10/4;r,above=4,below=0");
-    let lines = widget_lines(&grid);
-    assert_eq!(lines[0], "      ↑ [+4]");
-    assert_eq!(lines[1], "");
-    assert_eq!(lines[3], "");
-    let both = render_ui_component("scroll_indicator", "0/0/10/3;above=0,below=12,hd");
-    let lines = widget_lines(&both);
-    assert_eq!(lines[0], "");
-    assert_eq!(lines[2], " ↓ [+12]");
-    assert!(styled_line(&both, 2).contains(GRAY_BACKGROUND));
-}
-
-#[test]
-fn scroll_indicator_ui_component_renders_a_bar_with_counts_to_its_right() {
-    let grid = render_ui_component(
-        "scroll_indicator",
-        "10/0/9/4;bar,f,tot=8,off=4,above=4,below=0,hu",
-    );
-    let lines = widget_lines(&grid);
-    assert_eq!(lines[0], "          │ ↑ [+4]");
-    assert_eq!(lines[1], "          │");
-    assert_eq!(lines[2], "          ┃");
-    assert_eq!(lines[3], "          ┃");
-    assert!(styled_line(&grid, 0).contains(GRAY_BACKGROUND));
-    assert!(styled_line(&grid, 2).contains(GREEN_FOREGROUND));
-}
-
-#[test]
-fn side_menu_ui_component_renders_gray_selection_hover_and_indicators() {
-    let items = format!(
-        "{};{}",
-        serialize_text_bytes("General"),
-        serialize_text_bytes("Theme")
-    );
-    let grid = render_ui_component("side_menu", &format!("0/0/10/3;sel=1,hov=0;{}", items));
-    let lines = widget_lines(&grid);
-    assert_eq!(lines[0], " General │");
-    assert_eq!(lines[1], " Theme   │");
-    assert_eq!(lines[2], "         │");
-    assert!(styled_line(&grid, 1).contains(GRAY_BACKGROUND));
-    assert!(styled_line(&grid, 0).contains(GRAY_BACKGROUND));
-    assert!(!styled_line(&grid, 1).contains(GREEN_BACKGROUND));
-    let scrolled = render_ui_component(
-        "side_menu",
-        &format!("0/0/10/4;f,ind,above=2,below=1;{}", items),
-    );
-    let lines = widget_lines(&scrolled);
-    assert_eq!(lines[0], " ↑ [+2]  │");
-    assert_eq!(lines[1], " General │");
-    assert_eq!(lines[3], " ↓ [+1]  │");
-}
-
-#[test]
-fn dialog_ui_component_renders_an_opaque_box_with_bracketed_buttons() {
-    let fields = [
-        serialize_text_bytes("Quit"),
-        serialize_text_bytes("Yes"),
-        serialize_text_bytes("No"),
-        serialize_text_bytes("Really quit?"),
-    ]
-    .join(";");
-    let grid = render_ui_component(
-        "dialog",
-        &format!("0/0/20/6;sel=1,nb=2,bx=3,hb=0;{}", fields),
-    );
-    let lines = widget_lines(&grid);
-    assert_eq!(lines[0], "╭─ Quit ───────────╮");
-    assert_eq!(lines[1], "│                  │");
-    assert_eq!(lines[2], "│ Really quit?     │");
-    assert_eq!(lines[3], "│                  │");
-    assert_eq!(lines[4], "│  [ Yes ]  [ No ] │");
-    assert_eq!(lines[5], "╰──────────────────╯");
-    assert!(styled_line(&grid, 4).contains(GRAY_BACKGROUND));
-    assert!(!styled_line(&grid, 4).contains(GREEN_BACKGROUND));
-    assert!(styled_line(&grid, 0).contains(GREEN_FOREGROUND));
-}
-
-#[test]
-fn widget_ui_components_require_coordinates() {
-    let grid = render_ui_component("button", &format!(";{}", serialize_text_bytes("Save")));
-    assert!(widget_lines(&grid).iter().all(|line| line.is_empty()));
 }
 
 use crate::panes::kitty_graphics::{InterceptorResult, KittyApcInterceptor, KittyHostSupport};
@@ -9399,330 +8071,6 @@ fn ech_over_wide_character_preserves_background_on_padding_cell() {
     );
 }
 
-#[test]
-fn osc_9_notification_is_parsed() {
-    use crate::panes::grid::PendingNotification;
-    let mut grid = new_grid_for_forwarding_test();
-    let mut vte_parser = vt_parser::Parser::new();
-    vte_parser.feed(&mut grid, b"\x1b]9;the build finished\x07");
-    assert_eq!(
-        grid.pending_desktop_notifications,
-        vec![PendingNotification::Osc9 {
-            body: "the build finished".to_owned()
-        }]
-    );
-}
-
-#[test]
-fn osc_9_notification_with_semicolons_keeps_the_whole_body() {
-    use crate::panes::grid::PendingNotification;
-    let mut grid = new_grid_for_forwarding_test();
-    let mut vte_parser = vt_parser::Parser::new();
-    vte_parser.feed(&mut grid, b"\x1b]9;done: 1;2;3\x07");
-    assert_eq!(
-        grid.pending_desktop_notifications,
-        vec![PendingNotification::Osc9 {
-            body: "done: 1;2;3".to_owned()
-        }]
-    );
-}
-
-#[test]
-fn an_empty_osc_9_notification_is_ignored() {
-    let mut grid = new_grid_for_forwarding_test();
-    let mut vte_parser = vt_parser::Parser::new();
-    vte_parser.feed(&mut grid, b"\x1b]9;\x07");
-    assert!(grid.pending_desktop_notifications.is_empty());
-}
-
-#[test]
-fn osc_777_notification_is_parsed() {
-    use crate::panes::grid::PendingNotification;
-    let mut grid = new_grid_for_forwarding_test();
-    let mut vte_parser = vt_parser::Parser::new();
-    vte_parser.feed(&mut grid, b"\x1b]777;notify;the title;the body\x07");
-    assert_eq!(
-        grid.pending_desktop_notifications,
-        vec![PendingNotification::Osc777 {
-            title: "the title".to_owned(),
-            body: "the body".to_owned()
-        }]
-    );
-}
-
-#[test]
-fn an_osc_777_notification_body_may_contain_semicolons() {
-    use crate::panes::grid::PendingNotification;
-    let mut grid = new_grid_for_forwarding_test();
-    let mut vte_parser = vt_parser::Parser::new();
-    vte_parser.feed(&mut grid, b"\x1b]777;notify;title;a;b;c\x07");
-    assert_eq!(
-        grid.pending_desktop_notifications,
-        vec![PendingNotification::Osc777 {
-            title: "title".to_owned(),
-            body: "a;b;c".to_owned()
-        }]
-    );
-}
-
-#[test]
-fn an_osc_777_non_notify_subcommand_is_ignored() {
-    let mut grid = new_grid_for_forwarding_test();
-    let mut vte_parser = vt_parser::Parser::new();
-    vte_parser.feed(&mut grid, b"\x1b]777;precmd;something\x07");
-    assert!(grid.pending_desktop_notifications.is_empty());
-}
-
-#[test]
-fn an_osc_777_notification_without_a_body_is_kept() {
-    use crate::panes::grid::PendingNotification;
-    let mut grid = new_grid_for_forwarding_test();
-    let mut vte_parser = vt_parser::Parser::new();
-    vte_parser.feed(&mut grid, b"\x1b]777;notify;just a title\x07");
-    assert_eq!(
-        grid.pending_desktop_notifications,
-        vec![PendingNotification::Osc777 {
-            title: "just a title".to_owned(),
-            body: String::new()
-        }]
-    );
-}
-
-#[test]
-fn a_notification_carries_its_title_and_body_across_protocols() {
-    use crate::panes::grid::PendingNotification;
-    assert_eq!(
-        PendingNotification::Osc9 {
-            body: "body".to_owned()
-        }
-        .title_and_body(),
-        (String::new(), "body".to_owned())
-    );
-    assert_eq!(
-        PendingNotification::Osc777 {
-            title: "title".to_owned(),
-            body: "body".to_owned()
-        }
-        .title_and_body(),
-        ("title".to_owned(), "body".to_owned())
-    );
-    assert_eq!(
-        PendingNotification::Osc99 {
-            payload: "i=1;the title".to_owned(),
-            terminator: "\u{7}".to_owned(),
-            wants_report: false,
-            display: Some(("the title".to_owned(), "the body".to_owned())),
-        }
-        .title_and_body(),
-        ("the title".to_owned(), "the body".to_owned())
-    );
-}
-
-fn osc99_display(grid: &Grid, index: usize) -> Option<(String, String)> {
-    use crate::panes::grid::PendingNotification;
-    match grid.pending_desktop_notifications.get(index) {
-        Some(PendingNotification::Osc99 { display, .. }) => display.clone(),
-        other => panic!("expected an OSC 99 notification, got: {:?}", other),
-    }
-}
-
-#[test]
-fn an_osc_9_conemu_progress_report_is_not_a_notification() {
-    let mut grid = new_grid_for_forwarding_test();
-    let mut vte_parser = vt_parser::Parser::new();
-    vte_parser.feed(&mut grid, b"\x1b]9;4;0;0\x1b\\");
-    vte_parser.feed(&mut grid, b"\x1b]9;4;1;50\x07");
-    assert!(
-        grid.pending_desktop_notifications.is_empty(),
-        "progress reports are not desktop notifications, got: {:?}",
-        grid.pending_desktop_notifications
-    );
-}
-
-#[test]
-fn other_osc_9_conemu_subcommands_are_not_notifications() {
-    let mut grid = new_grid_for_forwarding_test();
-    let mut vte_parser = vt_parser::Parser::new();
-    vte_parser.feed(&mut grid, b"\x1b]9;9;/home/user\x07");
-    vte_parser.feed(&mut grid, b"\x1b]9;3;a tab title\x07");
-    assert!(
-        grid.pending_desktop_notifications.is_empty(),
-        "ConEmu subcommands are not desktop notifications, got: {:?}",
-        grid.pending_desktop_notifications
-    );
-}
-
-#[test]
-fn an_osc_9_notification_starting_with_a_number_is_still_a_notification() {
-    use crate::panes::grid::PendingNotification;
-    let mut grid = new_grid_for_forwarding_test();
-    let mut vte_parser = vt_parser::Parser::new();
-    vte_parser.feed(&mut grid, b"\x1b]9;4 tests failed;in 2 crates\x07");
-    assert_eq!(
-        grid.pending_desktop_notifications,
-        vec![PendingNotification::Osc9 {
-            body: "4 tests failed;in 2 crates".to_owned()
-        }]
-    );
-}
-
-#[test]
-fn an_osc_99_notification_is_assembled_from_its_chunks() {
-    let mut grid = new_grid_for_forwarding_test();
-    let mut vte_parser = vt_parser::Parser::new();
-    vte_parser.feed(&mut grid, b"\x1b]99;i=1:d=0;Hello world\x1b\\");
-    vte_parser.feed(&mut grid, b"\x1b]99;i=1:p=body;This is cool\x1b\\");
-    assert_eq!(
-        osc99_display(&grid, 0),
-        None,
-        "an unfinished notification has nothing to show yet"
-    );
-    assert_eq!(
-        osc99_display(&grid, 1),
-        Some(("Hello world".to_owned(), "This is cool".to_owned())),
-        "the finished notification carries all of its chunks"
-    );
-}
-
-#[test]
-fn an_osc_99_notification_payload_may_be_base64_encoded() {
-    let mut grid = new_grid_for_forwarding_test();
-    let mut vte_parser = vt_parser::Parser::new();
-    vte_parser.feed(&mut grid, b"\x1b]99;i=1:e=1;dGhlIGJ1aWxkIGZpbmlzaGVk\x1b\\");
-    assert_eq!(
-        osc99_display(&grid, 0),
-        Some(("the build finished".to_owned(), String::new()))
-    );
-}
-
-#[test]
-fn osc_99_requests_that_display_nothing_are_not_downgraded() {
-    let mut grid = new_grid_for_forwarding_test();
-    let mut vte_parser = vt_parser::Parser::new();
-    vte_parser.feed(&mut grid, b"\x1b]99;i=1:p=close;\x1b\\");
-    vte_parser.feed(&mut grid, b"\x1b]99;i=2:p=?;\x1b\\");
-    vte_parser.feed(&mut grid, b"\x1b]99;i=3:p=alive;\x1b\\");
-    assert_eq!(osc99_display(&grid, 0), None, "a close shows nothing");
-    assert_eq!(osc99_display(&grid, 1), None, "a query shows nothing");
-    assert_eq!(
-        osc99_display(&grid, 2),
-        None,
-        "a liveness poll shows nothing"
-    );
-}
-
-#[test]
-fn the_report_intent_of_an_osc_99_notification_is_remembered() {
-    use crate::panes::grid::PendingNotification;
-    let mut grid = new_grid_for_forwarding_test();
-    let mut vte_parser = vt_parser::Parser::new();
-    vte_parser.feed(&mut grid, b"\x1b]99;i=1:a=report;the build finished\x1b\\");
-    vte_parser.feed(&mut grid, b"\x1b]99;i=1:p=close;\x1b\\");
-    let wants_report: Vec<bool> = grid
-        .pending_desktop_notifications
-        .iter()
-        .map(|notification| match notification {
-            PendingNotification::Osc99 { wants_report, .. } => *wants_report,
-            other => panic!("expected an OSC 99 notification, got: {:?}", other),
-        })
-        .collect();
-    assert_eq!(
-        wants_report,
-        vec![true, true],
-        "a close request inherits the intent of the notification it closes"
-    );
-}
-
-#[test]
-fn an_explicit_action_replaces_the_remembered_report_intent() {
-    use crate::panes::grid::PendingNotification;
-    let mut grid = new_grid_for_forwarding_test();
-    let mut vte_parser = vt_parser::Parser::new();
-    vte_parser.feed(&mut grid, b"\x1b]99;i=1:a=report;the build started\x1b\\");
-    vte_parser.feed(&mut grid, b"\x1b]99;i=1:a=focus;the build finished\x1b\\");
-    vte_parser.feed(&mut grid, b"\x1b]99;i=1:p=close;\x1b\\");
-    let wants_report: Vec<bool> = grid
-        .pending_desktop_notifications
-        .iter()
-        .map(|notification| match notification {
-            PendingNotification::Osc99 { wants_report, .. } => *wants_report,
-            other => panic!("expected an OSC 99 notification, got: {:?}", other),
-        })
-        .collect();
-    assert_eq!(
-        wants_report,
-        vec![true, false, false],
-        "an escape that states its own action decides, and is remembered from then on"
-    );
-}
-
-#[test]
-fn an_osc_99_notification_is_finished_by_a_payload_it_cannot_show() {
-    let mut grid = new_grid_for_forwarding_test();
-    let mut vte_parser = vt_parser::Parser::new();
-    vte_parser.feed(&mut grid, b"\x1b]99;i=1:d=0;the build finished\x1b\\");
-    vte_parser.feed(&mut grid, b"\x1b]99;i=1:p=buttons:d=1;retry\x1b\\");
-    assert_eq!(
-        osc99_display(&grid, 1),
-        Some(("the build finished".to_owned(), String::new())),
-        "the assembled text is shown even when the last chunk carries buttons"
-    );
-}
-
-#[test]
-fn the_notification_state_remembered_per_pane_is_bounded() {
-    let mut grid = new_grid_for_forwarding_test();
-    let mut vte_parser = vt_parser::Parser::new();
-    for index in 0..1000 {
-        vte_parser.feed(
-            &mut grid,
-            format!("\x1b]99;i={}:a=report;notification\x1b\\", index).as_bytes(),
-        );
-    }
-    assert!(
-        grid.notification_tracker.known_ids.len() <= 256
-            && grid.notification_tracker.wants_report.len() <= 256
-            && grid.notification_tracker.assemblies.is_empty(),
-        "an app sending endless notifications does not grow the pane's state without bound"
-    );
-}
-
-#[test]
-fn a_single_notification_being_assembled_is_bounded() {
-    let mut grid = new_grid_for_forwarding_test();
-    let mut vte_parser = vt_parser::Parser::new();
-    let chunk = "\u{5efa}".repeat(300);
-    for _ in 0..100 {
-        vte_parser.feed(
-            &mut grid,
-            format!("\x1b]99;i=1:d=0;{}\x1b\\", chunk).as_bytes(),
-        );
-    }
-
-    let assembled_bytes = grid
-        .notification_tracker
-        .assemblies
-        .get("1")
-        .map(|assembly| assembly.title.len())
-        .unwrap_or(0);
-    assert!(
-        assembled_bytes <= 4096,
-        "an app streaming an endless single notification does not grow the pane's state without \
-         bound, got {} bytes",
-        assembled_bytes
-    );
-
-    vte_parser.feed(&mut grid, b"\x1b]99;i=1:d=1;\x1b\\");
-    let last_notification = grid.pending_desktop_notifications.len() - 1;
-    let (title, _body) =
-        osc99_display(&grid, last_notification).expect("the truncated notification is still shown");
-    assert_eq!(
-        title,
-        "\u{5efa}".repeat(1365),
-        "the assembled text is truncated on a character boundary"
-    );
-}
-
 fn rendered_row(grid: &Grid, row_index: usize) -> String {
     let mut text = String::new();
     for terminal_character in &grid.viewport[row_index].columns {
@@ -10589,18 +8937,18 @@ fn copy_a_wrapped_line_spanning_the_scrollback_boundary() {
     );
 }
 
-fn attention_signals(content: &str) -> Vec<crate::attention::PaneSignal> {
+fn attention_signals(content: &str) -> Vec<crate::shell_integration::PaneSignal> {
     let mut grid = create_grid_with_content(content);
     grid.shell_reports.drain()
 }
 
 fn finished_commands(
-    signals: &[crate::attention::PaneSignal],
+    signals: &[crate::shell_integration::PaneSignal],
 ) -> Vec<(Option<i32>, Option<String>)> {
     signals
         .iter()
         .filter_map(|s| match s {
-            crate::attention::PaneSignal::CommandFinished { exit_code, err, .. } => {
+            crate::shell_integration::PaneSignal::CommandFinished { exit_code, err, .. } => {
                 Some((*exit_code, err.clone()))
             },
             _ => None,
@@ -10608,11 +8956,13 @@ fn finished_commands(
         .collect()
 }
 
-fn started_commands(signals: &[crate::attention::PaneSignal]) -> Vec<Option<(String, String)>> {
+fn started_commands(
+    signals: &[crate::shell_integration::PaneSignal],
+) -> Vec<Option<(String, String)>> {
     signals
         .iter()
         .filter_map(|s| match s {
-            crate::attention::PaneSignal::CommandStarted { command, .. } => Some(
+            crate::shell_integration::PaneSignal::CommandStarted { command, .. } => Some(
                 command
                     .as_ref()
                     .map(|c| (c.text.clone(), c.source.as_str().to_owned())),
@@ -10622,48 +8972,11 @@ fn started_commands(signals: &[crate::attention::PaneSignal]) -> Vec<Option<(Str
         .collect()
 }
 
-fn prompt_count(signals: &[crate::attention::PaneSignal]) -> usize {
+fn prompt_count(signals: &[crate::shell_integration::PaneSignal]) -> usize {
     signals
         .iter()
-        .filter(|s| matches!(s, crate::attention::PaneSignal::PromptShown { .. }))
+        .filter(|s| matches!(s, crate::shell_integration::PaneSignal::PromptShown { .. }))
         .count()
-}
-
-#[test]
-fn program_status_query_is_answered_before_the_primary_device_attributes() {
-    let mut grid = create_grid_with_content("\x1b]7501;?\x1b\\\x1b[c");
-    let replies: Vec<String> = grid
-        .pending_messages_to_pty
-        .drain(..)
-        .map(|r| String::from_utf8(r).unwrap())
-        .collect();
-    assert_eq!(replies.len(), 2);
-    assert!(replies[0].starts_with("\x1b]7501;?"));
-    assert!(replies[0].ends_with("\x1b\\"));
-    assert!(replies[1].starts_with("\x1b[?"));
-    let mut grid = create_grid_with_content("\x1b]7501;?\x07");
-    let reply = String::from_utf8(grid.pending_messages_to_pty.remove(0)).unwrap();
-    assert!(reply.ends_with('\x07'));
-}
-
-#[test]
-fn program_status_reports_become_pane_signals() {
-    let signals = attention_signals(
-        "\x1b]7501;state=working:app=claude\x1b\\\x1b]7501;state=bogus\x1b\\\x1b]7501;state=clear\x07",
-    );
-    assert_eq!(signals.len(), 2);
-    assert!(matches!(
-        &signals[0],
-        crate::attention::PaneSignal::ProgramStatus(
-            crate::attention::program_status::ProgramStatusMessage::Set(_)
-        )
-    ));
-    assert!(matches!(
-        &signals[1],
-        crate::attention::PaneSignal::ProgramStatus(
-            crate::attention::program_status::ProgramStatusMessage::Clear { id: None }
-        )
-    ));
 }
 
 #[test]
@@ -10674,16 +8987,16 @@ fn program_status_reports_are_not_shown_on_screen() {
 
 #[test]
 fn entering_and_leaving_the_alternate_screen_is_reported() {
-    let switches: Vec<crate::attention::PaneSignal> =
+    let switches: Vec<crate::shell_integration::PaneSignal> =
         attention_signals("a\x1b[?1049hb\x1b[?1049lc")
             .into_iter()
-            .filter(|s| matches!(s, crate::attention::PaneSignal::AlternateScreen(_)))
+            .filter(|s| matches!(s, crate::shell_integration::PaneSignal::AlternateScreen(_)))
             .collect();
     assert_eq!(
         switches,
         vec![
-            crate::attention::PaneSignal::AlternateScreen(true),
-            crate::attention::PaneSignal::AlternateScreen(false),
+            crate::shell_integration::PaneSignal::AlternateScreen(true),
+            crate::shell_integration::PaneSignal::AlternateScreen(false),
         ]
     );
 }
@@ -10691,27 +9004,17 @@ fn entering_and_leaving_the_alternate_screen_is_reported() {
 #[test]
 fn full_reset_resets_program_status() {
     let signals = attention_signals("\x1b]7501;state=working\x1b\\\x1bc");
-    assert!(signals.contains(&crate::attention::PaneSignal::Reset));
+    assert!(signals.contains(&crate::shell_integration::PaneSignal::Reset));
     let signals = attention_signals("\x1b]7501;state=working\x1b\\\x1b[!p");
-    assert!(!signals.contains(&crate::attention::PaneSignal::Reset));
+    assert!(!signals.contains(&crate::shell_integration::PaneSignal::Reset));
 }
 
 #[test]
 fn only_main_prompts_count_as_prompt_returns() {
     let mut grid = create_grid_with_content("\x1b]133;A;k=s\x07> \x1b]133;P;k=r\x07");
-    assert!(!grid.pending_prompt_return);
     assert_eq!(prompt_count(&grid.shell_reports.drain()), 0);
-    let grid = create_grid_with_content("\x1b]133;P;k=c\x07");
-    assert!(!grid.pending_prompt_return);
-    let grid = create_grid_with_content("\x1b]133;D;0\x07");
-    assert!(!grid.pending_prompt_return);
     let mut grid = create_grid_with_content("\x1b]133;A\x07$ ");
-    assert!(grid.pending_prompt_return);
     assert_eq!(prompt_count(&grid.shell_reports.drain()), 1);
-    let grid = create_grid_with_content("\x1b]133;P;k=i\x07$ ");
-    assert!(grid.pending_prompt_return);
-    let grid = create_grid_with_content("\x1b]133;N\x07$ ");
-    assert!(grid.pending_prompt_return);
 }
 
 #[test]
@@ -10798,7 +9101,7 @@ fn nushell_under_vscode_uses_only_633() {
     assert_eq!(finished_commands(&signals), vec![(Some(101), None)]);
     assert!(signals.iter().any(|s| matches!(
         s,
-        crate::attention::PaneSignal::Cwd(cwd) if cwd.path == "/home/u/x"
+        crate::shell_integration::PaneSignal::Cwd(cwd) if cwd.path == "/home/u/x"
     )));
 }
 
@@ -10832,7 +9135,7 @@ fn working_directory_sources() {
             .drain()
             .into_iter()
             .find_map(|s| match s {
-                crate::attention::PaneSignal::Cwd(cwd) => Some(cwd),
+                crate::shell_integration::PaneSignal::Cwd(cwd) => Some(cwd),
                 _ => None,
             });
         (signal, grid.pending_osc7_cwd.take())
@@ -10858,19 +9161,29 @@ fn working_directory_sources() {
 }
 
 #[test]
-fn conemu_cwd_is_not_a_notification_and_progress_is_ignored() {
-    let grid = create_grid_with_content("\x1b]9;9;/tmp\x07\x1b]9;4;1;50\x07");
-    assert!(grid.pending_desktop_notifications.is_empty());
-    let grid = create_grid_with_content("\x1b]9;hello\x07");
-    assert_eq!(grid.pending_desktop_notifications.len(), 1);
-}
-
-#[test]
 fn bell_signal_only_for_real_bells() {
     let signals = attention_signals("\x1b]0;title\x07");
-    assert!(!signals.contains(&crate::attention::PaneSignal::Bell));
+    assert!(!signals.contains(&crate::shell_integration::PaneSignal::Bell));
     let signals = attention_signals("ding\x07");
-    assert!(signals.contains(&crate::attention::PaneSignal::Bell));
+    assert!(signals.contains(&crate::shell_integration::PaneSignal::Bell));
+}
+
+fn osc133_end_exit_codes(grid: &Grid) -> Vec<Option<i32>> {
+    use crate::panes::grid::Osc133MarkerKind;
+    let first_line = -(grid.lines_above.len() as isize);
+    let last_line = (grid.viewport.len() + grid.lines_below.len()) as isize - 1;
+    let mut exit_codes = vec![];
+    for line in first_line..=last_line {
+        let Some(row) = grid.row_at(line) else {
+            continue;
+        };
+        for marker in row.osc133_markers.iter() {
+            if let Osc133MarkerKind::End(exit_code) = marker.kind {
+                exit_codes.push(exit_code);
+            }
+        }
+    }
+    exit_codes
 }
 
 #[test]
@@ -10882,7 +9195,7 @@ fn navigation_markers_still_work_with_new_marker_parsing() {
         select_with_click_count(&mut grid, Position::new(1, 0), 3),
         "echo hi\nhi"
     );
-    assert_eq!(grid.osc133_end_exit_codes(), vec![Some(0)]);
+    assert_eq!(osc133_end_exit_codes(&grid), vec![Some(0)]);
 }
 
 #[test]
@@ -11326,7 +9639,6 @@ fn screen_after(
     simple: bool,
 ) -> String {
     let mut grid = empty_grid(rows, cols, grapheme_mode);
-    grid.ui_components_enabled = true;
     if simple {
         let mut parser = vt_parser::Parser::without_shortcuts();
         for piece in bytes.chunks(chunk.max(1)) {
@@ -11501,14 +9813,6 @@ fn ui_components_are_ignored_in_terminal_panes() {
         .iter()
         .flatten()
         .all(|c| c.character == ' '));
-}
-
-#[test]
-fn table_ui_component_with_zero_columns_is_rejected() {
-    let mut vte_parser = vt_parser::Parser::new();
-    let mut grid = hostile_output_grid(Rc::new(RefCell::new(SixelImageStore::default())));
-    grid.ui_components_enabled = true;
-    vte_parser.feed(&mut grid, b"\x1bPztable;0;0;65\x1b\\");
 }
 
 #[test]

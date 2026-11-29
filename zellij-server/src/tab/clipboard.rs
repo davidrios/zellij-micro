@@ -1,7 +1,7 @@
 use anyhow::Result;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use base64::engine::Engine as _;
-use zellij_utils::{data::CopyDestination, input::options::Clipboard};
+use zellij_utils::input::options::Clipboard;
 
 use super::copy_command::CopyCommand;
 
@@ -30,16 +30,6 @@ impl ClipboardProvider {
                     dest,
                     BASE64_STANDARD.encode(content)
                 )))
-            },
-        }
-    }
-
-    pub(crate) fn as_copy_destination(&self) -> CopyDestination {
-        match self {
-            ClipboardProvider::Command(_) => CopyDestination::Command,
-            ClipboardProvider::Osc52(clipboard) => match clipboard {
-                Clipboard::Primary => CopyDestination::Primary,
-                Clipboard::System => CopyDestination::System,
             },
         }
     }

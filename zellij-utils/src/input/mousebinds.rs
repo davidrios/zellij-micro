@@ -1,11 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
-use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
 use super::actions::Action;
-use super::layout::RunPluginOrAlias;
+
 use super::mouse::MouseEvent;
 use crate::data::{InputMode, KeyModifier, MouseButton, MouseTarget, MouseTrigger};
 
@@ -29,33 +28,25 @@ pub enum MouseBehaviour {
     MovePane,
     ResizePane,
     ToggleFullscreen,
-    GroupToggle,
-    Ungroup,
-    ContextMenu,
     Scroll(usize),
     ScrollColumns(usize),
     ScrollToPrompt(PromptDirection),
     ResizeScroll(ResizeScrollDirection),
-    DrawFloatingPane(Option<Box<RunPluginOrAlias>>),
     PassToApp,
     Ignore,
 }
 
-pub const MOUSE_BEHAVIOUR_NAMES: [&str; 16] = [
+pub const MOUSE_BEHAVIOUR_NAMES: [&str; 12] = [
     "Click",
     "Select",
     "FocusPane",
     "MovePane",
     "ResizePane",
     "ToggleFullscreen",
-    "GroupToggle",
-    "Ungroup",
-    "ContextMenu",
     "Scroll",
     "ScrollColumns",
     "ScrollToPrompt",
     "ResizeScroll",
-    "DrawFloatingPane",
     "PassToApp",
     "Ignore",
 ];
@@ -69,42 +60,16 @@ impl MouseBehaviour {
             MouseBehaviour::MovePane => "MovePane",
             MouseBehaviour::ResizePane => "ResizePane",
             MouseBehaviour::ToggleFullscreen => "ToggleFullscreen",
-            MouseBehaviour::GroupToggle => "GroupToggle",
-            MouseBehaviour::Ungroup => "Ungroup",
-            MouseBehaviour::ContextMenu => "ContextMenu",
             MouseBehaviour::Scroll(_) => "Scroll",
             MouseBehaviour::ScrollColumns(_) => "ScrollColumns",
             MouseBehaviour::ScrollToPrompt(_) => "ScrollToPrompt",
             MouseBehaviour::ResizeScroll(_) => "ResizeScroll",
-            MouseBehaviour::DrawFloatingPane(_) => "DrawFloatingPane",
             MouseBehaviour::PassToApp => "PassToApp",
             MouseBehaviour::Ignore => "Ignore",
         }
     }
     pub fn is_behaviour_name(name: &str) -> bool {
         MOUSE_BEHAVIOUR_NAMES.contains(&name)
-    }
-    pub fn draw_floating_plugin_pane(
-        plugin: &str,
-        configuration: Option<BTreeMap<String, String>>,
-        cwd: Option<PathBuf>,
-    ) -> Result<MouseBehaviour, String> {
-        let configuration = configuration.filter(|configuration| !configuration.is_empty());
-        RunPluginOrAlias::from_url(plugin, &configuration, None, cwd)
-            .map(|plugin| MouseBehaviour::DrawFloatingPane(Some(Box::new(plugin))))
-    }
-    pub fn plugin_configuration(&self) -> BTreeMap<String, String> {
-        match self {
-            MouseBehaviour::DrawFloatingPane(Some(plugin)) => match plugin.as_ref() {
-                RunPluginOrAlias::RunPlugin(run_plugin) => run_plugin.configuration.inner().clone(),
-                RunPluginOrAlias::Alias(alias) => alias
-                    .configuration
-                    .as_ref()
-                    .map(|configuration| configuration.inner().clone())
-                    .unwrap_or_default(),
-            },
-            _ => BTreeMap::new(),
-        }
     }
     pub fn from_name_and_arguments(
         name: &str,
@@ -135,9 +100,6 @@ impl MouseBehaviour {
             "MovePane" => no_arguments(MouseBehaviour::MovePane),
             "ResizePane" => no_arguments(MouseBehaviour::ResizePane),
             "ToggleFullscreen" => no_arguments(MouseBehaviour::ToggleFullscreen),
-            "GroupToggle" => no_arguments(MouseBehaviour::GroupToggle),
-            "Ungroup" => no_arguments(MouseBehaviour::Ungroup),
-            "ContextMenu" => no_arguments(MouseBehaviour::ContextMenu),
             "PassToApp" => no_arguments(MouseBehaviour::PassToApp),
             "Ignore" => no_arguments(MouseBehaviour::Ignore),
             "Scroll" => Ok(MouseBehaviour::Scroll(count(3)?)),
@@ -160,12 +122,6 @@ impl MouseBehaviour {
                 ),
                 _ => Err("ResizeScroll needs \"increase\" or \"decrease\"".to_owned()),
             },
-            "DrawFloatingPane" => match arguments {
-                [] => Ok(MouseBehaviour::DrawFloatingPane(None)),
-                [plugin] if plugin.trim().is_empty() => Ok(MouseBehaviour::DrawFloatingPane(None)),
-                [plugin] => MouseBehaviour::draw_floating_plugin_pane(plugin, None, None),
-                _ => Err("DrawFloatingPane takes one plugin".to_owned()),
-            },
             _ => Err(format!("Unknown mouse behaviour '{}'", name)),
         }
     }
@@ -183,7 +139,6 @@ impl MouseBehaviour {
             MouseBehaviour::ResizeScroll(ResizeScrollDirection::Decrease) => {
                 vec!["decrease".to_owned()]
             },
-            MouseBehaviour::DrawFloatingPane(Some(plugin)) => vec![plugin.location_string()],
             _ => vec![],
         }
     }
@@ -199,7 +154,6 @@ impl MouseBehaviour {
             MouseBehaviour::Click
                 | MouseBehaviour::Select
                 | MouseBehaviour::FocusPane
-                | MouseBehaviour::ContextMenu
                 | MouseBehaviour::Scroll(_)
                 | MouseBehaviour::ScrollColumns(_)
                 | MouseBehaviour::ScrollToPrompt(_)
@@ -219,21 +173,7 @@ impl MouseBehaviour {
         } else {
             format!("{} {}", self.name(), arguments.join(" "))
         };
-        let configuration = self.plugin_configuration();
-        if configuration.is_empty() {
-            return text;
-        }
-        let entries: Vec<String> = configuration
-            .iter()
-            .map(|(key, value)| {
-                format!(
-                    "{} \"{}\";",
-                    key,
-                    value.replace('\\', "\\\\").replace('"', "\\\"")
-                )
-            })
-            .collect();
-        format!("{} {{ {} }}", text, entries.join(" "))
+        text
     }
 }
 
@@ -285,12 +225,6 @@ impl MouseBinding {
         match &self.kind {
             MouseBindingKind::Behaviour(behaviour) => Some(behaviour.clone()),
             MouseBindingKind::Actions(_) => None,
-        }
-    }
-    pub fn action_texts(&self) -> Vec<String> {
-        match &self.kind {
-            MouseBindingKind::Behaviour(behaviour) => vec![behaviour.kdl_text()],
-            MouseBindingKind::Actions(actions) => super::config_blocks::action_texts(actions),
         }
     }
 }
@@ -346,17 +280,6 @@ impl fmt::Debug for Mousebinds {
 impl Mousebinds {
     pub fn get(&self, mode: &InputMode, trigger: &MouseTrigger) -> Option<&MouseBinding> {
         self.0.get(mode).and_then(|bindings| bindings.get(trigger))
-    }
-    pub fn mode_bindings(&self, mode: &InputMode) -> BTreeMap<MouseTrigger, MouseBinding> {
-        self.0
-            .get(mode)
-            .map(|bindings| {
-                bindings
-                    .iter()
-                    .map(|(trigger, binding)| (trigger.clone(), binding.clone()))
-                    .collect()
-            })
-            .unwrap_or_default()
     }
     pub fn resolve(
         &self,
