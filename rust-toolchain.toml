@@ -1,7 +1,6 @@
-# This file is updated by `update-toolchain.sh`
 [toolchain]
-# NOTE: When updating this, modify `rust-version` in `Cargo.toml` accordingly
-channel = "1.95.0"
+# NOTE: When updating this, modify `rust-version` in `Cargo.toml` accordingly.
+# CI uses this file too. The whole_screens golden depends on the Unicode tables
+# of the standard library, so regenerate it when changing the version.
+channel = "1.100.0"
 components = ["rustfmt", "clippy"]
-# NOTE: Change this with care, this is also used by the CI pipeline
-targets = ["wasm32-wasip1", "x86_64-unknown-linux-musl"]

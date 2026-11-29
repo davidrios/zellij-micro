@@ -2956,7 +2956,6 @@ dependencies = [
  "unicode-width 0.2.2",
  "uuid",
  "winapi",
- "windows",
  "windows-sys 0.59.0",
 ]
 
