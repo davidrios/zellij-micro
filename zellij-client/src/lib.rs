@@ -210,7 +210,7 @@ fn ipc_pipe_length_error(ipc_pipe: &Path) -> Option<String> {
         (
             "TEMP",
             format!(
-                "$env:ZELLIJ_SOCKET_DIR = \"$env:LOCALAPPDATA\\Temp\\{}\"; {}",
+                "$env:UZELLIJ_SOCKET_DIR = \"$env:LOCALAPPDATA\\Temp\\{}\"; {}",
                 name, name
             ),
         )

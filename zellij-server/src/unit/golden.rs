@@ -38,7 +38,7 @@ pub(crate) fn check(name: &str, lines: &[String]) {
     let expected = std::fs::read_to_string(&path)
         .unwrap_or_else(|_| {
             panic!(
-                "missing golden file {}; create it with ZELLIJ_UPDATE_GOLDENS=1",
+                "missing golden file {}; create it with UZELLIJ_UPDATE_GOLDENS=1",
                 path.display()
             )
         })
@@ -54,7 +54,7 @@ pub(crate) fn check(name: &str, lines: &[String]) {
         .position(|(expected, actual)| expected != actual)
         .unwrap_or(expected_lines.len().min(actual_lines.len()));
     panic!(
-        "{} differs from {} at line {} ({} lines expected, {} produced)\n expected: {}\n actual:   {}\nif the change is intended, regenerate with ZELLIJ_UPDATE_GOLDENS=1 and review the diff",
+        "{} differs from {} at line {} ({} lines expected, {} produced)\n expected: {}\n actual:   {}\nif the change is intended, regenerate with UZELLIJ_UPDATE_GOLDENS=1 and review the diff",
         name,
         path.display(),
         first + 1,

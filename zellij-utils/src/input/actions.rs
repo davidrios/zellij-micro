@@ -1585,7 +1585,7 @@ impl Action {
                 let pane_id_str = match pane_id {
                     Some(id) => id,
                     None => std::env::var("UZELLIJ_PANE_ID").map_err(|_| {
-                        "No --pane-id provided and ZELLIJ_PANE_ID is not set".to_string()
+                        "No --pane-id provided and UZELLIJ_PANE_ID is not set".to_string()
                     })?,
                 };
                 let parsed_pane_id = PaneId::from_str(&pane_id_str);

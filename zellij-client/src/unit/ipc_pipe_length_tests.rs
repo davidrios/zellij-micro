@@ -39,7 +39,7 @@ fn a_pipe_path_is_measured_in_characters_and_the_hint_is_for_powershell() {
     path.push('é');
     let message = ipc_pipe_length_error(Path::new(&path)).expect("one character more is too long");
     assert!(message.contains("characters"), "{}", message);
-    assert!(message.contains("$env:ZELLIJ_SOCKET_DIR"), "{}", message);
+    assert!(message.contains("$env:UZELLIJ_SOCKET_DIR"), "{}", message);
 }
 
 #[test]

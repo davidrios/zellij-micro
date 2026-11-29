@@ -754,13 +754,13 @@ pub fn assert_session_ne(name: &str) {
 
 pub fn session_listing_error_message(kind: io::ErrorKind) -> String {
     format!(
-        "Failed to list existing Zellij sessions in the socket directory:\n  {}\n\n\
+        "Failed to list existing sessions in the socket directory:\n  {}\n\n\
          Reason: {}\n\n\
          This usually means the directory (or one of its parents) is not readable \
-         by the current user - for example if $ZELLIJ_SOCKET_DIR or $XDG_RUNTIME_DIR \
+         by the current user - for example if $UZELLIJ_SOCKET_DIR or $XDG_RUNTIME_DIR \
          points to a directory you do not own.\n\
          To fix this, set a readable and writable socket directory, eg.:\n  \
-         ZELLIJ_SOCKET_DIR=/tmp/zellij-$USER zellij",
+         UZELLIJ_SOCKET_DIR=/tmp/uzellij-$USER uzellij",
         ZELLIJ_SOCK_DIR.display(),
         io::Error::from(kind)
     )
