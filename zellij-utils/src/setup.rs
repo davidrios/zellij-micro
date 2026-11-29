@@ -358,6 +358,7 @@ impl Setup {
 
         writeln!(&mut message, "[Version]: {:?}", VERSION).unwrap();
         let distribution = crate::distribution::distribution();
+        let name = distribution.name;
         if !distribution.is_stock_zellij() {
             writeln!(
                 &mut message,
@@ -388,9 +389,12 @@ impl Setup {
                 .filter_map(|p| p.clone())
                 .collect::<Vec<PathBuf>>();
             default_config_dirs.dedup();
-            message.push_str(
-                " On your system zellij looks in the following config directories by default:\n",
-            );
+            writeln!(
+                &mut message,
+                " On your system {} looks in the following config directories by default:",
+                name
+            )
+            .unwrap();
             for dir in default_config_dirs {
                 writeln!(&mut message, " \"{}\"", dir.display()).unwrap();
             }
@@ -406,8 +410,8 @@ impl Setup {
                 Ok(_) => message.push_str("[CONFIG FILE]: Well defined.\n"),
                 Err(e) => writeln!(
                     &mut message,
-                    "[CONFIG ERROR]: {}. \n By default, zellij loads default configuration",
-                    e
+                    "[CONFIG ERROR]: {}. \n By default, {} loads default configuration",
+                    e, name
                 )
                 .unwrap(),
             }
@@ -415,8 +419,8 @@ impl Setup {
             message.push_str("[CONFIG FILE]: Not Found\n");
             writeln!(
                 &mut message,
-                " By default zellij looks for a file called [{}] in the configuration directory",
-                CONFIG_NAME
+                " By default {} looks for a file called [{}] in the configuration directory",
+                name, CONFIG_NAME
             )
             .unwrap();
         }
@@ -449,7 +453,12 @@ impl Setup {
 
         writeln!(&mut message, "[ARROW SEPARATOR]: {}", ARROW_SEPARATOR).unwrap();
         message.push_str(" Is the [ARROW_SEPARATOR] displayed correctly?\n");
-        message.push_str(" If not you may want to either start zellij with a compatible mode: 'zellij options --simplified-ui true'\n");
+        writeln!(
+            &mut message,
+            " If not you may want to either start {} with a compatible mode: '{} options --simplified-ui true'",
+            name, name
+        )
+        .unwrap();
         let mut hyperlink_compat = String::new();
         hyperlink_compat.push_str(hyperlink_start);
         hyperlink_compat.push_str("https://zellij.dev/documentation/compatibility.html#the-status-bar-fonts-dont-render-correctly");
@@ -464,7 +473,12 @@ impl Setup {
         .unwrap();
         message.push_str("[MOUSE INTERACTION]: \n");
         message.push_str(" Can be temporarily disabled through pressing the [SHIFT] key.\n");
-        message.push_str(" If that doesn't fix any issues consider to disable the mouse handling of zellij: 'zellij options --disable-mouse-mode'\n");
+        writeln!(
+            &mut message,
+            " If that doesn't fix any issues consider to disable the mouse handling of {}: '{} options --mouse-mode false'",
+            name, name
+        )
+        .unwrap();
 
         let default_editor = std::env::var("EDITOR")
             .or_else(|_| std::env::var("VISUAL"))
@@ -477,7 +491,12 @@ impl Setup {
         hyperlink.push_str(hyperlink_mid);
         hyperlink.push_str("zellij.dev/documentation");
         hyperlink.push_str(hyperlink_end);
-        writeln!(&mut message, "[DOCUMENTATION]: {}", hyperlink).unwrap();
+        writeln!(
+            &mut message,
+            "[DOCUMENTATION]: {} (upstream Zellij)",
+            hyperlink
+        )
+        .unwrap();
         //printf '\e]8;;http://example.com\e\\This is a link\e]8;;\e\\\n'
 
         std::io::stdout().write_all(message.as_bytes())?;
