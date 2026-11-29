@@ -19,8 +19,8 @@ name = "uzellij"
 path = "src/main.rs"
 
 [dependencies]
-zellij-client = { path = "zellij-client/", version = "0.47.0" }
-zellij-server = { path = "zellij-server/", version = "0.47.0" }
+zellij-client = { path = "zellij-client/", version = "0.1.0" }
+zellij-server = { path = "zellij-server/", version = "0.1.0" }
 zellij-utils = { workspace = true }
 anyhow = { workspace = true }
 clap = { workspace = true }
@@ -56,7 +56,7 @@ default-members = ["."]
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/davidrios/zellij-micro"
-version = "0.47.0"
+version = "0.1.0"
 # NOTE: When updating this, modify `channel` in `rust-toolchain.toml` accordingly
 rust-version = "1.100"
 
@@ -97,7 +97,7 @@ windows-sys = { version = "0.59", default-features = false }
 names = { version = "0.14.0", default-features = false }
 include_dir = { version = "0.7.3", default-features = false }
 sha2 = { version = "0.11", default-features = false }
-zellij-utils = { path = "zellij-utils/", version = "0.47.0" }
+zellij-utils = { path = "zellij-utils/", version = "0.1.0" }
 
 [profile.dev]
 debug = "line-tables-only"
