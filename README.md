@@ -42,6 +42,20 @@ cargo build --release
 
 The binary is `target/release/uzellij`.
 
+## Credit
+
+Almost all of the code here is Zellij, written by Aram Drevekenin
+([@imsnif](https://github.com/imsnif)) and the
+[Zellij contributors](https://github.com/zellij-org/zellij/graphs/contributors). uzellij only
+removes things. If you find it useful, please support the original project:
+
+- GitHub Sponsors: <https://github.com/sponsors/imsnif>
+- Ko-fi: <https://ko-fi.com/imsnif>
+- Liberapay: <https://liberapay.com/imsnif>
+
+Bugs that also happen in Zellij belong upstream at
+<https://github.com/zellij-org/zellij>. Bugs that only happen in uzellij belong here.
+
 ## License
 
 MIT, like Zellij. See [LICENSE.md](LICENSE.md).
