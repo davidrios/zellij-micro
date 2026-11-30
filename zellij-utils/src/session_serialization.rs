@@ -44,10 +44,11 @@ pub fn serialize_session_layout(
     let mut pane_contents = BTreeMap::new();
     let mut layout_node = KdlNode::new("layout");
     let mut layout_node_children = KdlDocument::new();
-    if let Some(global_cwd) = serialize_global_cwd(&global_layout_manifest.global_cwd) {
-        layout_node_children.nodes_mut().push(global_cwd);
-    }
-    match serialize_multiple_tabs(global_layout_manifest.tabs, &mut pane_contents) {
+    match serialize_multiple_tabs(
+        global_layout_manifest.tabs,
+        &global_layout_manifest.global_cwd,
+        &mut pane_contents,
+    ) {
         Ok(mut serialized_tabs) => {
             layout_node_children
                 .nodes_mut()
@@ -71,6 +72,7 @@ pub fn serialize_session_layout(
 fn serialize_tab(
     tab_name: String,
     is_focused: bool,
+    cwd: &Option<PathBuf>,
     tiled_panes: &Vec<PaneLayoutManifest>,
     pane_contents: &mut BTreeMap<String, String>,
 ) -> Option<KdlNode> {
@@ -82,6 +84,12 @@ fn serialize_tab(
             serialized_tab
                 .entries_mut()
                 .push(KdlEntry::new_prop("name", tab_name));
+            if let Some(cwd) = cwd {
+                serialized_tab.entries_mut().push(KdlEntry::new_prop(
+                    "cwd",
+                    escape_dollar_signs(&cwd.display().to_string()),
+                ));
+            }
             if is_focused {
                 serialized_tab
                     .entries_mut()
@@ -326,14 +334,6 @@ fn serialize_start_suspended(command: &Option<String>, pane_node_children: &mut 
     }
 }
 
-fn serialize_global_cwd(global_cwd: &Option<PathBuf>) -> Option<KdlNode> {
-    global_cwd.as_ref().map(|cwd| {
-        let mut node = KdlNode::new("cwd");
-        node.push(escape_dollar_signs(&cwd.display().to_string()));
-        node
-    })
-}
-
 fn escape_dollar_signs(value: &str) -> String {
     value.replace('$', "$$")
 }
@@ -356,6 +356,7 @@ fn serialize_new_tab_template(
 
 fn serialize_multiple_tabs(
     tabs: Vec<(String, TabLayoutManifest)>,
+    cwd: &Option<PathBuf>,
     pane_contents: &mut BTreeMap<String, String>,
 ) -> Result<Vec<KdlNode>, &'static str> {
     let mut serialized_tabs: Vec<KdlNode> = vec![];
@@ -364,6 +365,7 @@ fn serialize_multiple_tabs(
         let serialized = serialize_tab(
             tab_name.clone(),
             tab_layout_manifest.is_focused,
+            cwd,
             &tiled_panes,
             pane_contents,
         );
@@ -925,10 +927,61 @@ mod tests {
     fn global_cwd() {
         let global_layout_manifest = GlobalLayoutManifest {
             global_cwd: Some(PathBuf::from("/path/to/m\"y/global cwd")),
+            tabs: vec![(
+                "tab".to_owned(),
+                TabLayoutManifest {
+                    tiled_panes: vec![PaneLayoutManifest {
+                        geom: round_trip_geom(0, 0, Dimension::fixed(10), Dimension::fixed(10)),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                },
+            )],
             ..Default::default()
         };
         let kdl = serialize_session_layout(global_layout_manifest).unwrap();
         assert_snapshot!(kdl.0);
+    }
+
+    #[test]
+    fn global_cwd_is_not_applied_to_new_tab_template_after_round_trip() {
+        let default_layout = crate::input::layout::Layout::from_kdl(
+            "layout { pane; }",
+            Some("layout".to_owned()),
+            None,
+        )
+        .unwrap();
+        let global_layout_manifest = GlobalLayoutManifest {
+            global_cwd: Some(PathBuf::from("/tmp/session-root")),
+            default_layout: Box::new(default_layout),
+            tabs: vec![(
+                "tab".to_owned(),
+                TabLayoutManifest {
+                    tiled_panes: vec![PaneLayoutManifest {
+                        geom: round_trip_geom(0, 0, Dimension::fixed(10), Dimension::fixed(10)),
+                        cwd: Some(PathBuf::from("sub")),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                },
+            )],
+            ..Default::default()
+        };
+        let (kdl, layout) = serialize_and_parse(global_layout_manifest);
+        let template_tiled = layout.new_tab();
+        assert!(
+            template_tiled
+                .extract_run_instructions()
+                .iter()
+                .all(|r| r.is_none()),
+            "new tab template should not carry a cwd:\n{}",
+            kdl
+        );
+        let tiled = layout.tabs().into_iter().next().map(|(_, t)| t).unwrap();
+        assert_eq!(
+            tiled.children[0].run,
+            Some(Run::Cwd(PathBuf::from("/tmp/session-root/sub")))
+        );
     }
 
     #[test]
