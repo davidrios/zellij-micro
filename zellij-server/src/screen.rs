@@ -2599,6 +2599,13 @@ impl Screen {
 
             output_was_dirty = output.is_dirty();
 
+            if let Some(deadline) = output.synchronized_render_deadline {
+                let _ = self
+                    .bus
+                    .senders
+                    .send_to_background_jobs(BackgroundJob::RenderToClientsAt(deadline));
+            }
+
             let mut bell_state_changed = false;
             let mut has_bell = false;
 
