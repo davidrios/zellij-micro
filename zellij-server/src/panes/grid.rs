@@ -5368,7 +5368,7 @@ impl Handler for Grid {
                 }
             } else if matches!(intermediates.get(0), Some(b'>')) {
                 let version = version_number(VERSION);
-                let xtversion = format!("\u{1b}P>|Zellij({})\u{1b}\\", version);
+                let xtversion = format!("\u{1b}P>|uzellij({})\u{1b}\\", version);
                 self.pending_messages_to_pty
                     .push(xtversion.as_bytes().to_vec());
             }
