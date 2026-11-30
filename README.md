@@ -53,9 +53,6 @@ removes things. If you find it useful, please support the original project:
 - Ko-fi: <https://ko-fi.com/imsnif>
 - Liberapay: <https://liberapay.com/imsnif>
 
-Bugs that also happen in Zellij belong upstream at
-<https://github.com/zellij-org/zellij>. Bugs that only happen in uzellij belong here.
-
 ## License
 
 MIT, like Zellij. See [LICENSE.md](LICENSE.md).
