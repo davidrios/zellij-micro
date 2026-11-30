@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
 
+## [0.1.1] - 2026-11-29
+
+### uzellij
+* Messages, `--help` text and default config comments say uzellij instead of Zellij.
+* Shell completion helpers call `uzellij` and drop the aliases for removed features (`zrf`, `zef`, `zpipe`).
+* The XTVERSION reply identifies the terminal as uzellij.
+* The README credits Zellij and its author, and the Sponsor button points at them.
+
 ## [0.1.0] - 2026-11-29
 
 ### uzellij
