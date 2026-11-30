@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
 
+## [0.1.2] - 2026-11-29
+
+### uzellij
+* Ported from Zellij: new panes in a resurrected session no longer pick up the session's root cwd ([zellij#6007](https://github.com/zellij-org/zellij/pull/6007)).
+* Ported from Zellij: a pane that starts a synchronized update and then goes quiet is redrawn once the 150ms cap runs out, instead of waiting for more output ([zellij#6003](https://github.com/zellij-org/zellij/pull/6003)).
+
 ## [0.1.1] - 2026-11-29
 
 ### uzellij
