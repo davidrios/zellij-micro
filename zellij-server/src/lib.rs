@@ -75,7 +75,7 @@ pub(crate) type SharedKeybinds = Arc<zellij_utils::data::KeybindsVec>;
 const ACCEPT_ERROR_BACKOFF: std::time::Duration = std::time::Duration::from_millis(100);
 
 const PRE_HANDSHAKE_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
-const UNREADABLE_FIRST_MESSAGE_ERROR: &str = "This session could not read the request. It may be running a different version of Zellij that does not support it.";
+const UNREADABLE_FIRST_MESSAGE_ERROR: &str = "This session could not read the request. It may be running a different version of uzellij that does not support it.";
 
 /// Instructions related to server-side application
 #[derive(Debug, Clone)]
@@ -1041,7 +1041,7 @@ mod session_state_tests {
 }
 
 pub fn start_server(os_input: Box<dyn ServerOsApi>, socket_path: PathBuf) {
-    info!("Starting Zellij server!");
+    info!("Starting uzellij server!");
 
     #[cfg(unix)]
     {

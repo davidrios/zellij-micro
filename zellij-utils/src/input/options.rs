@@ -273,7 +273,7 @@ pub struct Options {
     #[clap(long, value_parser)]
     pub scrollback_editor: Option<PathBuf>,
 
-    /// The name of the session to create when starting Zellij
+    /// The name of the session to create when starting uzellij
     #[clap(long, value_parser)]
     #[serde(default)]
     pub session_name: Option<String>,

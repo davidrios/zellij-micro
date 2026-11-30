@@ -137,7 +137,7 @@ impl FromStr for SearchOption {
 )]
 #[strum(ascii_case_insensitive)]
 pub enum Action {
-    /// Quit Zellij.
+    /// Quit uzellij.
     Quit,
     /// Write to the terminal.
     Write {

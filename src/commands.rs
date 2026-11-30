@@ -32,7 +32,7 @@ pub(crate) use zellij_utils::sessions::list_sessions;
 pub(crate) fn kill_all_sessions(yes: bool) {
     match get_sessions() {
         Ok(sessions) if sessions.is_empty() => {
-            eprintln!("No active zellij sessions found.");
+            eprintln!("No active uzellij sessions found.");
             process::exit(1);
         },
         Ok(sessions) => {
@@ -405,7 +405,7 @@ pub(crate) fn start_client(opts: CliArgs) {
                         // `zellij_server::terminal_bytes::listen` task, flooding the server and
                         // clients with infinite `Render` requests.
                         if *session_name == val {
-                            eprintln!("You are trying to attach to the current session (\"{}\"). Zellij does not support nesting a session in itself.", session_name);
+                            eprintln!("You are trying to attach to the current session (\"{}\"). uzellij does not support nesting a session in itself.", session_name);
                             process::exit(1);
                         }
                     }

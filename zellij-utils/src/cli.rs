@@ -67,11 +67,11 @@ pub struct CliArgs {
     #[clap(short, long, value_parser, overrides_with = "new_session_with_layout")]
     pub new_session_with_layout: Option<PathBuf>,
 
-    /// Change where zellij looks for the configuration file
+    /// Change where uzellij looks for the configuration file
     #[clap(short, long, overrides_with = "config", env = ZELLIJ_CONFIG_FILE_ENV, value_parser)]
     pub config: Option<PathBuf>,
 
-    /// Change where zellij looks for the configuration directory
+    /// Change where uzellij looks for the configuration directory
     #[clap(long, overrides_with = "config_dir", env = ZELLIJ_CONFIG_DIR_ENV, value_parser)]
     pub config_dir: Option<PathBuf>,
 
@@ -131,11 +131,11 @@ impl CliArgs {
 
 #[derive(Debug, Subcommand, Clone, Serialize, Deserialize)]
 pub enum Command {
-    /// Change the behaviour of zellij
+    /// Change the behaviour of uzellij
     #[clap(name = "options", value_parser)]
     Options(Options),
 
-    /// Setup zellij and check its configuration
+    /// Setup uzellij and check its configuration
     #[clap(name = "setup", value_parser)]
     Setup(Setup),
 
@@ -144,7 +144,7 @@ pub enum Command {
     #[clap(subcommand)]
     Action(Box<CliAction>),
 
-    /// Explore existing zellij sessions
+    /// Explore existing uzellij sessions
     #[clap(flatten)]
     Sessions(Sessions),
 }
@@ -163,7 +163,7 @@ pub struct AttachArgs {
     #[clap(long, value_parser)]
     pub index: Option<usize>,
 
-    /// Change the behaviour of zellij
+    /// Change the behaviour of uzellij
     #[clap(subcommand, name = "options")]
     pub options: Option<Box<SessionCommand>>,
 
@@ -186,7 +186,7 @@ pub struct AttachArgs {
 
 #[derive(Debug, Subcommand, Clone, Serialize, Deserialize)]
 pub enum SessionCommand {
-    /// Change the behaviour of zellij
+    /// Change the behaviour of uzellij
     #[clap(name = "options")]
     Options(Options),
 }
@@ -689,7 +689,7 @@ pub enum CliAction {
         #[clap(long, value_parser)]
         border_style: Option<String>,
     },
-    /// Open the specified file in a new zellij pane with your default EDITOR
+    /// Open the specified file in a new uzellij pane with your default EDITOR
     /// Returns: Created pane ID (format: terminal_<id>)
     Edit {
         file: PathBuf,

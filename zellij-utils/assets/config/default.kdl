@@ -1,12 +1,12 @@
 // Keybindings come from a preset: a file in the "keybinds" folder next to this file, or one of
-// the presets built into Zellij ("default" and "unlock-first"). Print a built-in preset with
-// "zellij setup --dump-keybinds <name>".
+// the presets built into uzellij ("default" and "unlock-first"). Print a built-in preset with
+// "uzellij setup --dump-keybinds <name>".
 // "primary", "secondary" and "unlock" set the leader keys of presets that use them.
-// If a leader key is empty or two of them are equal, Zellij warns and uses the default preset.
+// If a leader key is empty or two of them are equal, uzellij warns and uses the default preset.
 // Keybindings that come from a layout are shown in the settings screen but cannot be edited there.
 // Bindings inside the block are applied on top of the preset. To replace the preset
 // completely, add clear-defaults=true to the block.
-// For a single session, "zellij options --keybinds-preset <name>" (and --keybinds-primary,
+// For a single session, "uzellij options --keybinds-preset <name>" (and --keybinds-primary,
 // --keybinds-secondary, --keybinds-unlock) choose a preset without changing this file.
 //
 // keybinds preset="default" primary="Ctrl" secondary="Alt" {
@@ -15,8 +15,8 @@
 //     }
 // }
 
-// Choose what to do when zellij receives SIGTERM, SIGINT, SIGQUIT or SIGHUP
-// eg. when terminal window with an active zellij session is closed
+// Choose what to do when uzellij receives SIGTERM, SIGINT, SIGQUIT or SIGHUP
+// eg. when terminal window with an active uzellij session is closed
 // (Requires restart)
 // Options:
 //   - detach (Default)
@@ -33,7 +33,7 @@
 //
 // on_quit "ask_detach"
 
-// The name of the session to create when Zellij starts
+// The name of the session to create when uzellij starts
 // Default: a random name
 // (Requires restart)
 //
@@ -53,12 +53,12 @@
 //
 // simplified_ui true
 
-// Choose the path to the default shell that zellij will use for opening new panes
+// Choose the path to the default shell that uzellij will use for opening new panes
 // Default: $SHELL
 //
 // default_shell "fish"
 
-// Choose the path to override cwd that zellij will use for opening new panes
+// Choose the path to override cwd that uzellij will use for opening new panes
 //
 // default_cwd ""
 
@@ -123,7 +123,7 @@
 //
 // scrollback_lines_to_serialize 10000
 
-// Define color themes for Zellij
+// Define color themes for uzellij
 // For more examples, see: https://github.com/zellij-org/zellij/tree/main/example/themes
 // Once these themes are defined, one of them should to be selected in the "theme" section of this file
 // Built-in themes and themes from theme_dir are read-only in the settings screen (copy one to edit it)
@@ -146,7 +146,7 @@
 
 // Choose the theme that is specified in the themes section.
 // Setting this pins the session to one theme and turns off the automatic
-// dark/light switching described below. The theme Zellij used before the
+// dark/light switching described below. The theme uzellij used before the
 // "default" and "default-light" pair is bundled as "classic".
 // Default: default
 //
@@ -174,7 +174,7 @@
 //
 // default_layout "compact"
 
-// Choose the mode that zellij uses when starting up and returns to after actions.
+// Choose the mode that uzellij uses when starting up and returns to after actions.
 // Default: normal
 //
 // default_mode "locked"
@@ -190,7 +190,7 @@
 // mouse_mode false
 
 // Configure the scroll back buffer size
-// This is the number of display rows zellij stores for each pane in the scroll
+// This is the number of display rows uzellij stores for each pane in the scroll
 // back buffer. A logical line wider than the pane occupies one row per wrap.
 // Excess rows are discarded in a FIFO fashion.
 // (Requires restart)
@@ -236,16 +236,16 @@
 //
 // mirror_session true
 
-// The folder in which Zellij will look for layouts
+// The folder in which uzellij will look for layouts
 //
 // layout_dir "/path/to/my/layout_dir"
 
-// The folder in which Zellij will look for themes
+// The folder in which uzellij will look for themes
 // Themes from this folder are read-only in the settings screen (copy one to edit it)
 //
 // theme_dir "/path/to/my/theme_dir"
 
-// The folder in which Zellij will look for keybinding presets
+// The folder in which uzellij will look for keybinding presets
 // Default: a "keybinds" folder in the config directory
 //
 // keybinds_dir "/path/to/my/keybinds_dir"

@@ -1,6 +1,5 @@
 ---
 source: zellij-utils/src/kdl/mod.rs
-assertion_line: 7237
 expression: fake_document.to_string()
 ---
  
@@ -39,17 +38,17 @@ theme "dracula"
 // 
 // explicit_theme_hue "dark"
  
-// Choose the base input mode of zellij.
+// Choose the base input mode of uzellij.
 // Default: normal
 // 
 default_mode "locked"
  
-// Choose the path to the default shell that zellij will use for opening new panes
+// Choose the path to the default shell that uzellij will use for opening new panes
 // Default: $SHELL
 // 
 default_shell "fish"
  
-// Choose the path to override cwd that zellij will use for opening new panes
+// Choose the path to override cwd that uzellij will use for opening new panes
 // 
 default_cwd "/tmp/foo"
  
@@ -58,17 +57,17 @@ default_cwd "/tmp/foo"
 // 
 default_layout "compact"
  
-// The folder in which Zellij will look for layouts
+// The folder in which uzellij will look for layouts
 // (Requires restart)
 // 
 layout_dir "/tmp/layouts"
  
-// The folder in which Zellij will look for themes
+// The folder in which uzellij will look for themes
 // (Requires restart)
 // 
 theme_dir "/tmp/themes"
  
-// The folder in which Zellij will look for keybinding presets
+// The folder in which uzellij will look for keybinding presets
 // 
 // keybinds_dir "/tmp"
  
@@ -103,8 +102,8 @@ pane_frames false
 // 
 mirror_session true
  
-// Choose what to do when zellij receives SIGTERM, SIGINT, SIGQUIT or SIGHUP
-// eg. when terminal window with an active zellij session is closed
+// Choose what to do when uzellij receives SIGTERM, SIGINT, SIGQUIT or SIGHUP
+// eg. when terminal window with an active uzellij session is closed
 // (Requires restart)
 // Options:
 //   - detach (Default)
@@ -113,7 +112,7 @@ mirror_session true
 on_force_close "quit"
  
 // Configure the scroll back buffer size
-// This is the number of lines zellij stores for each pane in the scroll back
+// This is the number of lines uzellij stores for each pane in the scroll back
 // buffer. Excess number of lines are discarded in a FIFO fashion.
 // (Requires restart)
 // Valid values: positive integers
@@ -151,7 +150,7 @@ copy_on_select false
 // Default: $EDITOR or $VISUAL
 scrollback_editor "vim"
  
-// A fixed name to always give the Zellij session.
+// A fixed name to always give the uzellij session.
 // Consider also setting `attach_to_session true,`
 // otherwise this will error if such a session exists.
 // Default: <RANDOM>

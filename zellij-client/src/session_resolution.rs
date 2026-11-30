@@ -164,7 +164,7 @@ fn attach_with_session_index(
                 create_new_client()
             } else {
                 Err(ResolutionFailure::to_stderr(
-                    "No active zellij sessions found.",
+                    "No active uzellij sessions found.",
                     1,
                 ))
             }
@@ -215,7 +215,7 @@ pub fn attach_by_name(
         None => match get_active_session() {
             ActiveSession::None if create => create_new_client(),
             ActiveSession::None => Err(ResolutionFailure::to_stderr(
-                "No active zellij sessions found.",
+                "No active uzellij sessions found.",
                 1,
             )),
             ActiveSession::One(session_name) => {

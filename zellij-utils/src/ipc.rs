@@ -210,7 +210,7 @@ pub enum ExitReason {
 impl Display for ExitReason {
     fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
         match self {
-            Self::Normal => write!(f, "Bye from Zellij!"),
+            Self::Normal => write!(f, "Bye from uzellij!"),
             Self::NormalDetached => write!(f, "Session detached"),
             Self::ForceDetached => write!(
                 f,
@@ -222,8 +222,8 @@ impl Display for ExitReason {
             ),
             Self::Disconnect => {
                 let session_tip = match crate::envs::get_session_name() {
-                    Ok(name) => format!("`zellij attach {}`", name),
-                    Err(_) => "see `zellij ls` and `zellij attach`".to_string(),
+                    Ok(name) => format!("`uzellij attach {}`", name),
+                    Err(_) => "see `uzellij ls` and `uzellij attach`".to_string(),
                 };
                 write!(
                     f,

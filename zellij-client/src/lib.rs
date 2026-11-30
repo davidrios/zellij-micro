@@ -579,7 +579,7 @@ pub fn start_client(
         start_server_detached(os_input, cli_args, config, config_options, info);
         return None;
     }
-    info!("Starting Zellij client!");
+    info!("Starting uzellij client!");
 
     let own_session_name = info.get_session_name().to_owned();
     if let Some(message) = sock_dir_ipc_pipe_length_error(&ZELLIJ_SOCK_DIR) {
@@ -825,13 +825,13 @@ pub fn start_client(
                         }
                     },
                     Err(IpcReceiveError::Disconnected) => {
-                        log::error!("Lost connection to the Zellij server");
+                        log::error!("Lost connection to the uzellij server");
                         send_client_instructions
                             .send(ClientInstruction::UnblockInputThread)
                             .unwrap();
                         send_client_instructions
                             .send(ClientInstruction::Error(
-                                "Lost connection to the Zellij server".to_string(),
+                                "Lost connection to the uzellij server".to_string(),
                             ))
                             .unwrap();
                         break;

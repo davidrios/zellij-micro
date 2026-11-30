@@ -315,7 +315,7 @@ pub fn quit_and_resurrect_session() {
                 name: "Resurrect session by attaching",
                 instruction: |mut remote_terminal: RemoteTerminal| -> bool {
                     let mut step_is_complete = false;
-                    if remote_terminal.snapshot_contains("Bye from Zellij!") {
+                    if remote_terminal.snapshot_contains("Bye from uzellij!") {
                         remote_terminal.attach_to_original_session();
                         step_is_complete = true;
                     }

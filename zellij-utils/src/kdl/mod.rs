@@ -2743,7 +2743,7 @@ impl Options {
     fn default_mode_to_kdl(&self, add_comments: bool) -> Option<KdlNode> {
         let comment_text = format!(
             "{}\n{}\n{}\n{}",
-            " ", "// Choose the base input mode of zellij.", "// Default: normal", "// "
+            " ", "// Choose the base input mode of uzellij.", "// Default: normal", "// "
         );
 
         let create_node = |default_mode: &InputMode| -> KdlNode {
@@ -2769,7 +2769,7 @@ impl Options {
         let comment_text =
             format!("{}\n{}\n{}\n{}",
             " ",
-            "// Choose the path to the default shell that zellij will use for opening new panes",
+            "// Choose the path to the default shell that uzellij will use for opening new panes",
             "// Default: $SHELL",
             "// ",
         );
@@ -2797,7 +2797,7 @@ impl Options {
         let comment_text = format!(
             "{}\n{}\n{}",
             " ",
-            "// Choose the path to override cwd that zellij will use for opening new panes",
+            "// Choose the path to override cwd that uzellij will use for opening new panes",
             "// ",
         );
 
@@ -2852,7 +2852,7 @@ impl Options {
         let comment_text = format!(
             "{}\n{}\n{}\n{}",
             " ",
-            "// The folder in which Zellij will look for layouts",
+            "// The folder in which uzellij will look for layouts",
             "// (Requires restart)",
             "// ",
         );
@@ -2880,7 +2880,7 @@ impl Options {
         let comment_text = format!(
             "{}\n{}\n{}\n{}",
             " ",
-            "// The folder in which Zellij will look for themes",
+            "// The folder in which uzellij will look for themes",
             "// (Requires restart)",
             "// ",
         );
@@ -2907,7 +2907,7 @@ impl Options {
     fn keybinds_dir_to_kdl(&self, add_comments: bool) -> Option<KdlNode> {
         let comment_text = format!(
             "{}\n{}\n{}",
-            " ", "// The folder in which Zellij will look for keybinding presets", "// ",
+            " ", "// The folder in which uzellij will look for keybinding presets", "// ",
         );
 
         let create_node = |node_value: &str| -> KdlNode {
@@ -3064,8 +3064,8 @@ impl Options {
         let comment_text = format!(
             "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
             " ",
-            "// Choose what to do when zellij receives SIGTERM, SIGINT, SIGQUIT or SIGHUP",
-            "// eg. when terminal window with an active zellij session is closed",
+            "// Choose what to do when uzellij receives SIGTERM, SIGINT, SIGQUIT or SIGHUP",
+            "// eg. when terminal window with an active uzellij session is closed",
             "// (Requires restart)",
             "// Options:",
             "//   - detach (Default)",
@@ -3100,7 +3100,7 @@ impl Options {
             "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
             " ",
             "// Configure the scroll back buffer size",
-            "// This is the number of lines zellij stores for each pane in the scroll back",
+            "// This is the number of lines uzellij stores for each pane in the scroll back",
             "// buffer. Excess number of lines are discarded in a FIFO fashion.",
             "// (Requires restart)",
             "// Valid values: positive integers",
@@ -3255,7 +3255,7 @@ impl Options {
         let comment_text = format!(
             "{}\n{}\n{}\n{}\n{}\n{}",
             " ",
-            "// A fixed name to always give the Zellij session.",
+            "// A fixed name to always give the uzellij session.",
             "// Consider also setting `attach_to_session true,`",
             "// otherwise this will error if such a session exists.",
             "// Default: <RANDOM>",
