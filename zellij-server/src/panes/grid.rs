@@ -1948,18 +1948,20 @@ impl Grid {
     }
     pub fn rotate_scroll_region_up(&mut self, count: usize) {
         let (scroll_region_top, scroll_region_bottom) = self.scroll_region;
+        if scroll_region_top > scroll_region_bottom {
+            return;
+        }
         self.pad_lines_until(scroll_region_bottom, EMPTY_TERMINAL_CHARACTER);
+        // SD scrolls the region wherever the cursor is, like SU does
+        let mut pad_character = EMPTY_TERMINAL_CHARACTER;
+        pad_character.styles = self.cursor.pending_styles.clone();
         for _ in 0..count {
-            if self.cursor.y >= scroll_region_top && self.cursor.y <= scroll_region_bottom {
-                let mut pad_character = EMPTY_TERMINAL_CHARACTER;
-                pad_character.styles = self.cursor.pending_styles.clone();
-                let columns = vec![pad_character; self.width];
-                self.scroll_region_content_down(
-                    scroll_region_top,
-                    scroll_region_bottom,
-                    Row::from_columns(columns).canonical(),
-                );
-            }
+            let columns = vec![pad_character.clone(); self.width];
+            self.scroll_region_content_down(
+                scroll_region_top,
+                scroll_region_bottom,
+                Row::from_columns(columns).canonical(),
+            );
         }
         self.output_buffer.update_all_lines(); // TODO: only update scroll region lines
     }

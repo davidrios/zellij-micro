@@ -5087,6 +5087,28 @@ fn partial_scroll_region_csi_m_mid_region_does_not_transfer() {
 }
 
 #[test]
+fn partial_scroll_region_csi_t_scrolls_with_cursor_below_region() {
+    // Programs that keep a prompt below the scroll region (Claude Code's
+    // fullscreen mode) scroll the region back with SD while the cursor sits
+    // outside it. SD acts on the region wherever the cursor is.
+    let mut content: Vec<u8> = Vec::new();
+    content.extend_from_slice(b"\x1b[?1049h");
+    content.extend_from_slice(PARTIAL_SR);
+    content.extend_from_slice(FILL_8_LINES);
+    content.extend_from_slice(b"\x1b[10;1HPROMPT\x1b[3T");
+
+    let grid = create_grid_with_size_and_raw(10, 40, &content);
+
+    let vp = viewport_texts(&grid);
+    assert_eq!(vp[0], "");
+    assert_eq!(vp[2], "");
+    assert_eq!(vp[3], "AAA");
+    assert_eq!(vp[7], "EEE");
+    assert_eq!(vp[9], "PROMPT");
+    assert_eq!((grid.cursor.x, grid.cursor.y), (6, 9));
+}
+
+#[test]
 fn partial_scroll_region_does_not_transfer_on_alternate_screen() {
     let mut content: Vec<u8> = Vec::new();
     content.extend_from_slice(b"\x1b[?1049h");
