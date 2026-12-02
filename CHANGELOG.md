@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
 
+## [0.1.4] - 2026-12-02
+
+### uzellij
+* macOS releases are now a signed, notarized and stapled `.pkg` that installs `uzellij` to `/usr/local/bin`, instead of a tarball.
+
 ## [0.1.3] - 2026-12-02
 
 ### uzellij
