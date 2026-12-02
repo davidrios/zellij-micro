@@ -145,7 +145,10 @@ mod tests {
     fn a_socket_nobody_listens_on_is_given_up_on_after_the_limit() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("stale");
-        drop(std::os::unix::net::UnixListener::bind(&path).unwrap());
+        // A dropped UnixListener can stay listening while a process spawned by
+        // another test still holds its fd, so the connect may succeed. A
+        // datagram socket is a socket file no stream connect can ever reach.
+        let _stale = std::os::unix::net::UnixDatagram::bind(&path).unwrap();
         assert!(path.exists());
         let limit = Duration::from_millis(300);
         let started = Instant::now();
