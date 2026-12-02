@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
 
+## [0.1.3] - 2026-12-02
+
+### uzellij
+* Scrolling a scroll region down (`CSI n T`) now works when the cursor is outside the region. This fixes scrolling up in Claude Code's fullscreen mode, which used to redraw only a few lines.
+
 ## [0.1.2] - 2026-11-29
 
 ### uzellij
